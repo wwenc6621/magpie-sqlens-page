@@ -154,14 +154,6 @@ export function toolDefinitions(): ToolDefinition[] {
   ];
 }
 
-/** 把工具定义转换为 OpenAI chat completions 需要的 function 结构。 */
-export function openAiTools(): Array<{ type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }> {
-  return toolDefinitions().map(tool => ({
-    type: 'function',
-    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
-  }));
-}
-
 /**
  * 执行一个工具调用。
  *

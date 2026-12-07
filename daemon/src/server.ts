@@ -2,9 +2,7 @@ import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { ConnectionService } from './services/connections';
 import { QueryService } from './services/query';
-import { SessionStore } from './services/sessions';
 import { SettingsService } from './services/settings';
-import { ChatService } from './services/chat';
 import { SavedQueryService, type SavedQuery } from './services/savedQueries';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
@@ -15,9 +13,7 @@ const MAX_BODY = 1.5 * 1024 * 1024;
 const token = process.env.SQLENS_DAEMON_TOKEN || randomBytes(24).toString('hex');
 const connections = new ConnectionService();
 const queries = new QueryService(connections);
-const sessions = new SessionStore();
 const settings = new SettingsService();
-const chat = new ChatService(sessions, { connections, queries, settings });
 const savedQueries = new SavedQueryService();
 const logger = Logger.getInstance();
 
@@ -218,101 +214,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     const body = await readJson(req);
     await queries.cancel(typeof body.connectionId === 'string' ? body.connectionId : undefined);
     sendJson(res, 200, { ok: true });
-    return;
-  }
-
-  if (path === '/sessions' && method === 'GET') {
-    sendJson(res, 200, { sessions: sessions.summaries() });
-    return;
-  }
-  if (path === '/sessions' && method === 'POST') {
-    const body = await readJson(req);
-    sendJson(res, 200, {
-      session: sessions.create({
-        title: typeof body.title === 'string' ? body.title : undefined,
-        connectionId: typeof body.connectionId === 'string' ? body.connectionId : undefined,
-        database: typeof body.database === 'string' ? body.database : undefined,
-      }),
-    });
-    return;
-  }
-
-  const sessionMatch = /^\/sessions\/([^/]+)$/.exec(path);
-  if (sessionMatch) {
-    const id = decodeURIComponent(sessionMatch[1]);
-    if (method === 'GET') {
-      const session = sessions.get(id);
-      if (!session) { throw new Error(`Session not found: ${id}`); }
-      sendJson(res, 200, { session });
-      return;
-    }
-    if (method === 'PATCH') {
-      const body = await readJson(req);
-      const patch: Record<string, unknown> = {};
-      for (const key of ['title', 'connectionId', 'database']) {
-        if (typeof body[key] === 'string') { patch[key] = body[key]; }
-      }
-      if (typeof body.draft === 'string') {
-        patch.draft = body.draft.slice(0, 200_000);
-      }
-      sendJson(res, 200, { session: sessions.update(id, patch) });
-      return;
-    }
-    if (method === 'DELETE') {
-      sessions.remove(id);
-      sendJson(res, 200, { ok: true });
-      return;
-    }
-  }
-
-  const messagesMatch = /^\/sessions\/([^/]+)\/messages$/.exec(path);
-  if (method === 'DELETE' && messagesMatch) {
-    const id = decodeURIComponent(messagesMatch[1]);
-    sendJson(res, 200, { session: sessions.clearMessages(id) });
-    return;
-  }
-
-  if (method === 'GET' && path === '/models') {
-    sendJson(res, 200, { models: await chat.models() });
-    return;
-  }
-
-  if (method === 'POST' && path === '/chat') {
-    const body = await readJson(req);
-    const controller = new AbortController();
-    res.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-store',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    const emit = (event: unknown) => {
-      if (res.destroyed || res.writableEnded) { return; }
-      try {
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
-      } catch {
-        /* 页面已关闭，停止推送 */
-      }
-    };
-    res.on('close', () => {
-      if (!res.writableEnded) { controller.abort(); }
-    });
-    try {
-      await chat.run(
-        {
-          sessionId: String(body.sessionId ?? ''),
-          message: String(body.message ?? ''),
-          model: typeof body.model === 'string' ? body.model : undefined,
-          agent: typeof body.agent === 'string' ? body.agent : undefined,
-          effort: typeof body.effort === 'string' ? body.effort : undefined,
-        },
-        emit,
-        controller.signal,
-      );
-    } catch (error) {
-      emit({ type: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-    res.end();
     return;
   }
 
