@@ -155,6 +155,12 @@ const state = {
     hidden: new Set(),
     menu: "",
     selected: null,
+    editMode: false,
+    edits: new Map(),
+    addedRows: [],
+    undoStack: [],
+    redoStack: [],
+    editingCell: null,
   },
   history: [],
   logs: [],
@@ -303,6 +309,12 @@ function renderConnectionsSection(conn) {
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type">${esc(item.type)}</span>
           <span class="row-actions">
+            <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="编辑连接">
+              ${icon("edit")}
+            </button>
+            <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="删除连接">
+              ${icon("trash")}
+            </button>
             <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? "断开" : "连接"}">
               ${icon(item.connected ? "unplug" : "plug")}
             </button>
@@ -322,7 +334,7 @@ function renderConnectionsSection(conn) {
 
   const empty = state.connections.length
     ? `<div class="sec-empty">没有匹配的连接</div>`
-    : `<div class="sec-empty">还没有连接。先在 VS Code 的 Sqlens 扩展中添加数据库连接，再点击右上角刷新。连接文件读取自 <b>~/.config/sqlens/connections.json</b>。</div>`;
+    : `<div class="sec-empty">还没有连接。点击右上角“新增连接”即可在页面内添加，配置与 VS Code 扩展共用 <b>~/.config/sqlens/connections.json</b>。</div>`;
 
   return `
     <section class="sec conn-sec ${isSectionCollapsed("connections") ? "collapsed" : ""}">
@@ -331,6 +343,7 @@ function renderConnectionsSection(conn) {
           <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>连接<span class="sec-count">${state.connections.length}</span>
         </button>
         <div class="sec-actions">
+          <button class="ibtn" type="button" data-action="add-connection" title="新增连接">${icon("plus")}</button>
           <button class="ibtn" type="button" data-action="refresh-connections" title="刷新连接">${icon("refresh")}</button>
         </div>
       </div>
@@ -531,10 +544,347 @@ function updateContext() {
 async function loadConnections() {
   const data = await api("/connections");
   state.connections = data.connections || [];
-  state.activeId = data.activeId || state.activeId;
+  state.activeId = data.activeId || "";
   syncConnectionGroups();
   renderRail();
   updateContext();
+}
+
+/** 各数据库类型的默认端口，切换类型时用于带出合理初始值。 */
+const CONNECTION_DEFAULT_PORTS = {
+  mysql: 3306,
+  mariadb: 3306,
+  postgresql: 5432,
+  redis: 6379,
+  mongodb: 27017,
+  mssql: 1433,
+  clickhouse: 8123,
+  elasticsearch: 9200,
+  sqlite: 0,
+};
+
+/** 连接表单支持的数据库类型及显示名。 */
+const CONNECTION_TYPE_OPTIONS = [
+  ["mysql", "MySQL"],
+  ["mariadb", "MariaDB"],
+  ["postgresql", "PostgreSQL"],
+  ["sqlite", "SQLite"],
+  ["redis", "Redis"],
+  ["mongodb", "MongoDB"],
+  ["mssql", "SQL Server"],
+  ["clickhouse", "ClickHouse"],
+  ["elasticsearch", "Elasticsearch"],
+];
+
+/** 判断连接类型是否使用本地文件而非网络地址。 */
+function isFileType(type) {
+  return /^(sqlite|duckdb)$/i.test(String(type || ""));
+}
+
+/** 生成连接表单中的一个输入行。 */
+function connField(label, key, value, options = {}) {
+  const type = options.type || "text";
+  const attrs = [
+    `class="${type === "number" ? "num-input" : "text-input"}"`,
+    `data-field="${key}"`,
+    `type="${type}"`,
+    `value="${esc(value ?? "")}"`,
+    options.placeholder ? `placeholder="${esc(options.placeholder)}"` : "",
+    options.autocomplete ? `autocomplete="${esc(options.autocomplete)}"` : "",
+    options.spellcheck === false ? 'spellcheck="false"' : "",
+  ].filter(Boolean).join(" ");
+  return `
+    <label class="conn-field">
+      <span class="field-label">${esc(label)}</span>
+      <input ${attrs}>
+    </label>`;
+}
+
+/** 生成连接表单中的下拉行。 */
+function connSelect(label, key, options, value) {
+  return `
+    <label class="conn-field">
+      <span class="field-label">${esc(label)}</span>
+      <select class="text-input" data-field="${key}">
+        ${options.map(([optionValue, text]) =>
+          `<option value="${esc(optionValue)}" ${String(value) === optionValue ? "selected" : ""}>${esc(text)}</option>`).join("")}
+      </select>
+    </label>`;
+}
+
+/** 生成连接表单中的开关行。 */
+function connSwitch(label, key, checked) {
+  return `
+    <div class="field conn-switch">
+      <div class="field-main">
+        <div class="field-label">${esc(label)}</div>
+      </div>
+      <label class="switch"><input type="checkbox" data-field="${key}" ${checked ? "checked" : ""}><i></i></label>
+    </div>`;
+}
+
+/** 读取连接表单当前填写的值，密码类字段按需保留原值或清除。 */
+function readConnectionForm() {
+  const value = key => dom.modal.querySelector(`[data-field="${key}"]`);
+  const text = key => String(value(key)?.value ?? "").trim();
+  const secret = key => String(value(key)?.value ?? "");
+  const checked = key => Boolean(value(key)?.checked);
+  const type = text("type") || "mysql";
+
+  const body = {
+    name: text("name"),
+    type,
+    group: text("group"),
+    color: text("color"),
+    host: text("host"),
+    port: Number(text("port")) || 0,
+    username: text("username"),
+    database: text("database"),
+    filepath: text("filepath"),
+    ssl: { mode: text("sslMode") || "preferred" },
+    ssh: {
+      enabled: checked("sshEnabled"),
+      host: text("sshHost"),
+      port: Number(text("sshPort")) || 22,
+      username: text("sshUsername"),
+      authMethod: text("sshAuthMethod") || "password",
+      privateKeyPath: text("sshPrivateKeyPath"),
+    },
+  };
+
+  // 密码留空表示保留已保存凭据，勾选清除时才发送 null。
+  if (checked("clearPassword")) { body.password = null; }
+  else if (secret("password")) { body.password = secret("password"); }
+  if (checked("clearSshPassword")) { body.ssh.password = null; }
+  else if (secret("sshPassword")) { body.ssh.password = secret("sshPassword"); }
+  if (checked("clearSshPassphrase")) { body.ssh.passphrase = null; }
+  else if (secret("sshPassphrase")) { body.ssh.passphrase = secret("sshPassphrase"); }
+
+  if (isFileType(type)) {
+    body.database = body.filepath;
+  }
+  return body;
+}
+
+/**
+ * 打开连接表单。
+ *
+ * 新增时使用空表单与默认端口；编辑时先读取脱敏配置，密码框保持为空，
+ * 由占位文案提示“留空不修改”。
+ *
+ * @param {{mode:"create"|"edit", id?:string}} options
+ */
+async function openConnectionForm(options) {
+  let connection = {
+    name: "",
+    type: "mysql",
+    group: "",
+    color: "",
+    host: "127.0.0.1",
+    port: 3306,
+    username: "",
+    database: "",
+    filepath: "",
+    ssl: { mode: "preferred" },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: "~/.ssh/id_rsa" },
+    hasPassword: false,
+  };
+  if (options.mode === "edit") {
+    try {
+      const data = await api(`/connections/${encodeURIComponent(options.id)}`);
+      connection = data.connection;
+    } catch (error) {
+      toast(error.message || String(error), "err");
+      return;
+    }
+  }
+
+  const ssh = connection.ssh || {};
+  const secretHint = connection.hasPassword ? "已保存，留空不修改" : "未设置";
+  dom.modal.classList.add("conn-modal");
+  dom.modal.innerHTML = `
+    <div class="modal-head">${options.mode === "edit" ? "编辑连接" : "新增连接"}
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <div class="conn-grid">
+        ${connField("名称", "name", connection.name, { placeholder: "例如：生产订单库" })}
+        ${connSelect("类型", "type", CONNECTION_TYPE_OPTIONS, connection.type)}
+        ${connField("分组", "group", connection.group, { placeholder: "未分组" })}
+        ${connField("颜色", "color", connection.color, { placeholder: "#4c8dff" })}
+      </div>
+      <div class="conn-grid conn-net">
+        ${connField("主机", "host", connection.host, { placeholder: "127.0.0.1", spellcheck: false })}
+        ${connField("端口", "port", connection.port, { type: "number" })}
+        ${connField("用户名", "username", connection.username, { autocomplete: "off", spellcheck: false })}
+        ${connField("密码", "password", "", { type: "password", placeholder: secretHint, autocomplete: "new-password" })}
+        ${connField("默认数据库", "database", connection.database, { spellcheck: false })}
+        ${connSelect("SSL 模式", "sslMode", [
+          ["disabled", "禁用"],
+          ["preferred", "优先"],
+          ["required", "必需"],
+          ["verify-ca", "校验 CA"],
+          ["verify-full", "完整校验"],
+        ], connection.ssl?.mode || "preferred")}
+      </div>
+      <div class="conn-grid conn-file" hidden>
+        ${connField("数据库文件", "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
+      </div>
+      <label class="conn-check conn-clear-pass">
+        <input type="checkbox" data-field="clearPassword"> 清除已保存的密码
+      </label>
+      <div class="conn-section-title">SSH 隧道</div>
+      ${connSwitch("启用 SSH 隧道", "sshEnabled", ssh.enabled)}
+      <div class="conn-grid conn-ssh" ${ssh.enabled ? "" : "hidden"}>
+        ${connField("SSH 主机", "sshHost", ssh.host, { placeholder: "跳板机地址", spellcheck: false })}
+        ${connField("SSH 端口", "sshPort", ssh.port || 22, { type: "number" })}
+        ${connField("SSH 用户名", "sshUsername", ssh.username, { autocomplete: "off", spellcheck: false })}
+        ${connSelect("认证方式", "sshAuthMethod", [
+          ["password", "密码"],
+          ["privateKey", "私钥"],
+          ["agent", "SSH Agent"],
+        ], ssh.authMethod || "password")}
+        ${connField("SSH 密码", "sshPassword", "", { type: "password", placeholder: ssh.hasPassword ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
+        ${connField("私钥路径", "sshPrivateKeyPath", ssh.privateKeyPath, { placeholder: "~/.ssh/id_rsa", spellcheck: false })}
+        ${connField("私钥口令", "sshPassphrase", "", { type: "password", placeholder: ssh.hasPassphrase ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
+      </div>
+      <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
+        <input type="checkbox" data-field="clearSshPassword"> 清除已保存的 SSH 密码
+      </label>
+      <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
+        <input type="checkbox" data-field="clearSshPassphrase"> 清除已保存的私钥口令
+      </label>
+      <p class="modal-note conn-hint">连接配置与 VS Code 扩展共用 <b>~/.config/sqlens/connections.json</b>，密码不会回填到页面。</p>
+    </div>
+    <div class="modal-foot">
+      <span class="conn-test-result" id="connTestResult"></span>
+      <button class="btn ghost" type="button" id="connTest">测试连接</button>
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="button" id="connSave">保存</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+
+  /** 根据当前类型切换网络字段与文件字段。 */
+  const syncTypeFields = () => {
+    const type = String(dom.modal.querySelector('[data-field="type"]').value || "mysql");
+    const fileMode = isFileType(type);
+    dom.modal.querySelector(".conn-net").hidden = fileMode;
+    dom.modal.querySelector(".conn-file").hidden = !fileMode;
+  };
+
+  /** 切换 SSH 开关时同步展开隧道字段。 */
+  const syncSshFields = () => {
+    const enabled = dom.modal.querySelector('[data-field="sshEnabled"]').checked;
+    for (const node of dom.modal.querySelectorAll(".conn-ssh")) { node.hidden = !enabled; }
+  };
+
+  dom.modal.querySelector('[data-field="type"]').addEventListener("change", event => {
+    const type = event.target.value;
+    const portInput = dom.modal.querySelector('[data-field="port"]');
+    const previousDefault = CONNECTION_DEFAULT_PORTS[connection.type];
+    if (!portInput.value || Number(portInput.value) === previousDefault) {
+      portInput.value = CONNECTION_DEFAULT_PORTS[type] ?? 0;
+    }
+    connection.type = type;
+    syncTypeFields();
+  });
+  dom.modal.querySelector('[data-field="sshEnabled"]').addEventListener("change", syncSshFields);
+  syncTypeFields();
+
+  /** 调用测试接口，结果直接显示在弹窗底部。 */
+  dom.modal.querySelector("#connTest").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    const output = dom.modal.querySelector("#connTestResult");
+    button.disabled = true;
+    output.textContent = "测试中…";
+    output.dataset.state = "";
+    try {
+      const body = readConnectionForm();
+      const result = await api("/connections/test", {
+        method: "POST",
+        body: options.mode === "edit" ? { ...body, id: options.id } : body,
+      });
+      output.textContent = result.success ? (result.message || "连接成功") : (result.message || "连接失败");
+      output.dataset.state = result.success ? "ok" : "err";
+    } catch (error) {
+      output.textContent = error.message || String(error);
+      output.dataset.state = "err";
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  /** 保存连接；编辑活动连接时按需重新建连。 */
+  dom.modal.querySelector("#connSave").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    const body = readConnectionForm();
+    if (!body.name) {
+      toast("连接名称不能为空", "err");
+      dom.modal.querySelector('[data-field="name"]').focus();
+      return;
+    }
+    button.disabled = true;
+    try {
+      const wasActive = options.mode === "edit" && state.activeId === options.id;
+      const wasConnected = wasActive && Boolean(state.connections.find(item => item.id === options.id)?.connected);
+      if (options.mode === "edit") {
+        await api(`/connections/${encodeURIComponent(options.id)}`, { method: "PUT", body });
+      } else {
+        await api("/connections", { method: "POST", body });
+      }
+      closeModal();
+      await loadConnections();
+      if (wasActive && wasConnected) {
+        await connectConnection(options.id, { silent: true })
+          .catch(error => toast(`连接已保存，但重新连接失败：${error.message || error}`, "err"));
+      }
+      toast(options.mode === "edit" ? "连接已更新" : "连接已新增", "ok");
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  dom.modal.querySelector('[data-field="name"]').focus();
+}
+
+/**
+ * 删除连接。
+ *
+ * 删除前要求确认；若删除的是当前活动连接，同时清空页面中的库表上下文。
+ */
+function deleteConnection(id) {
+  const conn = state.connections.find(item => item.id === id);
+  if (!conn) { return; }
+  openConfirm({
+    title: "删除连接",
+    message: `确定删除「${conn.name}」？该操作只删除连接配置，不会修改数据库。`,
+    confirmText: "删除",
+    onConfirm: async () => {
+      const wasActive = state.activeId === id;
+      await api(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (wasActive) {
+        state.activeId = "";
+        state.databases = [];
+        state.schemas = [];
+        state.currentDatabase = "";
+        state.tables.clear();
+        state.columns.clear();
+        state.schemaExpanded.clear();
+        state.tableExpanded.clear();
+        state.selectedTable = null;
+        state.query.result = null;
+        state.query.error = "";
+        state.query.sql = "";
+        dom.consoleMeta.textContent = "";
+      }
+      closeModal();
+      await loadConnections();
+      renderConsole();
+      toast("连接已删除", "ok");
+    },
+  });
 }
 
 /** 连接指定连接并加载数据库结构。 */
@@ -909,6 +1259,12 @@ function resetResultView() {
     hidden: new Set(),
     menu: "",
     selected: null,
+    editMode: false,
+    edits: new Map(),
+    addedRows: [],
+    undoStack: [],
+    redoStack: [],
+    editingCell: null,
   };
 }
 
@@ -1493,34 +1849,71 @@ function rerenderResultWithFocus(selector, caret) {
 
 /* ── 执行历史 ─────────────────────────────────────────────── */
 
-/** 从 localStorage 读取执行历史；损坏或不存在时返回空数组。 */
-function loadHistory() {
+/** 旧版本历史所在的 localStorage 键。 */
+const LEGACY_HISTORY_KEY = "sqlens.history";
+
+/** 读取旧版本 localStorage 历史，解析失败时返回空数组。 */
+function readLegacyHistory() {
   try {
-    const parsed = JSON.parse(localStorage.getItem("sqlens.history") || "[]");
-    state.history = Array.isArray(parsed) ? parsed.slice(0, 200) : [];
+    const parsed = JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    state.history = [];
+    return [];
   }
 }
 
-/** 把执行历史写入 localStorage，失败时仅保留内存记录。 */
-function persistHistory() {
+/**
+ * 从 daemon 读取执行历史。
+ *
+ * 首次升级时若服务端没有历史而本地仍有旧记录，则整体迁移到服务端，
+ * 成功后删除 localStorage 键，避免两处数据长期分叉。
+ */
+async function loadHistory() {
+  const legacy = readLegacyHistory();
   try {
-    localStorage.setItem("sqlens.history", JSON.stringify(state.history.slice(0, 200)));
+    const data = await api("/history");
+    let items = Array.isArray(data?.history) ? data.history : [];
+    if (!items.length && legacy.length) {
+      const migrated = await api("/history", { method: "PUT", body: { history: legacy } });
+      items = Array.isArray(migrated?.history) ? migrated.history : [];
+    }
+    state.history = items.slice(0, 500);
+    if (legacy.length) {
+      try { localStorage.removeItem(LEGACY_HISTORY_KEY); } catch { /* 存储不可用时忽略 */ }
+    }
   } catch {
-    /* 隐私模式或配额不足时忽略 */
+    state.history = legacy.slice(0, 500);
   }
+  if (state.consoleTab === "history") { renderHistory(); }
 }
 
-/** 追加一条执行历史，最多保留 200 条。 */
+/**
+ * 追加一条执行历史。
+ *
+ * 先更新内存并立即重绘，再异步写入 daemon；写入失败只提示一次，
+ * 不影响查询结果展示。
+ */
 function pushHistory(entry) {
-  state.history.unshift({
+  const item = {
     id: `h-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
     ...entry,
-  });
-  if (state.history.length > 200) { state.history.length = 200; }
-  persistHistory();
+  };
+  state.history.unshift(item);
+  if (state.history.length > 500) { state.history.length = 500; }
   if (state.consoleTab === "history") { renderHistory(); }
+  api("/history", { method: "POST", body: item })
+    .then(data => {
+      if (Array.isArray(data?.history)) { state.history = data.history.slice(0, 500); }
+      if (state.consoleTab === "history") { renderHistory(); }
+    })
+    .catch(() => toast("执行历史保存失败", "err"));
+}
+
+/** 清空服务端与内存中的执行历史。 */
+async function clearHistory() {
+  state.history = [];
+  renderHistory();
+  await api("/history", { method: "DELETE" });
 }
 
 /** 渲染执行历史列表。 */
@@ -1898,6 +2291,7 @@ async function saveSettings() {
 function closeModal() {
   dom.modalScrim.hidden = true;
   dom.modal.innerHTML = "";
+  dom.modal.classList.remove("conn-modal");
 }
 
 /* ── 编辑器 ───────────────────────────────────────────────── */
@@ -2199,6 +2593,9 @@ function wireRail() {
     if (action === "connect") { void connectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
     if (action === "disconnect") { void disconnectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
     if (action === "refresh-connections") { void loadConnections().then(() => toast("连接已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
+    if (action === "add-connection") { void openConnectionForm({ mode: "create" }); return; }
+    if (action === "edit-connection") { void openConnectionForm({ mode: "edit", id: target.dataset.id }); return; }
+    if (action === "delete-connection") { deleteConnection(target.dataset.id); return; }
     if (action === "refresh-saved-queries") { void loadSavedQueries().then(() => toast("收藏已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
     if (action === "open-saved-query") { void openSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "rename-saved-query") { renameSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
@@ -2247,9 +2644,7 @@ function wireWorkbench() {
       return;
     }
     if (state.consoleTab === "history") {
-      state.history = [];
-      persistHistory();
-      renderHistory();
+      void clearHistory().catch(error => toast(error.message, "err"));
       return;
     }
     state.query.result = null;
@@ -2498,7 +2893,17 @@ function initEditor() {
     initial: "SELECT 1;",
     onChange: () => scheduleDraftSave(),
     onCursor: (line, column) => { dom.cursorPos.textContent = `行 ${line}，列 ${column}`; },
-    onRun: () => { void runQuery(); },
+    onRun: () => {
+      // 有选区时只执行选中内容；否则执行光标所在语句，且不覆盖编辑器全文。
+      const selection = editor.getSelection();
+      if (selection.trim()) {
+        void runQuery(selection, { keepEditor: true });
+        return;
+      }
+      const statement = editor.getStatementAtCursor();
+      void runQuery(statement || undefined, statement ? { keepEditor: true } : {});
+    },
+    onRunAll: () => { void runQuery(editor.getValue()); },
   });
 }
 
@@ -2523,7 +2928,7 @@ async function boot() {
   wireWorkbench();
   wireModal();
   wireSplitters();
-  loadHistory();
+  await loadHistory();
 
   setStatus("run", "加载中");
   const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);

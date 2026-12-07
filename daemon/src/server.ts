@@ -1,9 +1,12 @@
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { ConnectionService } from './services/connections';
+import { ConnectionAdminService } from './services/connectionAdmin';
 import { QueryService } from './services/query';
 import { SettingsService } from './services/settings';
 import { SavedQueryService, type SavedQuery } from './services/savedQueries';
+import { HistoryService } from './services/history';
+import { GridService } from './services/grid';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
 
@@ -12,9 +15,15 @@ const MAX_BODY = 1.5 * 1024 * 1024;
 
 const token = process.env.SQLENS_DAEMON_TOKEN || randomBytes(24).toString('hex');
 const connections = new ConnectionService();
+const connectionAdmin = new ConnectionAdminService(
+  undefined,
+  async id => connections.disconnect(id),
+);
 const queries = new QueryService(connections);
 const settings = new SettingsService();
 const savedQueries = new SavedQueryService();
+const history = new HistoryService();
+const grid = new GridService(connections);
 const logger = Logger.getInstance();
 
 /** 读取并解析 JSON 请求体，超过上限时拒绝。 */
@@ -78,6 +87,41 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (method === 'GET' && path === '/connections') {
     sendJson(res, 200, { connections: connections.list(), activeId: connections.getActiveId() });
     return;
+  }
+
+  if (method === 'POST' && path === '/connections') {
+    const body = await readJson(req);
+    const connection = await connectionAdmin.create(body);
+    sendJson(res, 200, { connection });
+    return;
+  }
+
+  if (method === 'POST' && path === '/connections/test') {
+    const body = await readJson(req);
+    const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined;
+    const result = await connectionAdmin.test(body, id);
+    sendJson(res, 200, result);
+    return;
+  }
+
+  const connectionIdMatch = /^\/connections\/([^/]+)$/.exec(path);
+  if (connectionIdMatch) {
+    const id = decodeURIComponent(connectionIdMatch[1]);
+    if (method === 'GET') {
+      sendJson(res, 200, { connection: connectionAdmin.get(id) });
+      return;
+    }
+    if (method === 'PUT') {
+      const body = await readJson(req);
+      const connection = await connectionAdmin.update(id, body);
+      sendJson(res, 200, { connection });
+      return;
+    }
+    if (method === 'DELETE') {
+      await connectionAdmin.remove(id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
   }
 
   if (method === 'GET' && path === '/saved-queries') {
@@ -210,6 +254,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
+  if (method === 'POST' && path === '/grid/preview') {
+    const body = await readJson(req);
+    sendJson(res, 200, grid.preview(body as never));
+    return;
+  }
+
+  if (method === 'POST' && path === '/grid/apply') {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.apply(body as never));
+    return;
+  }
+
   if (method === 'POST' && path === '/cancel') {
     const body = await readJson(req);
     await queries.cancel(typeof body.connectionId === 'string' ? body.connectionId : undefined);
@@ -231,6 +287,37 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (method === 'GET' && path === '/settings') {
     sendJson(res, 200, settings.get());
+    return;
+  }
+
+  if (method === 'GET' && path === '/history') {
+    sendJson(res, 200, { history: history.list() });
+    return;
+  }
+
+  if (method === 'POST' && path === '/history') {
+    const body = await readJson(req);
+    sendJson(res, 200, { history: history.add(body) });
+    return;
+  }
+
+  if (method === 'PUT' && path === '/history') {
+    const body = await readJson(req);
+    const items = Array.isArray(body.history) ? body.history : [];
+    sendJson(res, 200, { history: history.replace(items) });
+    return;
+  }
+
+  if (method === 'DELETE' && path === '/history') {
+    history.clear();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  const historyIdMatch = /^\/history\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && historyIdMatch) {
+    const id = decodeURIComponent(historyIdMatch[1]);
+    sendJson(res, 200, { history: history.remove(id) });
     return;
   }
 

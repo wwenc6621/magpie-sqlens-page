@@ -7,8 +7,7 @@
  */
 
 import { build } from "esbuild";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -25,7 +24,11 @@ export async function importTs(entry) {
   if (cache.has(absolute)) {
     return cache.get(absolute);
   }
-  const dir = mkdtempSync(join(tmpdir(), "sqlens-test-"));
+  // 输出目录必须位于项目内，否则 Node 会从系统临时目录向上查找
+  // node_modules，导致 mysql2 等外部依赖解析失败。
+  const cacheRoot = resolve("node_modules", ".cache", "sqlens-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const dir = mkdtempSync(join(cacheRoot, "run-"));
   const outfile = join(dir, "module.mjs");
   await build({
     entryPoints: [absolute],

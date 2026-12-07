@@ -25736,6 +25736,13 @@ ${match.trim().toUpperCase()} `);
     });
     const runKey = keymap.of([
       {
+        key: "Shift-Mod-Enter",
+        run: () => {
+          options.onRunAll?.();
+          return true;
+        }
+      },
+      {
         key: "Mod-Enter",
         run: () => {
           options.onRun?.();
@@ -25798,7 +25805,105 @@ ${match.trim().toUpperCase()} `);
         setValue(next, true);
       }
     }
-    return { view, getValue, setValue, insert: insert2, setDialect, format, focus: () => view.focus() };
+    function getSelection2() {
+      const range = view.state.selection.main;
+      return range.empty ? "" : view.state.sliceDoc(range.from, range.to);
+    }
+    function getStatementAtCursor() {
+      const text = getValue();
+      const cursor = view.state.selection.main.head;
+      const ranges = splitStatements(text);
+      const hit = ranges.find((range) => cursor >= range.from && cursor <= range.to) || ranges.find((range) => cursor < range.from) || ranges[ranges.length - 1];
+      return hit ? text.slice(hit.from, hit.to).trim() : "";
+    }
+    return {
+      view,
+      getValue,
+      setValue,
+      insert: insert2,
+      setDialect,
+      format,
+      getSelection: getSelection2,
+      getStatementAtCursor,
+      focus: () => view.focus()
+    };
+  }
+  function splitStatements(text) {
+    const ranges = [];
+    let start = 0;
+    let quote = "";
+    let lineComment = false;
+    let blockComment = false;
+    const push = (end) => {
+      const raw = text.slice(start, end);
+      if (raw.trim()) {
+        const leading = raw.length - raw.trimStart().length;
+        ranges.push({ from: start + leading, to: end - (raw.length - raw.trimEnd().length) });
+      }
+      start = end;
+    };
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index];
+      const next = text[index + 1];
+      if (lineComment) {
+        if (char === "\n") {
+          lineComment = false;
+        }
+        continue;
+      }
+      if (blockComment) {
+        if (char === "*" && next === "/") {
+          blockComment = false;
+          index += 1;
+        }
+        continue;
+      }
+      if (quote) {
+        if (char === "\\" && quote !== "]") {
+          index += 1;
+          continue;
+        }
+        if (quote === "]" && char === "]") {
+          if (next === "]") {
+            index += 1;
+            continue;
+          }
+          quote = "";
+          continue;
+        }
+        if (quote !== "]" && char === quote) {
+          if (next === quote) {
+            index += 1;
+            continue;
+          }
+          quote = "";
+        }
+        continue;
+      }
+      if (char === "-" && next === "-") {
+        lineComment = true;
+        index += 1;
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        blockComment = true;
+        index += 1;
+        continue;
+      }
+      if (char === "'" || char === '"' || char === "`") {
+        quote = char;
+        continue;
+      }
+      if (char === "[") {
+        quote = "]";
+        continue;
+      }
+      if (char === ";") {
+        push(index + 1);
+      }
+    }
+    push(text.length);
+    return ranges;
   }
 
   // web/src/main.js
@@ -26044,6 +26149,12 @@ ${match.trim().toUpperCase()} `);
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type">${esc(item.type)}</span>
           <span class="row-actions">
+            <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="\u7F16\u8F91\u8FDE\u63A5">
+              ${icon("edit")}
+            </button>
+            <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="\u5220\u9664\u8FDE\u63A5">
+              ${icon("trash")}
+            </button>
             <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? "\u65AD\u5F00" : "\u8FDE\u63A5"}">
               ${icon(item.connected ? "unplug" : "plug")}
             </button>
@@ -26060,7 +26171,7 @@ ${match.trim().toUpperCase()} `);
         <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${groupRows}</div>
       </div>`;
     }).join("");
-    const empty2 = state.connections.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u8FDE\u63A5</div>` : `<div class="sec-empty">\u8FD8\u6CA1\u6709\u8FDE\u63A5\u3002\u5148\u5728 VS Code \u7684 Sqlens \u6269\u5C55\u4E2D\u6DFB\u52A0\u6570\u636E\u5E93\u8FDE\u63A5\uFF0C\u518D\u70B9\u51FB\u53F3\u4E0A\u89D2\u5237\u65B0\u3002\u8FDE\u63A5\u6587\u4EF6\u8BFB\u53D6\u81EA <b>~/.config/sqlens/connections.json</b>\u3002</div>`;
+    const empty2 = state.connections.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u8FDE\u63A5</div>` : `<div class="sec-empty">\u8FD8\u6CA1\u6709\u8FDE\u63A5\u3002\u70B9\u51FB\u53F3\u4E0A\u89D2\u201C\u65B0\u589E\u8FDE\u63A5\u201D\u5373\u53EF\u5728\u9875\u9762\u5185\u6DFB\u52A0\uFF0C\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528 <b>~/.config/sqlens/connections.json</b>\u3002</div>`;
     return `
     <section class="sec conn-sec ${isSectionCollapsed("connections") ? "collapsed" : ""}">
       <div class="sec-head">
@@ -26068,6 +26179,7 @@ ${match.trim().toUpperCase()} `);
           <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>\u8FDE\u63A5<span class="sec-count">${state.connections.length}</span>
         </button>
         <div class="sec-actions">
+          <button class="ibtn" type="button" data-action="add-connection" title="\u65B0\u589E\u8FDE\u63A5">${icon("plus")}</button>
           <button class="ibtn" type="button" data-action="refresh-connections" title="\u5237\u65B0\u8FDE\u63A5">${icon("refresh")}</button>
         </div>
       </div>
@@ -26240,10 +26352,314 @@ ${match.trim().toUpperCase()} `);
   async function loadConnections() {
     const data = await api("/connections");
     state.connections = data.connections || [];
-    state.activeId = data.activeId || state.activeId;
+    state.activeId = data.activeId || "";
     syncConnectionGroups();
     renderRail();
     updateContext();
+  }
+  var CONNECTION_DEFAULT_PORTS = {
+    mysql: 3306,
+    mariadb: 3306,
+    postgresql: 5432,
+    redis: 6379,
+    mongodb: 27017,
+    mssql: 1433,
+    clickhouse: 8123,
+    elasticsearch: 9200,
+    sqlite: 0
+  };
+  var CONNECTION_TYPE_OPTIONS = [
+    ["mysql", "MySQL"],
+    ["mariadb", "MariaDB"],
+    ["postgresql", "PostgreSQL"],
+    ["sqlite", "SQLite"],
+    ["redis", "Redis"],
+    ["mongodb", "MongoDB"],
+    ["mssql", "SQL Server"],
+    ["clickhouse", "ClickHouse"],
+    ["elasticsearch", "Elasticsearch"]
+  ];
+  function isFileType(type) {
+    return /^(sqlite|duckdb)$/i.test(String(type || ""));
+  }
+  function connField(label, key, value, options = {}) {
+    const type = options.type || "text";
+    const attrs = [
+      `class="${type === "number" ? "num-input" : "text-input"}"`,
+      `data-field="${key}"`,
+      `type="${type}"`,
+      `value="${esc(value ?? "")}"`,
+      options.placeholder ? `placeholder="${esc(options.placeholder)}"` : "",
+      options.autocomplete ? `autocomplete="${esc(options.autocomplete)}"` : "",
+      options.spellcheck === false ? 'spellcheck="false"' : ""
+    ].filter(Boolean).join(" ");
+    return `
+    <label class="conn-field">
+      <span class="field-label">${esc(label)}</span>
+      <input ${attrs}>
+    </label>`;
+  }
+  function connSelect(label, key, options, value) {
+    return `
+    <label class="conn-field">
+      <span class="field-label">${esc(label)}</span>
+      <select class="text-input" data-field="${key}">
+        ${options.map(([optionValue, text]) => `<option value="${esc(optionValue)}" ${String(value) === optionValue ? "selected" : ""}>${esc(text)}</option>`).join("")}
+      </select>
+    </label>`;
+  }
+  function connSwitch(label, key, checked) {
+    return `
+    <div class="field conn-switch">
+      <div class="field-main">
+        <div class="field-label">${esc(label)}</div>
+      </div>
+      <label class="switch"><input type="checkbox" data-field="${key}" ${checked ? "checked" : ""}><i></i></label>
+    </div>`;
+  }
+  function readConnectionForm() {
+    const value = (key) => dom.modal.querySelector(`[data-field="${key}"]`);
+    const text = (key) => String(value(key)?.value ?? "").trim();
+    const secret = (key) => String(value(key)?.value ?? "");
+    const checked = (key) => Boolean(value(key)?.checked);
+    const type = text("type") || "mysql";
+    const body = {
+      name: text("name"),
+      type,
+      group: text("group"),
+      color: text("color"),
+      host: text("host"),
+      port: Number(text("port")) || 0,
+      username: text("username"),
+      database: text("database"),
+      filepath: text("filepath"),
+      ssl: { mode: text("sslMode") || "preferred" },
+      ssh: {
+        enabled: checked("sshEnabled"),
+        host: text("sshHost"),
+        port: Number(text("sshPort")) || 22,
+        username: text("sshUsername"),
+        authMethod: text("sshAuthMethod") || "password",
+        privateKeyPath: text("sshPrivateKeyPath")
+      }
+    };
+    if (checked("clearPassword")) {
+      body.password = null;
+    } else if (secret("password")) {
+      body.password = secret("password");
+    }
+    if (checked("clearSshPassword")) {
+      body.ssh.password = null;
+    } else if (secret("sshPassword")) {
+      body.ssh.password = secret("sshPassword");
+    }
+    if (checked("clearSshPassphrase")) {
+      body.ssh.passphrase = null;
+    } else if (secret("sshPassphrase")) {
+      body.ssh.passphrase = secret("sshPassphrase");
+    }
+    if (isFileType(type)) {
+      body.database = body.filepath;
+    }
+    return body;
+  }
+  async function openConnectionForm(options) {
+    let connection = {
+      name: "",
+      type: "mysql",
+      group: "",
+      color: "",
+      host: "127.0.0.1",
+      port: 3306,
+      username: "",
+      database: "",
+      filepath: "",
+      ssl: { mode: "preferred" },
+      ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: "~/.ssh/id_rsa" },
+      hasPassword: false
+    };
+    if (options.mode === "edit") {
+      try {
+        const data = await api(`/connections/${encodeURIComponent(options.id)}`);
+        connection = data.connection;
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        return;
+      }
+    }
+    const ssh = connection.ssh || {};
+    const secretHint = connection.hasPassword ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E";
+    dom.modal.classList.add("conn-modal");
+    dom.modal.innerHTML = `
+    <div class="modal-head">${options.mode === "edit" ? "\u7F16\u8F91\u8FDE\u63A5" : "\u65B0\u589E\u8FDE\u63A5"}
+      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <div class="conn-grid">
+        ${connField("\u540D\u79F0", "name", connection.name, { placeholder: "\u4F8B\u5982\uFF1A\u751F\u4EA7\u8BA2\u5355\u5E93" })}
+        ${connSelect("\u7C7B\u578B", "type", CONNECTION_TYPE_OPTIONS, connection.type)}
+        ${connField("\u5206\u7EC4", "group", connection.group, { placeholder: "\u672A\u5206\u7EC4" })}
+        ${connField("\u989C\u8272", "color", connection.color, { placeholder: "#4c8dff" })}
+      </div>
+      <div class="conn-grid conn-net">
+        ${connField("\u4E3B\u673A", "host", connection.host, { placeholder: "127.0.0.1", spellcheck: false })}
+        ${connField("\u7AEF\u53E3", "port", connection.port, { type: "number" })}
+        ${connField("\u7528\u6237\u540D", "username", connection.username, { autocomplete: "off", spellcheck: false })}
+        ${connField("\u5BC6\u7801", "password", "", { type: "password", placeholder: secretHint, autocomplete: "new-password" })}
+        ${connField("\u9ED8\u8BA4\u6570\u636E\u5E93", "database", connection.database, { spellcheck: false })}
+        ${connSelect("SSL \u6A21\u5F0F", "sslMode", [
+      ["disabled", "\u7981\u7528"],
+      ["preferred", "\u4F18\u5148"],
+      ["required", "\u5FC5\u9700"],
+      ["verify-ca", "\u6821\u9A8C CA"],
+      ["verify-full", "\u5B8C\u6574\u6821\u9A8C"]
+    ], connection.ssl?.mode || "preferred")}
+      </div>
+      <div class="conn-grid conn-file" hidden>
+        ${connField("\u6570\u636E\u5E93\u6587\u4EF6", "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
+      </div>
+      <label class="conn-check conn-clear-pass">
+        <input type="checkbox" data-field="clearPassword"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u5BC6\u7801
+      </label>
+      <div class="conn-section-title">SSH \u96A7\u9053</div>
+      ${connSwitch("\u542F\u7528 SSH \u96A7\u9053", "sshEnabled", ssh.enabled)}
+      <div class="conn-grid conn-ssh" ${ssh.enabled ? "" : "hidden"}>
+        ${connField("SSH \u4E3B\u673A", "sshHost", ssh.host, { placeholder: "\u8DF3\u677F\u673A\u5730\u5740", spellcheck: false })}
+        ${connField("SSH \u7AEF\u53E3", "sshPort", ssh.port || 22, { type: "number" })}
+        ${connField("SSH \u7528\u6237\u540D", "sshUsername", ssh.username, { autocomplete: "off", spellcheck: false })}
+        ${connSelect("\u8BA4\u8BC1\u65B9\u5F0F", "sshAuthMethod", [
+      ["password", "\u5BC6\u7801"],
+      ["privateKey", "\u79C1\u94A5"],
+      ["agent", "SSH Agent"]
+    ], ssh.authMethod || "password")}
+        ${connField("SSH \u5BC6\u7801", "sshPassword", "", { type: "password", placeholder: ssh.hasPassword ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
+        ${connField("\u79C1\u94A5\u8DEF\u5F84", "sshPrivateKeyPath", ssh.privateKeyPath, { placeholder: "~/.ssh/id_rsa", spellcheck: false })}
+        ${connField("\u79C1\u94A5\u53E3\u4EE4", "sshPassphrase", "", { type: "password", placeholder: ssh.hasPassphrase ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
+      </div>
+      <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
+        <input type="checkbox" data-field="clearSshPassword"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684 SSH \u5BC6\u7801
+      </label>
+      <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
+        <input type="checkbox" data-field="clearSshPassphrase"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u79C1\u94A5\u53E3\u4EE4
+      </label>
+      <p class="modal-note conn-hint">\u8FDE\u63A5\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528 <b>~/.config/sqlens/connections.json</b>\uFF0C\u5BC6\u7801\u4E0D\u4F1A\u56DE\u586B\u5230\u9875\u9762\u3002</p>
+    </div>
+    <div class="modal-foot">
+      <span class="conn-test-result" id="connTestResult"></span>
+      <button class="btn ghost" type="button" id="connTest">\u6D4B\u8BD5\u8FDE\u63A5</button>
+      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
+      <button class="btn primary" type="button" id="connSave">\u4FDD\u5B58</button>
+    </div>`;
+    dom.modalScrim.hidden = false;
+    const syncTypeFields = () => {
+      const type = String(dom.modal.querySelector('[data-field="type"]').value || "mysql");
+      const fileMode = isFileType(type);
+      dom.modal.querySelector(".conn-net").hidden = fileMode;
+      dom.modal.querySelector(".conn-file").hidden = !fileMode;
+    };
+    const syncSshFields = () => {
+      const enabled = dom.modal.querySelector('[data-field="sshEnabled"]').checked;
+      for (const node of dom.modal.querySelectorAll(".conn-ssh")) {
+        node.hidden = !enabled;
+      }
+    };
+    dom.modal.querySelector('[data-field="type"]').addEventListener("change", (event) => {
+      const type = event.target.value;
+      const portInput = dom.modal.querySelector('[data-field="port"]');
+      const previousDefault = CONNECTION_DEFAULT_PORTS[connection.type];
+      if (!portInput.value || Number(portInput.value) === previousDefault) {
+        portInput.value = CONNECTION_DEFAULT_PORTS[type] ?? 0;
+      }
+      connection.type = type;
+      syncTypeFields();
+    });
+    dom.modal.querySelector('[data-field="sshEnabled"]').addEventListener("change", syncSshFields);
+    syncTypeFields();
+    dom.modal.querySelector("#connTest").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const output = dom.modal.querySelector("#connTestResult");
+      button.disabled = true;
+      output.textContent = "\u6D4B\u8BD5\u4E2D\u2026";
+      output.dataset.state = "";
+      try {
+        const body = readConnectionForm();
+        const result = await api("/connections/test", {
+          method: "POST",
+          body: options.mode === "edit" ? { ...body, id: options.id } : body
+        });
+        output.textContent = result.success ? result.message || "\u8FDE\u63A5\u6210\u529F" : result.message || "\u8FDE\u63A5\u5931\u8D25";
+        output.dataset.state = result.success ? "ok" : "err";
+      } catch (error) {
+        output.textContent = error.message || String(error);
+        output.dataset.state = "err";
+      } finally {
+        button.disabled = false;
+      }
+    });
+    dom.modal.querySelector("#connSave").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const body = readConnectionForm();
+      if (!body.name) {
+        toast("\u8FDE\u63A5\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A", "err");
+        dom.modal.querySelector('[data-field="name"]').focus();
+        return;
+      }
+      button.disabled = true;
+      try {
+        const wasActive = options.mode === "edit" && state.activeId === options.id;
+        const wasConnected = wasActive && Boolean(state.connections.find((item) => item.id === options.id)?.connected);
+        if (options.mode === "edit") {
+          await api(`/connections/${encodeURIComponent(options.id)}`, { method: "PUT", body });
+        } else {
+          await api("/connections", { method: "POST", body });
+        }
+        closeModal();
+        await loadConnections();
+        if (wasActive && wasConnected) {
+          await connectConnection(options.id, { silent: true }).catch((error) => toast(`\u8FDE\u63A5\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u91CD\u65B0\u8FDE\u63A5\u5931\u8D25\uFF1A${error.message || error}`, "err"));
+        }
+        toast(options.mode === "edit" ? "\u8FDE\u63A5\u5DF2\u66F4\u65B0" : "\u8FDE\u63A5\u5DF2\u65B0\u589E", "ok");
+      } catch (error) {
+        toast(error.message || String(error), "err");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    dom.modal.querySelector('[data-field="name"]').focus();
+  }
+  function deleteConnection(id) {
+    const conn = state.connections.find((item) => item.id === id);
+    if (!conn) {
+      return;
+    }
+    openConfirm({
+      title: "\u5220\u9664\u8FDE\u63A5",
+      message: `\u786E\u5B9A\u5220\u9664\u300C${conn.name}\u300D\uFF1F\u8BE5\u64CD\u4F5C\u53EA\u5220\u9664\u8FDE\u63A5\u914D\u7F6E\uFF0C\u4E0D\u4F1A\u4FEE\u6539\u6570\u636E\u5E93\u3002`,
+      confirmText: "\u5220\u9664",
+      onConfirm: async () => {
+        const wasActive = state.activeId === id;
+        await api(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (wasActive) {
+          state.activeId = "";
+          state.databases = [];
+          state.schemas = [];
+          state.currentDatabase = "";
+          state.tables.clear();
+          state.columns.clear();
+          state.schemaExpanded.clear();
+          state.tableExpanded.clear();
+          state.selectedTable = null;
+          state.query.result = null;
+          state.query.error = "";
+          state.query.sql = "";
+          dom.consoleMeta.textContent = "";
+        }
+        closeModal();
+        await loadConnections();
+        renderConsole();
+        toast("\u8FDE\u63A5\u5DF2\u5220\u9664", "ok");
+      }
+    });
   }
   async function connectConnection(id, options = {}) {
     const conn = state.connections.find((item) => item.id === id);
@@ -27535,6 +27951,7 @@ ${match.trim().toUpperCase()} `);
   function closeModal() {
     dom.modalScrim.hidden = true;
     dom.modal.innerHTML = "";
+    dom.modal.classList.remove("conn-modal");
   }
   async function previewTable(schema, table) {
     const qualified = qualifiedTable(table, schema);
@@ -27820,6 +28237,18 @@ ${match.trim().toUpperCase()} `);
       }
       if (action === "refresh-connections") {
         void loadConnections().then(() => toast("\u8FDE\u63A5\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
+        return;
+      }
+      if (action === "add-connection") {
+        void openConnectionForm({ mode: "create" });
+        return;
+      }
+      if (action === "edit-connection") {
+        void openConnectionForm({ mode: "edit", id: target.dataset.id });
+        return;
+      }
+      if (action === "delete-connection") {
+        deleteConnection(target.dataset.id);
         return;
       }
       if (action === "refresh-saved-queries") {
@@ -28150,7 +28579,16 @@ ${match.trim().toUpperCase()} `);
         dom.cursorPos.textContent = `\u884C ${line}\uFF0C\u5217 ${column}`;
       },
       onRun: () => {
-        void runQuery();
+        const selection = editor.getSelection();
+        if (selection.trim()) {
+          void runQuery(selection, { keepEditor: true });
+          return;
+        }
+        const statement = editor.getStatementAtCursor();
+        void runQuery(statement || void 0, statement ? { keepEditor: true } : {});
+      },
+      onRunAll: () => {
+        void runQuery(editor.getValue());
       }
     });
   }

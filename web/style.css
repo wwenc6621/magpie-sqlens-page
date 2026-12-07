@@ -866,6 +866,24 @@ table.grid {
 .path-list { margin: 10px 0 0; padding: 9px 10px; border-radius: 6px; background: var(--surface); color: var(--muted); font: 9.5px/1.7 var(--mono); word-break: break-all; }
 .path-list b { color: var(--fg-2); font-weight: 500; }
 
+/* ── 连接表单 ─────────────────────────────────────────────── */
+
+.modal.conn-modal { width: 620px; }
+.conn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 8px 0; }
+.conn-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.conn-file .conn-field { grid-column: 1 / -1; }
+.conn-field .num-input { width: 100%; text-align: left; height: 32px; }
+.conn-field[hidden], .conn-grid[hidden], .conn-check[hidden], .conn-ssh[hidden] { display: none; }
+.conn-section-title { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-s); }
+.conn-switch { border-bottom: 0; padding: 8px 0 4px; }
+.conn-check { display: flex; align-items: center; gap: 6px; padding: 4px 0; color: var(--muted); font-size: var(--fs-s); }
+.conn-check input { margin: 0; }
+.conn-clear-pass { margin-top: 2px; }
+.conn-hint { margin: 10px 0 0; }
+.conn-test-result { margin-right: auto; align-self: center; font-size: var(--fs-s); color: var(--muted); }
+.conn-test-result[data-state="ok"] { color: var(--green); }
+.conn-test-result[data-state="err"] { color: var(--red); }
+
 /* ── 连接分组 ─────────────────────────────────────────────── */
 
 .conn-group { display: flex; flex-direction: column; gap: 1px; min-width: 0; }

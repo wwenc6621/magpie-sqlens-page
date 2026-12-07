@@ -183,6 +183,58 @@ var Logger = class _Logger {
   }
 };
 
+// daemon/src/core/types.ts
+var DatabaseType = /* @__PURE__ */ ((DatabaseType2) => {
+  DatabaseType2["MySQL"] = "mysql";
+  DatabaseType2["PostgreSQL"] = "postgresql";
+  DatabaseType2["SQLite"] = "sqlite";
+  DatabaseType2["Redis"] = "redis";
+  DatabaseType2["MongoDB"] = "mongodb";
+  DatabaseType2["MSSQL"] = "mssql";
+  DatabaseType2["MariaDB"] = "mariadb";
+  DatabaseType2["ClickHouse"] = "clickhouse";
+  DatabaseType2["Elasticsearch"] = "elasticsearch";
+  return DatabaseType2;
+})(DatabaseType || {});
+var SSLMode = /* @__PURE__ */ ((SSLMode2) => {
+  SSLMode2["Disabled"] = "disabled";
+  SSLMode2["Preferred"] = "preferred";
+  SSLMode2["Required"] = "required";
+  SSLMode2["VerifyCA"] = "verify-ca";
+  SSLMode2["VerifyFull"] = "verify-full";
+  return SSLMode2;
+})(SSLMode || {});
+function createDefaultConnectionConfig(type) {
+  const defaults = {
+    ["mysql" /* MySQL */]: { host: "127.0.0.1", port: 3306, username: "root" },
+    ["postgresql" /* PostgreSQL */]: { host: "127.0.0.1", port: 5432, username: "postgres" },
+    ["sqlite" /* SQLite */]: { host: "", port: 0, username: "" },
+    ["redis" /* Redis */]: { host: "127.0.0.1", port: 6379, username: "" },
+    ["mongodb" /* MongoDB */]: { host: "127.0.0.1", port: 27017, username: "" },
+    ["mssql" /* MSSQL */]: { host: "127.0.0.1", port: 1433, username: "sa" },
+    ["mariadb" /* MariaDB */]: { host: "127.0.0.1", port: 3306, username: "root" },
+    ["clickhouse" /* ClickHouse */]: { host: "127.0.0.1", port: 8123, username: "default" },
+    ["elasticsearch" /* Elasticsearch */]: { host: "127.0.0.1", port: 9200, username: "" }
+  };
+  const now = Date.now();
+  return {
+    id: "",
+    name: "",
+    type,
+    host: "127.0.0.1",
+    port: 3306,
+    username: "",
+    database: "",
+    ssl: { mode: "preferred" /* Preferred */ },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: "~/.ssh/id_rsa" },
+    options: {},
+    tags: [],
+    createdAt: now,
+    updatedAt: now,
+    ...defaults[type]
+  };
+}
+
 // daemon/src/core/drivers/MySQLDriver.ts
 var MySQLDriver = class extends BaseDriver {
   driverType = "mysql";
@@ -5385,6 +5437,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path2 from "path";
+var SHARED_FILE_VERSION = 1;
 var ENC_PREFIX = "enc:v1:";
 function getSharedConnectionsFilePath() {
   if (process.platform === "win32") {
@@ -5416,6 +5469,16 @@ function loadOrCreateKey() {
     }
   }
   return key;
+}
+function encryptSecret(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", loadOrCreateKey(), iv);
+  const data = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  return ENC_PREFIX + [
+    iv.toString("base64"),
+    cipher.getAuthTag().toString("base64"),
+    data.toString("base64")
+  ].join(":");
 }
 function decryptSecret(value) {
   if (!value.startsWith(ENC_PREFIX)) {
@@ -5457,6 +5520,21 @@ function loadSharedConnections() {
   } catch {
   }
   return [];
+}
+function saveSharedConnections(connections2) {
+  const file = getSharedConnectionsFilePath();
+  const encrypted = connections2.map((c) => withSecrets(c, encryptSecret));
+  fs.mkdirSync(path2.dirname(file), { recursive: true });
+  const payload = { version: SHARED_FILE_VERSION, connections: encrypted };
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 384 });
+  fs.renameSync(tmp, file);
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(file, 384);
+    } catch {
+    }
+  }
 }
 
 // daemon/src/core/connection/SSHTunnelManager.ts
@@ -5735,6 +5813,295 @@ var ConnectionService = class {
       color: config.color,
       connected: this.active.get(config.id)?.driver.isConnected === true,
       active: this.activeId === config.id
+    };
+  }
+};
+
+// daemon/src/services/connectionAdmin.ts
+import { randomUUID } from "node:crypto";
+var sharedStore = {
+  load: loadSharedConnections,
+  save: saveSharedConnections
+};
+function toPort(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
+}
+function toText(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+function isDatabaseType(value) {
+  return typeof value === "string" && Object.values(DatabaseType).includes(value);
+}
+function isSslMode(value) {
+  return typeof value === "string" && Object.values(SSLMode).includes(value);
+}
+var ConnectionAdminService = class {
+  /**
+   * 创建管理服务。
+   *
+   * @param store 连接持久化实现，默认使用共享加密文件
+   * @param beforeDelete 删除前钩子，用于断开仍处于打开状态的连接
+   */
+  constructor(store = sharedStore, beforeDelete = async () => void 0) {
+    this.store = store;
+    this.beforeDelete = beforeDelete;
+  }
+  logger = Logger.getInstance();
+  /** 列出全部连接配置，凭据只以布尔标记返回。 */
+  list() {
+    return this.store.load().map((config) => this.toPublic(config));
+  }
+  /** 读取单条连接配置；不存在时抛出明确错误。 */
+  get(id) {
+    const config = this.store.load().find((item) => item.id === id);
+    if (!config) {
+      throw new Error(`Connection not found: ${id}`);
+    }
+    return this.toPublic(config);
+  }
+  /**
+   * 新增连接。
+   *
+   * 未提供的字段使用对应数据库类型的默认值；名称必填，SQLite 必须提供文件路径。
+   */
+  async create(input) {
+    const type = isDatabaseType(input.type) ? input.type : "mysql" /* MySQL */;
+    const base = createDefaultConnectionConfig(type);
+    const config = this.applyInput(base, input);
+    config.id = randomUUID();
+    config.createdAt = Date.now();
+    config.updatedAt = config.createdAt;
+    this.validate(config);
+    const connections2 = this.store.load();
+    connections2.push(config);
+    this.store.save(connections2);
+    this.logger.logInfo(`\u5DF2\u65B0\u589E\u8FDE\u63A5 ${config.name} (${config.type})`);
+    return this.toPublic(config);
+  }
+  /**
+   * 更新连接。
+   *
+   * 密码字段留空时保留原有密码；显式传 null 才清空。连接处于打开状态时
+   * 由宿主先断开，保证后续使用新配置重新建连。
+   */
+  async update(id, input) {
+    const connections2 = this.store.load();
+    const index = connections2.findIndex((item) => item.id === id);
+    if (index < 0) {
+      throw new Error(`Connection not found: ${id}`);
+    }
+    const next = this.applyInput(connections2[index], input, true);
+    next.id = id;
+    next.createdAt = connections2[index].createdAt || Date.now();
+    this.validate(next);
+    const typeChanged = next.type !== connections2[index].type;
+    if (typeChanged || JSON.stringify(next) !== JSON.stringify(connections2[index])) {
+      await this.beforeDelete(id);
+    }
+    next.updatedAt = Date.now();
+    connections2[index] = next;
+    this.store.save(connections2);
+    this.logger.logInfo(`\u5DF2\u66F4\u65B0\u8FDE\u63A5 ${next.name} (${next.type})`);
+    return this.toPublic(next);
+  }
+  /** 删除连接；先断开再写回文件。 */
+  async remove(id) {
+    const connections2 = this.store.load();
+    const index = connections2.findIndex((item) => item.id === id);
+    if (index < 0) {
+      throw new Error(`Connection not found: ${id}`);
+    }
+    await this.beforeDelete(id);
+    const [removed] = connections2.splice(index, 1);
+    this.store.save(connections2);
+    this.logger.logInfo(`\u5DF2\u5220\u9664\u8FDE\u63A5 ${removed.name} (${removed.type})`);
+  }
+  /**
+   * 测试连接。
+   *
+   * 传 id 时以已保存配置为底稿，表单中的非空字段覆盖它；这样编辑弹窗
+   * 不必把密码回传浏览器也能复用已保存的凭据。SSH 隧道在 finally 中关闭。
+   */
+  async test(input, id) {
+    const saved = id ? this.store.load().find((item) => item.id === id) : void 0;
+    if (id && !saved) {
+      throw new Error(`Connection not found: ${id}`);
+    }
+    const type = isDatabaseType(input.type) ? input.type : saved?.type || "mysql" /* MySQL */;
+    const base = saved || createDefaultConnectionConfig(type);
+    const config = this.applyInput(base, input, Boolean(saved));
+    config.type = type;
+    this.validate(config);
+    const driver = DriverFactory.createDriver(config.type);
+    const runtimeConfig = {
+      ...config,
+      ssl: { ...config.ssl || {} },
+      ssh: { ...config.ssh || {} },
+      options: { ...config.options || {} },
+      tags: [...config.tags || []]
+    };
+    let tunnel;
+    try {
+      if (config.ssh?.enabled) {
+        const tunnels = new SSHTunnelManager();
+        tunnel = await tunnels.createTunnel(
+          config.id || "test",
+          config.ssh,
+          config.host,
+          config.port
+        );
+        runtimeConfig.host = tunnel.localHost;
+        runtimeConfig.port = tunnel.localPort;
+      }
+      const result = await driver.testConnection(runtimeConfig);
+      this.logger.logInfo(`\u8FDE\u63A5\u6D4B\u8BD5 ${config.name}: ${result.message}`);
+      return result;
+    } catch (error) {
+      this.logger.logError(`\u8FDE\u63A5\u6D4B\u8BD5\u5931\u8D25\uFF1A${config.name}`, error);
+      throw error;
+    } finally {
+      tunnel?.close();
+    }
+  }
+  /**
+   * 把表单字段合并到连接配置，未提供的字段保持原值。
+   *
+   * @param base 已保存配置或数据库类型默认值
+   * @param input 页面提交的表单字段
+   * @param preserveBlankSecrets 为 true 时，空字符串表示保留原凭据，
+   *        只有显式 null 才清空；新增连接时传 false，允许设置空密码
+   */
+  applyInput(base, input, preserveBlankSecrets = false) {
+    const next = {
+      ...base,
+      ssl: { ...base.ssl || {} },
+      ssh: { ...base.ssh || {} },
+      options: { ...base.options || {} },
+      tags: [...base.tags || []]
+    };
+    if (isDatabaseType(input.type)) {
+      next.type = input.type;
+    }
+    if (input.name !== void 0) {
+      next.name = toText(input.name);
+    }
+    if (input.host !== void 0) {
+      next.host = toText(input.host);
+    }
+    if (input.port !== void 0) {
+      next.port = toPort(input.port, next.port);
+    }
+    if (input.username !== void 0) {
+      next.username = toText(input.username);
+    }
+    if (input.database !== void 0) {
+      next.database = toText(input.database);
+    }
+    if (input.filepath !== void 0) {
+      next.filepath = toText(input.filepath);
+    }
+    if (input.group !== void 0) {
+      next.group = toText(input.group);
+    }
+    if (input.color !== void 0) {
+      const color = toText(input.color);
+      next.color = /^#[0-9a-f]{3,8}$/i.test(color) ? color : void 0;
+    }
+    if (input.tags !== void 0) {
+      next.tags = Array.isArray(input.tags) ? input.tags.map((tag) => String(tag).trim()).filter(Boolean) : [];
+    }
+    if (input.options !== void 0 && input.options && typeof input.options === "object") {
+      next.options = { ...input.options };
+    }
+    if (input.password !== void 0) {
+      next.password = this.mergeSecret(input.password, next.password, preserveBlankSecrets);
+    }
+    if (input.ssl !== void 0 && input.ssl && typeof input.ssl === "object") {
+      const ssl = input.ssl;
+      next.ssl = {
+        ...next.ssl,
+        mode: isSslMode(ssl.mode) ? ssl.mode : next.ssl.mode,
+        caPath: ssl.caPath !== void 0 ? toText(ssl.caPath) : next.ssl.caPath,
+        certPath: ssl.certPath !== void 0 ? toText(ssl.certPath) : next.ssl.certPath,
+        keyPath: ssl.keyPath !== void 0 ? toText(ssl.keyPath) : next.ssl.keyPath,
+        rejectUnauthorized: typeof ssl.rejectUnauthorized === "boolean" ? ssl.rejectUnauthorized : next.ssl.rejectUnauthorized
+      };
+    }
+    if (input.ssh !== void 0 && input.ssh && typeof input.ssh === "object") {
+      const ssh = input.ssh;
+      const authMethod = ssh.authMethod === "privateKey" || ssh.authMethod === "agent" ? ssh.authMethod : ssh.authMethod === "password" ? "password" : next.ssh.authMethod;
+      next.ssh = {
+        enabled: typeof ssh.enabled === "boolean" ? ssh.enabled : next.ssh.enabled,
+        host: ssh.host !== void 0 ? toText(ssh.host) : next.ssh.host,
+        port: ssh.port !== void 0 ? toPort(ssh.port, next.ssh.port || 22) : next.ssh.port,
+        username: ssh.username !== void 0 ? toText(ssh.username) : next.ssh.username,
+        authMethod,
+        password: ssh.password !== void 0 ? this.mergeSecret(ssh.password, next.ssh.password, preserveBlankSecrets) : next.ssh.password,
+        privateKeyPath: ssh.privateKeyPath !== void 0 ? toText(ssh.privateKeyPath) : next.ssh.privateKeyPath,
+        passphrase: ssh.passphrase !== void 0 ? this.mergeSecret(ssh.passphrase, next.ssh.passphrase, preserveBlankSecrets) : next.ssh.passphrase
+      };
+    }
+    if (next.type === "sqlite" /* SQLite */) {
+      next.host = "";
+      next.port = 0;
+      next.username = "";
+      if (!next.filepath && next.database) {
+        next.filepath = next.database;
+      }
+      if (next.filepath) {
+        next.database = next.filepath;
+      }
+    }
+    return next;
+  }
+  /**
+   * 合并密码类字段。
+   *
+   * 编辑场景中浏览器不回填密码，空字符串必须解释为“保留原值”；
+   * 显式 null 才代表用户主动清除。
+   */
+  mergeSecret(value, current, preserveBlankSecrets) {
+    if (value === null) {
+      return void 0;
+    }
+    const text = String(value);
+    if (preserveBlankSecrets && text === "") {
+      return current;
+    }
+    return text;
+  }
+  /** 校验必填字段，错误信息直接展示给页面。 */
+  validate(config) {
+    if (!config.name) {
+      throw new Error("\u8FDE\u63A5\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A");
+    }
+    if (config.type === "sqlite" /* SQLite */ && !config.filepath && !config.database) {
+      throw new Error("SQLite \u8FDE\u63A5\u9700\u8981\u586B\u5199\u6570\u636E\u5E93\u6587\u4EF6\u8DEF\u5F84");
+    }
+    if (config.type !== "sqlite" /* SQLite */ && !config.host) {
+      throw new Error("\u4E3B\u673A\u5730\u5740\u4E0D\u80FD\u4E3A\u7A7A");
+    }
+    if (!Number.isFinite(config.port)) {
+      throw new Error("\u7AEF\u53E3\u5FC5\u987B\u662F\u6570\u5B57");
+    }
+  }
+  /** 去掉凭据后返回页面可用的配置。 */
+  toPublic(config) {
+    const { password, ssh, ...rest } = config;
+    return {
+      ...rest,
+      hasPassword: Boolean(password),
+      ssh: {
+        enabled: Boolean(ssh?.enabled),
+        host: ssh?.host || "",
+        port: ssh?.port || 22,
+        username: ssh?.username || "",
+        authMethod: ssh?.authMethod || "password",
+        privateKeyPath: ssh?.privateKeyPath,
+        hasPassword: Boolean(ssh?.password),
+        hasPassphrase: Boolean(ssh?.passphrase && ssh.passphrase !== "<ask>")
+      }
     };
   }
 };
@@ -6269,147 +6636,10 @@ var QueryService = class {
   }
 };
 
-// daemon/src/services/sessions.ts
-import { randomUUID } from "node:crypto";
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
+// daemon/src/services/settings.ts
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname as dirname2, join as join3 } from "node:path";
-var MAX_SESSIONS = 200;
-var MAX_MESSAGES = 300;
-var SessionStore = class {
-  filePath;
-  constructor(filePath) {
-    this.filePath = filePath || join3(configDir(), "sessions.json");
-  }
-  /** 读取全部会话；文件缺失或损坏时返回空列表。 */
-  list() {
-    try {
-      const parsed = JSON.parse(readFileSync3(this.filePath, "utf8"));
-      if (Array.isArray(parsed.sessions)) {
-        return parsed.sessions.sort((a, b) => b.updatedAt - a.updatedAt);
-      }
-    } catch {
-    }
-    return [];
-  }
-  /** 读取单个会话。 */
-  get(id) {
-    return this.list().find((session) => session.id === id);
-  }
-  /**
-   * 读取会话摘要。
-   *
-   * 列表只需要标题与最后一条消息；把完整消息留在 /sessions/:id，
-   * 避免会话多时一次传输数百 KB。
-   */
-  summaries() {
-    return this.list().map((session) => {
-      const last = session.messages[session.messages.length - 1];
-      return {
-        id: session.id,
-        title: session.title,
-        connectionId: session.connectionId,
-        database: session.database,
-        messageCount: session.messages.length,
-        lastMessage: last?.content?.slice(0, 120),
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt
-      };
-    });
-  }
-  /** 新建会话并返回完整对象。 */
-  create(input = {}) {
-    const now = Date.now();
-    const session = {
-      id: randomUUID(),
-      title: input.title?.trim() || "\u65B0\u4F1A\u8BDD",
-      connectionId: input.connectionId,
-      database: input.database,
-      messages: [],
-      createdAt: now,
-      updatedAt: now
-    };
-    const sessions2 = this.list();
-    sessions2.unshift(session);
-    this.write(sessions2);
-    return session;
-  }
-  /** 更新会话标题或绑定上下文。 */
-  update(id, patch) {
-    const sessions2 = this.list();
-    const index = sessions2.findIndex((session) => session.id === id);
-    if (index < 0) {
-      throw new Error(`Session not found: ${id}`);
-    }
-    sessions2[index] = { ...sessions2[index], ...patch, updatedAt: Date.now() };
-    this.write(sessions2);
-    return sessions2[index];
-  }
-  /** 追加一条消息；会话不存在时自动创建。 */
-  append(id, message) {
-    const sessions2 = this.list();
-    let index = sessions2.findIndex((session2) => session2.id === id);
-    if (index < 0) {
-      const created = this.create({ title: message.content.slice(0, 40) || "\u65B0\u4F1A\u8BDD" });
-      sessions2.unshift(created);
-      index = 0;
-    }
-    const entry = {
-      ...message,
-      id: randomUUID(),
-      createdAt: Date.now()
-    };
-    const session = sessions2[index];
-    session.messages.push(entry);
-    if (session.messages.length > MAX_MESSAGES) {
-      session.messages = session.messages.slice(-MAX_MESSAGES);
-    }
-    if (session.messages.length === 1 && session.title === "\u65B0\u4F1A\u8BDD" && message.role === "user") {
-      session.title = message.content.slice(0, 40) || "\u65B0\u4F1A\u8BDD";
-    }
-    session.updatedAt = Date.now();
-    this.write(sessions2);
-    return entry;
-  }
-  /** 删除会话。 */
-  remove(id) {
-    this.write(this.list().filter((session) => session.id !== id));
-  }
-  /** 清空指定会话的消息，保留标题与连接上下文。 */
-  clearMessages(id) {
-    const sessions2 = this.list();
-    const index = sessions2.findIndex((session) => session.id === id);
-    if (index < 0) {
-      throw new Error(`Session not found: ${id}`);
-    }
-    sessions2[index] = { ...sessions2[index], messages: [], updatedAt: Date.now() };
-    this.write(sessions2);
-    return sessions2[index];
-  }
-  /** 清空会话；用于设置页的“清除对话”。 */
-  clear() {
-    this.write([]);
-  }
-  /** 原子写入会话文件。 */
-  write(sessions2) {
-    const payload = {
-      version: 1,
-      sessions: sessions2.slice(0, MAX_SESSIONS)
-    };
-    mkdirSync2(dirname2(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.tmp`;
-    writeFileSync2(tmp, JSON.stringify(payload, null, 2), { mode: 384 });
-    renameSync2(tmp, this.filePath);
-  }
-};
-function configDir() {
-  return process.env.SQLENS_PAGE_CONFIG || join3(process.env.XDG_CONFIG_HOME || join3(homedir3(), ".config"), "magpie", "sqlens-page");
-}
-
-// daemon/src/services/settings.ts
-import { existsSync as existsSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync4, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { homedir as homedir4 } from "node:os";
-import { dirname as dirname3, join as join4 } from "node:path";
 var DEFAULTS = {
   readOnly: true,
   allowWrite: false,
@@ -6421,8 +6651,8 @@ var DEFAULTS = {
 var SettingsService = class {
   filePath;
   constructor(filePath) {
-    this.filePath = filePath || join4(
-      process.env.SQLENS_PAGE_CONFIG || join4(process.env.XDG_CONFIG_HOME || join4(homedir4(), ".config"), "magpie", "sqlens-page"),
+    this.filePath = filePath || join3(
+      process.env.SQLENS_PAGE_CONFIG || join3(process.env.XDG_CONFIG_HOME || join3(homedir3(), ".config"), "magpie", "sqlens-page"),
       "settings.json"
     );
   }
@@ -6433,7 +6663,7 @@ var SettingsService = class {
       return merged;
     }
     try {
-      const raw = JSON.parse(readFileSync4(this.filePath, "utf8"));
+      const raw = JSON.parse(readFileSync3(this.filePath, "utf8"));
       for (const key of Object.keys(DEFAULTS)) {
         const value = raw[key];
         if (typeof value === typeof DEFAULTS[key]) {
@@ -6464,566 +6694,11 @@ var SettingsService = class {
     if (!Number.isFinite(next.timeoutMs) || next.timeoutMs < 1e3) {
       next.timeoutMs = DEFAULTS.timeoutMs;
     }
-    mkdirSync3(dirname3(this.filePath), { recursive: true });
+    mkdirSync2(dirname2(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.tmp`;
-    writeFileSync3(tmp, JSON.stringify(next, null, 2), { mode: 384 });
-    renameSync3(tmp, this.filePath);
+    writeFileSync2(tmp, JSON.stringify(next, null, 2), { mode: 384 });
+    renameSync2(tmp, this.filePath);
     return next;
-  }
-};
-
-// daemon/src/services/chat.ts
-import { readFileSync as readFileSync5 } from "node:fs";
-import { homedir as homedir5 } from "node:os";
-import { join as join5 } from "node:path";
-
-// daemon/src/tools.ts
-function normalizeSchema(ctx, connectionId, schema) {
-  const value = typeof schema === "string" ? schema.trim() : "";
-  if (!value) {
-    return void 0;
-  }
-  try {
-    const entry = ctx.connections.getDriver(connectionId);
-    if (entry.driver.driverType === "sqlite") {
-      const database = entry.config.database;
-      const fileName = database ? database.split(/[\\/]/).pop() : void 0;
-      if (value === database || value === fileName) {
-        return void 0;
-      }
-    }
-  } catch {
-  }
-  return value;
-}
-function toolDefinitions() {
-  const connectionArg = {
-    type: "string",
-    description: "Connection id from list_connections. Omit to use the active connection."
-  };
-  const schemaArg = {
-    type: "string",
-    description: 'Logical schema from list_schemas. SQLite uses "main" (not the database file name); MySQL and ClickHouse use the database name. Omit to use the default schema.'
-  };
-  return [
-    {
-      name: "list_connections",
-      description: "List database connections available in Sqlens. Returns id, name, type and database; credentials are never returned.",
-      parameters: { type: "object", properties: {}, additionalProperties: false }
-    },
-    {
-      name: "list_databases",
-      description: "List databases on an open connection. Call connect first when the connection is closed. For MySQL and ClickHouse this is also the schema namespace; for SQLite it returns the database file name.",
-      parameters: {
-        type: "object",
-        properties: { connectionId: connectionArg },
-        additionalProperties: false
-      }
-    },
-    {
-      name: "list_schemas",
-      description: 'List logical schemas on an open connection. SQLite returns "main"; MySQL and ClickHouse return none because the database is the namespace.',
-      parameters: {
-        type: "object",
-        properties: {
-          connectionId: connectionArg,
-          database: {
-            type: "string",
-            description: "Database name from list_databases used to scope the listing. Omit for file-based connections such as SQLite."
-          }
-        },
-        additionalProperties: false
-      }
-    },
-    {
-      name: "list_tables",
-      description: "List tables and views in a schema. Omit schema to use the default schema.",
-      parameters: {
-        type: "object",
-        properties: { connectionId: connectionArg, schema: schemaArg },
-        additionalProperties: false
-      }
-    },
-    {
-      name: "describe_table",
-      description: "Describe columns, primary key and indexes of a table.",
-      parameters: {
-        type: "object",
-        properties: {
-          connectionId: connectionArg,
-          table: { type: "string", description: "Table name." },
-          schema: schemaArg
-        },
-        required: ["table"],
-        additionalProperties: false
-      }
-    },
-    {
-      name: "search_schema",
-      description: "Search table and column names by keyword in the current schema.",
-      parameters: {
-        type: "object",
-        properties: {
-          connectionId: connectionArg,
-          keyword: { type: "string", description: "Table or column name fragment." },
-          schema: schemaArg
-        },
-        required: ["keyword"],
-        additionalProperties: false
-      }
-    },
-    {
-      name: "run_query",
-      description: "Run one read-only SQL statement. Results are capped by maxRows. Use LIMIT for large tables.",
-      parameters: {
-        type: "object",
-        properties: {
-          connectionId: connectionArg,
-          sql: { type: "string" },
-          maxRows: { type: "number", minimum: 1, maximum: 1e3 }
-        },
-        required: ["sql"],
-        additionalProperties: false
-      }
-    },
-    {
-      name: "write_query",
-      description: "Run one write statement. Disabled unless allowWrite is on in the plugin settings; UPDATE/DELETE must have a WHERE clause.",
-      parameters: {
-        type: "object",
-        properties: { connectionId: connectionArg, sql: { type: "string" } },
-        required: ["sql"],
-        additionalProperties: false
-      }
-    }
-  ];
-}
-function openAiTools() {
-  return toolDefinitions().map((tool) => ({
-    type: "function",
-    function: { name: tool.name, description: tool.description, parameters: tool.parameters }
-  }));
-}
-async function executeTool(name, args, ctx) {
-  const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
-  switch (name) {
-    case "list_connections":
-      return { connections: ctx.connections.list() };
-    case "list_databases":
-      return { databases: await ctx.connections.listDatabases(connectionId) };
-    case "list_schemas":
-      return {
-        schemas: await ctx.connections.listSchemas(
-          connectionId,
-          typeof args.database === "string" ? args.database : void 0
-        )
-      };
-    case "list_tables":
-      return {
-        tables: await ctx.connections.listTables(
-          connectionId,
-          normalizeSchema(ctx, connectionId, args.schema)
-        )
-      };
-    case "describe_table": {
-      const table = String(args.table ?? "");
-      if (!table) {
-        throw new Error("table is required");
-      }
-      const schema = normalizeSchema(ctx, connectionId, args.schema);
-      const entry = ctx.connections.getDriver(connectionId);
-      const [columns, primaryKey, indexes] = await Promise.all([
-        entry.driver.getColumns(table, schema),
-        entry.driver.getPrimaryKey(table, schema),
-        entry.driver.getIndexes(table, schema)
-      ]);
-      return { table, schema, columns, primaryKey, indexes };
-    }
-    case "search_schema": {
-      const keyword = String(args.keyword ?? "").trim().toLowerCase();
-      if (!keyword) {
-        throw new Error("keyword is required");
-      }
-      const schema = normalizeSchema(ctx, connectionId, args.schema);
-      const entry = ctx.connections.getDriver(connectionId);
-      const tables = await entry.driver.getTables(schema);
-      const hits = [];
-      for (const table of tables) {
-        if (table.name.toLowerCase().includes(keyword)) {
-          hits.push({ table: table.name, columns: [] });
-          continue;
-        }
-        const columns = await entry.driver.getColumns(table.name, schema).catch(() => []);
-        const matched = columns.filter((column) => column.name.toLowerCase().includes(keyword)).map((column) => column.name);
-        if (matched.length) {
-          hits.push({ table: table.name, columns: matched });
-        }
-      }
-      return { keyword, matches: hits.slice(0, 50) };
-    }
-    case "run_query":
-      return ctx.queries.run(connectionId, String(args.sql ?? ""), {
-        maxRows: typeof args.maxRows === "number" ? args.maxRows : ctx.settings.get().maxRows,
-        timeoutMs: ctx.settings.get().timeoutMs,
-        guard: { readOnly: true, allowWrite: false }
-      });
-    case "write_query": {
-      const settings2 = ctx.settings.get();
-      return ctx.queries.run(connectionId, String(args.sql ?? ""), {
-        maxRows: settings2.maxRows,
-        timeoutMs: settings2.timeoutMs,
-        guard: {
-          readOnly: false,
-          allowWrite: settings2.allowWrite,
-          allowDdl: settings2.allowDdl
-        }
-      });
-    }
-    default:
-      throw new Error(`Unknown tool: ${name}`);
-  }
-}
-
-// daemon/src/services/chat.ts
-var MAX_TOOL_ROUNDS = 5;
-var MAX_HISTORY_MESSAGES = 40;
-var MAX_TOOL_RESULT_CHARS = 6e4;
-var GatewayClient = class {
-  baseUrl;
-  apiKey;
-  /** 返回网关根地址，优先使用 MAGPIE_ADDR，其次读取 magpie 配置端口。 */
-  url() {
-    if (this.baseUrl) {
-      return this.baseUrl;
-    }
-    const candidates = [];
-    const addr = process.env.MAGPIE_ADDR;
-    if (addr && /^[\w.-]+:\d+$/.test(addr)) {
-      candidates.push(`http://${addr}`);
-    }
-    const configDir2 = process.env.MAGPIE_CONFIG_DIR || (process.env.XDG_CONFIG_HOME ? join5(process.env.XDG_CONFIG_HOME, "magpie") : join5(homedir5(), ".config", "magpie"));
-    try {
-      const settings2 = JSON.parse(readFileSync5(join5(configDir2, "settings.json"), "utf8"));
-      const port = Number(settings2.port ?? settings2.gatewayPort ?? settings2.listen);
-      if (Number.isFinite(port) && port > 0) {
-        candidates.push(`http://127.0.0.1:${port}`);
-      }
-    } catch {
-    }
-    candidates.push("http://127.0.0.1:3425");
-    this.baseUrl = candidates[0].replace(/\/+$/, "");
-    return this.baseUrl;
-  }
-  /** 读取网关 key：优先环境变量，其次 magpie 的 caller-keys.json。 */
-  key() {
-    if (this.apiKey !== void 0) {
-      return this.apiKey;
-    }
-    this.apiKey = process.env.MAGPIE_API_KEY || process.env.MAGPIE_GATEWAY_KEY || "";
-    if (this.apiKey) {
-      return this.apiKey;
-    }
-    try {
-      const dir = process.env.XDG_CONFIG_HOME ? join5(process.env.XDG_CONFIG_HOME, "magpie") : join5(homedir5(), ".config", "magpie");
-      const list = JSON.parse(readFileSync5(join5(dir, "caller-keys.json"), "utf8"));
-      const hit = Array.isArray(list) ? list.find((item) => typeof item.secret === "string" && item.name) || list.find((item) => typeof item.secret === "string") : void 0;
-      if (hit?.secret) {
-        this.apiKey = String(hit.secret);
-      }
-    } catch {
-    }
-    return this.apiKey || "";
-  }
-  /** 统一构造请求头。 */
-  headers() {
-    const headers = { "content-type": "application/json" };
-    const key = this.key();
-    if (key) {
-      headers.authorization = `Bearer ${key}`;
-    }
-    return headers;
-  }
-  /** 列出网关可用模型，并保留展示名与思考强度元数据。 */
-  async models() {
-    const response = await fetch(`${this.url()}/v1/models`, {
-      headers: this.headers(),
-      signal: AbortSignal.timeout(5e3)
-    });
-    if (!response.ok) {
-      throw new Error(`Magpie gateway ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    }
-    const body = await response.json();
-    return (body.data || []).filter((item) => typeof item.id === "string").map((item) => {
-      const levels = Array.isArray(item.reasoning_levels) ? item.reasoning_levels.filter(Boolean).map(String) : [];
-      const supported = Array.isArray(item.supported_reasoning_levels) ? item.supported_reasoning_levels.map((level) => String(level?.effort || "")).filter(Boolean) : [];
-      return {
-        id: item.id,
-        name: item.name,
-        displayName: item.display_name,
-        magpie_label: item.magpie_label,
-        reasoningLevels: levels.length ? levels : supported,
-        reasoning_levels: item.reasoning_levels,
-        supported_reasoning_levels: item.supported_reasoning_levels
-      };
-    });
-  }
-};
-var ChatService = class {
-  constructor(sessions2, toolContext) {
-    this.sessions = sessions2;
-    this.toolContext = toolContext;
-  }
-  gateway = new GatewayClient();
-  tools = openAiTools();
-  /** 列出可用模型，供页面选择。 */
-  async models() {
-    return this.gateway.models();
-  }
-  /**
-   * 执行一轮对话并通过 emit 推送流式事件。
-   *
-   * 工具最多循环 MAX_TOOL_ROUNDS 轮，防止模型反复调用导致请求失控。
-   */
-  async run(request, emit, signal) {
-    const session = this.sessions.get(request.sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${request.sessionId}`);
-    }
-    const userMessage = request.message?.trim();
-    if (!userMessage) {
-      throw new Error("Message is empty");
-    }
-    const storedUser = this.sessions.append(session.id, { role: "user", content: userMessage });
-    const messages = this.buildHistory({ ...session, messages: [...session.messages, storedUser] }, request.agent);
-    const model = request.model?.trim() || await this.pickModel();
-    emit({ type: "start", sessionId: session.id });
-    const toolCalls = [];
-    let answer = "";
-    try {
-      for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-        if (signal?.aborted) {
-          emit({ type: "aborted" });
-          return;
-        }
-        const result = await this.streamOne(model, messages, emit, signal, request.effort);
-        answer += result.text;
-        if (!result.calls.length) {
-          break;
-        }
-        if (round === MAX_TOOL_ROUNDS) {
-          throw new Error("Tool loop exceeded the maximum number of rounds");
-        }
-        messages.push({
-          role: "assistant",
-          content: result.text || null,
-          tool_calls: result.calls
-        });
-        for (const call of result.calls) {
-          if (signal?.aborted) {
-            emit({ type: "aborted" });
-            return;
-          }
-          const parsed = this.parseArgs(call.function.arguments);
-          emit({ type: "tool_start", name: call.function.name, args: parsed });
-          try {
-            const output = await executeTool(call.function.name, parsed, this.toolContext);
-            const text = this.limit(JSON.stringify(output));
-            toolCalls.push({ name: call.function.name, args: parsed, result: output });
-            emit({ type: "tool_end", name: call.function.name, ok: true, summary: this.summarize(output) });
-            messages.push({ role: "tool", tool_call_id: call.id, content: text });
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            toolCalls.push({ name: call.function.name, args: parsed, error: message });
-            emit({ type: "tool_end", name: call.function.name, ok: false, summary: message });
-            messages.push({ role: "tool", tool_call_id: call.id, content: `Error: ${message}` });
-          }
-        }
-      }
-      const saved = this.sessions.append(session.id, {
-        role: "assistant",
-        content: answer || "\uFF08\u672C\u8F6E\u6CA1\u6709\u8FD4\u56DE\u6587\u672C\uFF09",
-        toolCalls: toolCalls.length ? toolCalls : void 0
-      });
-      emit({ type: "done", message: saved });
-    } catch (error) {
-      if (signal?.aborted) {
-        emit({ type: "aborted" });
-        return;
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      emit({ type: "error", message });
-    }
-  }
-  /** 组装系统提示与最近若干轮对话，并按助手角色调整回答侧重。 */
-  buildHistory(session, agent) {
-    const binding = [];
-    if (session.connectionId) {
-      binding.push(`\u5F53\u524D\u4F1A\u8BDD\u7ED1\u5B9A\u7684\u8FDE\u63A5 id \u662F ${session.connectionId}\uFF0C\u8C03\u7528\u5DE5\u5177\u65F6\u4F18\u5148\u4F7F\u7528\u8BE5\u8FDE\u63A5\u3002`);
-    }
-    if (session.database) {
-      binding.push(`\u5F53\u524D\u6570\u636E\u5E93\u662F ${session.database}\u3002`);
-    }
-    const system = {
-      role: "system",
-      content: [
-        "\u4F60\u662F Sqlens \u6570\u636E\u5E93\u52A9\u624B\uFF0C\u8FD0\u884C\u5728 magpie \u7684 Sqlens \u9875\u9762\u4E2D\u3002",
-        this.agentInstruction(agent),
-        "\u4F60\u53EF\u4EE5\u8C03\u7528\u5DE5\u5177\u67E5\u770B\u8FDE\u63A5\u3001\u6570\u636E\u5E93\u3001schema\u3001\u8868\u548C\u5217\uFF0C\u5E76\u6267\u884C\u53EA\u8BFB SQL\u3002",
-        "\u56DE\u7B54\u4F7F\u7528\u4E2D\u6587\uFF0C\u5148\u7ED9\u7ED3\u8BBA\uFF0C\u518D\u7ED9\u5FC5\u8981\u4F9D\u636E\uFF1BSQL \u4F7F\u7528 fenced code block\u3002",
-        "\u4E0D\u8981\u7F16\u9020\u8868\u540D\u6216\u5B57\u6BB5\u540D\uFF0C\u4E0D\u786E\u5B9A\u65F6\u5148\u8C03\u7528 search_schema \u6216 describe_table\u3002",
-        "list_schemas \u8FD4\u56DE\u903B\u8F91 schema\uFF1Blist_tables\u3001describe_table\u3001search_schema \u7684 schema \u53C2\u6570\u5E94\u4F7F\u7528\u8BE5\u903B\u8F91 schema\uFF08SQLite \u901A\u5E38\u4E3A main\uFF09\uFF0C\u4E0D\u8981\u4F20\u6570\u636E\u5E93\u6587\u4EF6\u540D\u3002",
-        "\u5199\u64CD\u4F5C\u9ED8\u8BA4\u5173\u95ED\uFF1B\u9700\u8981\u5199\u5165\u65F6\u63D0\u793A\u7528\u6237\u5728\u9875\u9762\u4E2D\u624B\u52A8\u6267\u884C\u6216\u8C03\u6574\u63D2\u4EF6\u8BBE\u7F6E\u3002",
-        ...binding
-      ].join("\n")
-    };
-    const history = session.messages.slice(-MAX_HISTORY_MESSAGES).filter((message) => message.role !== "system").map((message) => ({
-      role: message.role,
-      content: message.content
-    }));
-    return [system, ...history];
-  }
-  /** 返回助手角色的附加提示；未知角色回退到通用助手。 */
-  agentInstruction(agent) {
-    if (agent === "analyst") {
-      return "\u5F53\u524D\u89D2\u8272\u662F\u6570\u636E\u5206\u6790\u52A9\u624B\uFF1A\u4F18\u5148\u786E\u8BA4\u6307\u6807\u53E3\u5F84\u3001\u65F6\u95F4\u8303\u56F4\u4E0E\u805A\u5408\u7EF4\u5EA6\uFF0C\u7ED9\u51FA\u53EF\u590D\u6838\u7684\u7EDF\u8BA1 SQL\uFF0C\u5E76\u89E3\u91CA\u7ED3\u679C\u542B\u4E49\u3002";
-    }
-    if (agent === "tuner") {
-      return "\u5F53\u524D\u89D2\u8272\u662F SQL \u8C03\u4F18\u52A9\u624B\uFF1A\u5173\u6CE8\u6267\u884C\u8BA1\u5212\u3001\u7D22\u5F15\u547D\u4E2D\u3001\u626B\u63CF\u884C\u6570\u4E0E\u6539\u5199\u65B9\u5F0F\uFF0C\u5148\u6307\u51FA\u74F6\u9888\uFF0C\u518D\u7ED9\u51FA\u53EF\u9A8C\u8BC1\u7684\u4F18\u5316\u5EFA\u8BAE\u3002";
-    }
-    return "\u5F53\u524D\u89D2\u8272\u662F\u901A\u7528\u52A9\u624B\uFF1A\u517C\u987E\u7ED3\u6784\u8BF4\u660E\u3001SQL \u751F\u6210\u4E0E\u9519\u8BEF\u6392\u67E5\uFF0C\u56DE\u7B54\u4FDD\u6301\u7B80\u660E\u3002";
-  }
-  /** 没有指定模型时，取网关返回的第一个模型。 */
-  async pickModel() {
-    const models = await this.gateway.models();
-    if (!models.length) {
-      throw new Error("Magpie gateway has no available model");
-    }
-    return models[0].id;
-  }
-  /**
-   * 发起一次流式请求，边转发文本增量边累积工具调用。
-   */
-  async streamOne(model, messages, emit, signal, effort) {
-    const timeout = AbortSignal.timeout(18e4);
-    const payload = { model, messages, tools: this.tools, stream: true };
-    if (effort && effort.trim()) {
-      payload.reasoning_effort = effort.trim();
-    }
-    const response = await fetch(`${this.gateway.url()}/v1/chat/completions`, {
-      method: "POST",
-      headers: this.gateway.headers(),
-      body: JSON.stringify(payload),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout
-    });
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Magpie gateway ${response.status}: ${body.slice(0, 400)}`);
-    }
-    if (!response.body) {
-      throw new Error("Magpie gateway returned an empty stream");
-    }
-    const decoder = new TextDecoder();
-    const calls = /* @__PURE__ */ new Map();
-    let buffer = "";
-    let text = "";
-    let done = false;
-    for await (const chunk of response.body) {
-      if (signal?.aborted) {
-        break;
-      }
-      buffer += decoder.decode(chunk, { stream: true });
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary >= 0) {
-        const block = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const line = block.split("\n").find((item) => item.startsWith("data:"));
-        if (line) {
-          const payload2 = line.slice(5).trim();
-          if (payload2 === "[DONE]") {
-            done = true;
-          } else if (payload2) {
-            const parsed = this.parseChunk(payload2);
-            const delta = parsed?.choices?.[0]?.delta;
-            if (typeof delta?.content === "string" && delta.content) {
-              text += delta.content;
-              emit({ type: "delta", text: delta.content });
-            }
-            if (Array.isArray(delta?.tool_calls)) {
-              for (const item of delta.tool_calls) {
-                const index = Number(item.index ?? 0);
-                const current = calls.get(index) || { id: "", name: "", arguments: "" };
-                if (typeof item.id === "string" && item.id) {
-                  current.id = item.id;
-                }
-                if (typeof item.function?.name === "string") {
-                  current.name += item.function.name;
-                }
-                if (typeof item.function?.arguments === "string") {
-                  current.arguments += item.function.arguments;
-                }
-                calls.set(index, current);
-              }
-            }
-          }
-        }
-        if (done) {
-          break;
-        }
-        boundary = buffer.indexOf("\n\n");
-      }
-      if (done) {
-        break;
-      }
-    }
-    return {
-      text,
-      calls: [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([index, value]) => ({
-        id: value.id || `call_${index}`,
-        type: "function",
-        function: { name: value.name, arguments: value.arguments || "{}" }
-      })).filter((call) => call.function.name)
-    };
-  }
-  /** 安全解析 SSE 数据块，忽略心跳与非 JSON 行。 */
-  parseChunk(payload) {
-    try {
-      return JSON.parse(payload);
-    } catch {
-      return void 0;
-    }
-  }
-  /** 解析工具参数；模型偶尔返回空串或非对象。 */
-  parseArgs(raw) {
-    try {
-      const parsed = JSON.parse(raw || "{}");
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-  /** 限制回传给模型的工具结果长度，避免超出上下文。 */
-  limit(value) {
-    return value.length > MAX_TOOL_RESULT_CHARS ? `${value.slice(0, MAX_TOOL_RESULT_CHARS)}
-\u2026(truncated)` : value;
-  }
-  /** 为页面生成简短的工具执行摘要。 */
-  summarize(output) {
-    if (Array.isArray(output)) {
-      return `${output.length} rows`;
-    }
-    if (output && typeof output === "object") {
-      const record = output;
-      for (const key of ["rows", "tables", "databases", "schemas", "connections", "columns", "matches"]) {
-        const value = record[key];
-        if (Array.isArray(value)) {
-          return `${value.length} ${key}`;
-        }
-      }
-      if (typeof record.affectedRows === "number") {
-        return `${record.affectedRows} affected`;
-      }
-    }
-    return "ok";
   }
 };
 
@@ -7258,15 +6933,116 @@ var SavedQueryService = class {
   }
 };
 
+// daemon/src/tools.ts
+function normalizeSchema(ctx, connectionId, schema) {
+  const value = typeof schema === "string" ? schema.trim() : "";
+  if (!value) {
+    return void 0;
+  }
+  try {
+    const entry = ctx.connections.getDriver(connectionId);
+    if (entry.driver.driverType === "sqlite") {
+      const database = entry.config.database;
+      const fileName = database ? database.split(/[\\/]/).pop() : void 0;
+      if (value === database || value === fileName) {
+        return void 0;
+      }
+    }
+  } catch {
+  }
+  return value;
+}
+async function executeTool(name, args, ctx) {
+  const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
+  switch (name) {
+    case "list_connections":
+      return { connections: ctx.connections.list() };
+    case "list_databases":
+      return { databases: await ctx.connections.listDatabases(connectionId) };
+    case "list_schemas":
+      return {
+        schemas: await ctx.connections.listSchemas(
+          connectionId,
+          typeof args.database === "string" ? args.database : void 0
+        )
+      };
+    case "list_tables":
+      return {
+        tables: await ctx.connections.listTables(
+          connectionId,
+          normalizeSchema(ctx, connectionId, args.schema)
+        )
+      };
+    case "describe_table": {
+      const table = String(args.table ?? "");
+      if (!table) {
+        throw new Error("table is required");
+      }
+      const schema = normalizeSchema(ctx, connectionId, args.schema);
+      const entry = ctx.connections.getDriver(connectionId);
+      const [columns, primaryKey, indexes] = await Promise.all([
+        entry.driver.getColumns(table, schema),
+        entry.driver.getPrimaryKey(table, schema),
+        entry.driver.getIndexes(table, schema)
+      ]);
+      return { table, schema, columns, primaryKey, indexes };
+    }
+    case "search_schema": {
+      const keyword = String(args.keyword ?? "").trim().toLowerCase();
+      if (!keyword) {
+        throw new Error("keyword is required");
+      }
+      const schema = normalizeSchema(ctx, connectionId, args.schema);
+      const entry = ctx.connections.getDriver(connectionId);
+      const tables = await entry.driver.getTables(schema);
+      const hits = [];
+      for (const table of tables) {
+        if (table.name.toLowerCase().includes(keyword)) {
+          hits.push({ table: table.name, columns: [] });
+          continue;
+        }
+        const columns = await entry.driver.getColumns(table.name, schema).catch(() => []);
+        const matched = columns.filter((column) => column.name.toLowerCase().includes(keyword)).map((column) => column.name);
+        if (matched.length) {
+          hits.push({ table: table.name, columns: matched });
+        }
+      }
+      return { keyword, matches: hits.slice(0, 50) };
+    }
+    case "run_query":
+      return ctx.queries.run(connectionId, String(args.sql ?? ""), {
+        maxRows: typeof args.maxRows === "number" ? args.maxRows : ctx.settings.get().maxRows,
+        timeoutMs: ctx.settings.get().timeoutMs,
+        guard: { readOnly: true, allowWrite: false }
+      });
+    case "write_query": {
+      const settings2 = ctx.settings.get();
+      return ctx.queries.run(connectionId, String(args.sql ?? ""), {
+        maxRows: settings2.maxRows,
+        timeoutMs: settings2.timeoutMs,
+        guard: {
+          readOnly: false,
+          allowWrite: settings2.allowWrite,
+          allowDdl: settings2.allowDdl
+        }
+      });
+    }
+    default:
+      throw new Error(`Unknown tool: ${name}`);
+  }
+}
+
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
 var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes2(24).toString("hex");
 var connections = new ConnectionService();
+var connectionAdmin = new ConnectionAdminService(
+  void 0,
+  async (id) => connections.disconnect(id)
+);
 var queries = new QueryService(connections);
-var sessions = new SessionStore();
 var settings = new SettingsService();
-var chat = new ChatService(sessions, { connections, queries, settings });
 var savedQueries = new SavedQueryService();
 var logger = Logger.getInstance();
 async function readJson(req) {
@@ -7318,6 +7094,38 @@ async function handle(req, res) {
   if (method === "GET" && path5 === "/connections") {
     sendJson(res, 200, { connections: connections.list(), activeId: connections.getActiveId() });
     return;
+  }
+  if (method === "POST" && path5 === "/connections") {
+    const body = await readJson(req);
+    const connection = await connectionAdmin.create(body);
+    sendJson(res, 200, { connection });
+    return;
+  }
+  if (method === "POST" && path5 === "/connections/test") {
+    const body = await readJson(req);
+    const id = typeof body.id === "string" && body.id.trim() ? body.id.trim() : void 0;
+    const result = await connectionAdmin.test(body, id);
+    sendJson(res, 200, result);
+    return;
+  }
+  const connectionIdMatch = /^\/connections\/([^/]+)$/.exec(path5);
+  if (connectionIdMatch) {
+    const id = decodeURIComponent(connectionIdMatch[1]);
+    if (method === "GET") {
+      sendJson(res, 200, { connection: connectionAdmin.get(id) });
+      return;
+    }
+    if (method === "PUT") {
+      const body = await readJson(req);
+      const connection = await connectionAdmin.update(id, body);
+      sendJson(res, 200, { connection });
+      return;
+    }
+    if (method === "DELETE") {
+      await connectionAdmin.remove(id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
   }
   if (method === "GET" && path5 === "/saved-queries") {
     const groups = await savedQueries.list();
@@ -7446,105 +7254,6 @@ async function handle(req, res) {
     const body = await readJson(req);
     await queries.cancel(typeof body.connectionId === "string" ? body.connectionId : void 0);
     sendJson(res, 200, { ok: true });
-    return;
-  }
-  if (path5 === "/sessions" && method === "GET") {
-    sendJson(res, 200, { sessions: sessions.summaries() });
-    return;
-  }
-  if (path5 === "/sessions" && method === "POST") {
-    const body = await readJson(req);
-    sendJson(res, 200, {
-      session: sessions.create({
-        title: typeof body.title === "string" ? body.title : void 0,
-        connectionId: typeof body.connectionId === "string" ? body.connectionId : void 0,
-        database: typeof body.database === "string" ? body.database : void 0
-      })
-    });
-    return;
-  }
-  const sessionMatch = /^\/sessions\/([^/]+)$/.exec(path5);
-  if (sessionMatch) {
-    const id = decodeURIComponent(sessionMatch[1]);
-    if (method === "GET") {
-      const session = sessions.get(id);
-      if (!session) {
-        throw new Error(`Session not found: ${id}`);
-      }
-      sendJson(res, 200, { session });
-      return;
-    }
-    if (method === "PATCH") {
-      const body = await readJson(req);
-      const patch = {};
-      for (const key of ["title", "connectionId", "database"]) {
-        if (typeof body[key] === "string") {
-          patch[key] = body[key];
-        }
-      }
-      if (typeof body.draft === "string") {
-        patch.draft = body.draft.slice(0, 2e5);
-      }
-      sendJson(res, 200, { session: sessions.update(id, patch) });
-      return;
-    }
-    if (method === "DELETE") {
-      sessions.remove(id);
-      sendJson(res, 200, { ok: true });
-      return;
-    }
-  }
-  const messagesMatch = /^\/sessions\/([^/]+)\/messages$/.exec(path5);
-  if (method === "DELETE" && messagesMatch) {
-    const id = decodeURIComponent(messagesMatch[1]);
-    sendJson(res, 200, { session: sessions.clearMessages(id) });
-    return;
-  }
-  if (method === "GET" && path5 === "/models") {
-    sendJson(res, 200, { models: await chat.models() });
-    return;
-  }
-  if (method === "POST" && path5 === "/chat") {
-    const body = await readJson(req);
-    const controller = new AbortController();
-    res.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-store",
-      connection: "keep-alive",
-      "x-accel-buffering": "no"
-    });
-    const emit = (event) => {
-      if (res.destroyed || res.writableEnded) {
-        return;
-      }
-      try {
-        res.write(`data: ${JSON.stringify(event)}
-
-`);
-      } catch {
-      }
-    };
-    res.on("close", () => {
-      if (!res.writableEnded) {
-        controller.abort();
-      }
-    });
-    try {
-      await chat.run(
-        {
-          sessionId: String(body.sessionId ?? ""),
-          message: String(body.message ?? ""),
-          model: typeof body.model === "string" ? body.model : void 0,
-          agent: typeof body.agent === "string" ? body.agent : void 0,
-          effort: typeof body.effort === "string" ? body.effort : void 0
-        },
-        emit,
-        controller.signal
-      );
-    } catch (error) {
-      emit({ type: "error", message: error instanceof Error ? error.message : String(error) });
-    }
-    res.end();
     return;
   }
   const toolMatch = /^\/tool\/([^/]+)$/.exec(path5);

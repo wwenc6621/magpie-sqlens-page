@@ -107,6 +107,7 @@ function formatSql(input) {
  *   onChange?: (value:string)=>void,
  *   onCursor?: (line:number, column:number)=>void,
  *   onRun?: ()=>void,
+ *   onRunAll?: ()=>void,
  * }} options
  */
 export function createEditor(options) {
@@ -126,6 +127,13 @@ export function createEditor(options) {
   });
 
   const runKey = keymap.of([
+    {
+      key: "Shift-Mod-Enter",
+      run: () => {
+        options.onRunAll?.();
+        return true;
+      },
+    },
     {
       key: "Mod-Enter",
       run: () => {
@@ -194,5 +202,92 @@ export function createEditor(options) {
     if (next && next !== getValue()) { setValue(next, true); }
   }
 
-  return { view, getValue, setValue, insert, setDialect, format, focus: () => view.focus() };
+  /** 返回当前选中的文本；没有选区时返回空串。 */
+  function getSelection() {
+    const range = view.state.selection.main;
+    return range.empty ? "" : view.state.sliceDoc(range.from, range.to);
+  }
+
+  /** 返回光标所在的语句；多语句时按分号切分，并跳过字符串与注释内的分号。 */
+  function getStatementAtCursor() {
+    const text = getValue();
+    const cursor = view.state.selection.main.head;
+    const ranges = splitStatements(text);
+    const hit = ranges.find(range => cursor >= range.from && cursor <= range.to)
+      || ranges.find(range => cursor < range.from)
+      || ranges[ranges.length - 1];
+    return hit ? text.slice(hit.from, hit.to).trim() : "";
+  }
+
+  return {
+    view,
+    getValue,
+    setValue,
+    insert,
+    setDialect,
+    format,
+    getSelection,
+    getStatementAtCursor,
+    focus: () => view.focus(),
+  };
+}
+
+/**
+ * 按分号切分 SQL，返回每条语句在原文中的起止位置。
+ *
+ * 单引号、双引号、反引号、方括号以及行注释、块注释内的分号不参与切分，
+ * 避免把字符串常量或注释内容误判为语句边界。
+ */
+function splitStatements(text) {
+  const ranges = [];
+  let start = 0;
+  let quote = "";
+  let lineComment = false;
+  let blockComment = false;
+
+  const push = end => {
+    const raw = text.slice(start, end);
+    if (raw.trim()) {
+      const leading = raw.length - raw.trimStart().length;
+      ranges.push({ from: start + leading, to: end - (raw.length - raw.trimEnd().length) });
+    }
+    start = end;
+  };
+
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    const next = text[index + 1];
+
+    if (lineComment) {
+      if (char === "\n") { lineComment = false; }
+      continue;
+    }
+    if (blockComment) {
+      if (char === "*" && next === "/") { blockComment = false; index += 1; }
+      continue;
+    }
+    if (quote) {
+      if (char === "\\" && quote !== "]") { index += 1; continue; }
+      if (quote === "]" && char === "]") {
+        // SQL Server 标识符用 ]] 转义右方括号。
+        if (next === "]") { index += 1; continue; }
+        quote = "";
+        continue;
+      }
+      if (quote !== "]" && char === quote) {
+        // 连续两个引号是转义，不结束字符串。
+        if (next === quote) { index += 1; continue; }
+        quote = "";
+      }
+      continue;
+    }
+
+    if (char === "-" && next === "-") { lineComment = true; index += 1; continue; }
+    if (char === "/" && next === "*") { blockComment = true; index += 1; continue; }
+    if (char === "'" || char === '"' || char === "`") { quote = char; continue; }
+    if (char === "[") { quote = "]"; continue; }
+    if (char === ";") { push(index + 1); }
+  }
+  push(text.length);
+  return ranges;
 }
