@@ -35,7 +35,17 @@ magpie plugin add /Users/wwenc/Documents/code/extensions/magpie-sqlens-page
 
 插件加载阶段只创建宿主对象并返回工具钩子，不等待端口绑定，也不启动 Node daemon。首次打开页面或首次调用 MCP 工具时，才启动 daemon。这样单个插件不会阻塞 magpie 的共享插件宿主，也不会连带影响同宿主的 Agent Console。
 
-本地调试：
+## 单实例
+
+多个 magpie 窗口或页面同时启用本插件时，整机只保留一个页面服务与一个 daemon：
+
+- 共享令牌存放在 `~/.config/magpie/sqlens-page/page-token`，权限为 `0600`；并发启动时通过独占写入保证只生成一份。
+- 后启动的实例发现 `3488` 已被占用时，读取 `/health` 校验服务标识与令牌指纹；两者匹配即接管现有服务，不再监听端口，也不启动自己的 daemon。
+- 被接管的实例每 5 秒探测一次宿主服务；宿主退出后由它接管端口并启动 daemon，页面与 MCP 工具不中断。
+- 端口被陌生程序占用时不接管，继续按 2 秒间隔重试，待端口释放后自行绑定。
+- `/health` 只返回令牌的 SHA-256 前 16 位指纹，不暴露令牌本身。
+
+## 本地调试
 
 ```bash
 npm run dev
