@@ -67,6 +67,7 @@ const PATHS = {
   upload: '<path d="M10 13.5v-9M6.2 8L10 4.2 13.8 8"/><path d="M4 16.5h12"/>',
   folder: '<path d="M3.5 6.2h5l1.5 1.8h6.5v7.3H3.5z"/>',
   link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>',
+  key: '<circle cx="6.4" cy="13.6" r="3.1"/><path d="M8.6 11.4L16 4M12.8 7.2l2.2 2.2M14.9 5.1l2.2 2.2"/>',
 };
 
 /** 生成内联图标；filled 为 true 时使用填充。 */
@@ -139,6 +140,16 @@ const state = {
   tableLoading: new Set(),
   selectedTable: null,
   settings: null,
+  tableMenu: null,
+  redis: {
+    groups: [],
+    keys: new Map(),
+    hasMore: new Map(),
+    expanded: new Set(),
+    loading: new Set(),
+    page: new Map(),
+    loaded: false,
+  },
   filter: "",
   query: {
     running: false,
@@ -489,6 +500,10 @@ function renderSchemaSection(conn) {
   if (!conn.connected) {
     return sectionShell("schema", "Schema", `<div class="sec-empty">连接 <b>${esc(conn.name)}</b> 后加载数据库结构。</div>`);
   }
+  // Redis 没有 schema 概念，左栏按 key 类型分组展示，单独渲染。
+  if (isRedisConnection(conn)) {
+    return renderRedisSection(conn);
+  }
   if (!state.schemas.length) {
     return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">没有可显示的 schema，或当前数据库暂不支持结构浏览。</div>`);
   }
@@ -531,6 +546,7 @@ function renderSchemaSection(conn) {
           <span class="tree-actions">
             <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
             <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="预览 100 行">${icon("play", true)}</button>
+            <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="更多表操作">${icon("more")}</button>
           </span>
         </div>`);
       if (!open) { continue; }
@@ -551,7 +567,74 @@ function renderSchemaSection(conn) {
     }
   }
 
-  return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown");
+  const actions = `
+    <button class="ibtn" type="button" data-action="create-table" title="新建表">${icon("plus")}</button>
+    <button class="ibtn" type="button" data-action="create-database" title="新建数据库">${icon("database")}</button>`;
+  return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
+}
+
+/** 判断连接是否为 Redis；Redis 走独立的键浏览分支。 */
+function isRedisConnection(conn) {
+  return String(conn?.type || "").toLowerCase() === "redis";
+}
+
+/**
+ * Redis 键浏览分区。
+ *
+ * 第一层为 key 类型分组，展开后按 SCAN 分页读取键；点击键在结果区展示条目。
+ */
+function renderRedisSection(conn) {
+  const groups = state.redis.groups;
+  const rows = [];
+  for (const group of groups) {
+    const name = group.name;
+    const expanded = state.redis.expanded.has(name) || Boolean(state.filter);
+    const loading = state.redis.loading.has(name);
+    const keys = (state.redis.keys.get(name) || [])
+      .filter(item => matchesFilter(item.key));
+    const count = Number.isFinite(Number(group.rowCount)) ? `${group.rowCount}` : "";
+    rows.push(`
+      <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-redis-group" data-group="${esc(name)}" tabindex="0" role="button">
+        <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
+        ${icon("database")}
+        <span class="tree-name">${esc(name)}</span>
+        <span class="tree-meta">${esc(count)}</span>
+      </div>`);
+    if (!expanded) { continue; }
+    if (loading) {
+      rows.push(`<div class="tree-loading">正在扫描键…</div>`);
+      continue;
+    }
+    if (!keys.length) {
+      rows.push(`<div class="tree-loading">${state.filter ? "没有匹配的键" : "没有键"}</div>`);
+      continue;
+    }
+    for (const item of keys) {
+      rows.push(`
+        <div class="tree-row table-row ${state.selectedTable?.table === item.key && state.selectedTable?.schema === name ? "on" : ""}" data-action="redis-key" data-group="${esc(name)}" data-key="${esc(item.key)}" data-type="${esc(item.type || "")}" tabindex="0" role="button" title="${esc(item.key)}">
+          ${icon("key")}
+          <span class="tree-name">${esc(item.key)}</span>
+          <span class="tree-meta">${esc(item.type || "")}</span>
+        </div>`);
+    }
+    if (state.redis.hasMore.get(name)) {
+      rows.push(`<div class="tree-row redis-more" data-action="redis-more" data-group="${esc(name)}" tabindex="0" role="button"><span class="tree-name">加载更多键…</span></div>`);
+    }
+  }
+
+  const empty = state.redis.groups.length
+    ? `<div class="sec-empty">没有匹配的键分组</div>`
+    : `<div class="sec-empty">${state.redis.loaded ? "当前库没有可浏览的键分组。" : "正在读取 Redis 键分组…"}</div>`;
+  const actions = `<button class="ibtn" type="button" data-action="refresh-redis" title="刷新键分组">${icon("refresh")}</button>`;
+  return sectionShell(
+    "schema",
+    "Keys",
+    `${renderDatabasePicker(conn)}${rows.join("") || empty}`,
+    `<span class="sec-count">${state.redis.groups.length}</span>`,
+    "schema",
+    isSectionCollapsed("schema") ? "chevronRight" : "chevronDown",
+    actions,
+  );
 }
 
 /** 判断某个左栏分区是否处于折叠状态。 */
@@ -560,7 +643,7 @@ function isSectionCollapsed(section) {
 }
 
 /** 通用分区外壳；所有分区统一使用右箭头，展开时旋转 90 度。 */
-function sectionShell(section, title, body, extra = "", className = section, caret = "") {
+function sectionShell(section, title, body, extra = "", className = section, caret = "", actions = "") {
   const collapsed = isSectionCollapsed(section);
   const open = caret ? caret === "chevronDown" : !collapsed;
   return `
@@ -569,6 +652,7 @@ function sectionShell(section, title, body, extra = "", className = section, car
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="${section}">
           <span class="sec-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>${title}${extra}
         </button>
+        ${actions ? `<div class="sec-actions">${actions}</div>` : ""}
       </div>
       <div class="sec-body">${body}</div>
     </section>`;
@@ -1379,6 +1463,7 @@ async function selectConnection(id) {
 /** 加载数据库列表与 schema。 */
 async function loadDatabaseContext() {
   const conn = activeConnection();
+  closeTableMenu();
   state.tables.clear();
   state.columns.clear();
   state.tableExpanded.clear();
@@ -1394,7 +1479,10 @@ async function loadDatabaseContext() {
   editor?.setDialect(conn.type);
   const [databases, schemas] = await Promise.all([
     api(`/connections/${encodeURIComponent(conn.id)}/databases`).catch(() => ({ databases: [] })),
-    api(`/connections/${encodeURIComponent(conn.id)}/schemas`).catch(() => ({ schemas: [] })),
+    // Redis 没有 schema 概念，跳过 schema 请求；数据库下拉仍需保留 db0…dbN。
+    isRedisConnection(conn)
+      ? Promise.resolve({ schemas: [] })
+      : api(`/connections/${encodeURIComponent(conn.id)}/schemas`).catch(() => ({ schemas: [] })),
   ]);
   state.databases = (databases.databases || [])
     .map(item => typeof item === "string" ? item : item?.name)
@@ -1404,6 +1492,22 @@ async function loadDatabaseContext() {
     ? state.currentDatabase
     : (names.includes(conn.database) ? conn.database : names[0] || "");
   state.schemas = (schemas.schemas || []).map(item => typeof item === "string" ? { name: item } : item);
+
+  // MySQL、MariaDB、ClickHouse 等驱动没有独立 schema 层，用当前数据库名合成逻辑 schema。
+  if (!isRedisConnection(conn) && !state.schemas.length) {
+    const fallback = state.currentDatabase || conn.database || "";
+    if (fallback) { state.schemas = [{ name: fallback, isDefault: true }]; }
+  }
+
+  // Redis 左栏按键分组浏览，不加载表结构。
+  if (isRedisConnection(conn)) {
+    resetRedisState();
+    await loadRedisGroups().catch(error => toast(error.message, "err"));
+    renderRail();
+    updateContext();
+    return;
+  }
+
   state.schemaExpanded = new Set(state.schemas.filter(item => item.isDefault).map(item => item.name));
   if (!state.schemaExpanded.size && state.schemas[0]) { state.schemaExpanded.add(state.schemas[0].name); }
 
@@ -1484,17 +1588,30 @@ async function toggleTable(schema, table) {
 async function switchDatabase(database) {
   const conn = activeConnection();
   if (!conn || !database || database === state.currentDatabase) { return; }
+  closeTableMenu();
   try {
     await api(`/connections/${encodeURIComponent(conn.id)}/database`, {
       method: "POST",
       body: { database },
     });
     state.currentDatabase = database;
+    // Redis 的库切换只改变键空间，schema 与表树不参与，直接重载键分组。
+    if (isRedisConnection(conn)) {
+      await loadRedisGroups();
+      renderRail();
+      updateContext();
+      return;
+    }
     state.schemas = [];
     state.tables.clear();
     state.columns.clear();
     const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
     state.schemas = (data.schemas || []).map(item => typeof item === "string" ? { name: item } : item);
+    // 没有独立 schema 层的驱动，用目标数据库名作为逻辑 schema。
+    if (!state.schemas.length) {
+      const fallback = database || state.currentDatabase || conn.database || "";
+      if (fallback) { state.schemas = [{ name: fallback, isDefault: true }]; }
+    }
     state.schemaExpanded = new Set(state.schemas.filter(item => item.isDefault).map(item => item.name));
     if (!state.schemaExpanded.size && state.schemas[0]) { state.schemaExpanded.add(state.schemas[0].name); }
     await Promise.all([...state.schemaExpanded].map(name => loadTables(name).catch(() => undefined)));
@@ -1503,6 +1620,880 @@ async function switchDatabase(database) {
   } catch (error) {
     toast(error.message || String(error), "err");
   }
+}
+
+/* ── 表与库运维 ───────────────────────────────────────────── */
+
+/** 支持结构变更与表运维的驱动类型，与 daemon 的 TableAdminService 保持一致。 */
+const RELATIONAL_TABLE_TYPES = new Set(["mysql", "mariadb", "postgresql", "sqlite", "mssql"]);
+
+/** 支持读取建表语句与数据导入导出的驱动类型。 */
+const TABLE_DATA_TYPES = new Set([...RELATIONAL_TABLE_TYPES, "clickhouse"]);
+
+/** 支持在页面新建数据库的驱动类型。 */
+const CREATE_DATABASE_TYPES = new Set(["mysql", "mariadb", "postgresql"]);
+
+/** 建表表单的常用类型，按驱动给出候选项。 */
+const COMMON_COLUMN_TYPES = {
+  mysql: [
+    "INT", "BIGINT", "VARCHAR(255)", "TEXT", "TINYINT", "SMALLINT", "MEDIUMINT",
+    "DECIMAL(10,2)", "FLOAT", "DOUBLE", "DATE", "TIME", "DATETIME", "TIMESTAMP",
+    "JSON", "BLOB", "CHAR(36)", "BINARY", "VARBINARY",
+  ],
+  mariadb: [
+    "INT", "BIGINT", "VARCHAR(255)", "TEXT", "TINYINT", "SMALLINT", "MEDIUMINT",
+    "DECIMAL(10,2)", "FLOAT", "DOUBLE", "DATE", "TIME", "DATETIME", "TIMESTAMP",
+    "JSON", "BLOB", "CHAR(36)",
+  ],
+  postgresql: [
+    "integer", "bigint", "character varying(255)", "text", "boolean", "smallint",
+    "numeric(10,2)", "real", "double precision", "date", "time without time zone",
+    "timestamp without time zone", "jsonb", "bytea", "uuid", "json", "interval",
+  ],
+  sqlite: [
+    "INTEGER", "TEXT", "REAL", "NUMERIC", "BLOB", "INT", "VARCHAR(255)",
+    "DATETIME", "BOOLEAN",
+  ],
+  mssql: [
+    "INT", "BIGINT", "NVARCHAR(255)", "NVARCHAR(MAX)", "VARCHAR(255)", "BIT",
+    "DECIMAL(10,2)", "FLOAT", "DATE", "TIME", "DATETIME2", "UNIQUEIDENTIFIER",
+    "VARBINARY(MAX)",
+  ],
+  clickhouse: [
+    "String", "UInt8", "UInt16", "UInt32", "UInt64", "Int8", "Int16", "Int32",
+    "Int64", "Float32", "Float64", "Date", "DateTime", "UUID", "Decimal(10, 2)",
+  ],
+};
+
+/** 判断当前连接是否支持结构变更与表运维操作。 */
+function supportsRelationalTableAdmin(conn) {
+  return RELATIONAL_TABLE_TYPES.has(String(conn?.type || "").toLowerCase());
+}
+
+/** 判断当前连接是否支持表数据导入导出。 */
+function supportsTableData(conn) {
+  return TABLE_DATA_TYPES.has(String(conn?.type || "").toLowerCase());
+}
+
+/** 打开表操作菜单，记录位置后由浮层渲染。 */
+function openTableMenu(target) {
+  const schema = target.dataset.schema || "";
+  const table = target.dataset.table || "";
+  if (!table) { return; }
+  const tableInfo = (state.tables.get(schema) || []).find(item => item.name === table);
+  const rect = target.getBoundingClientRect();
+  state.tableMenu = {
+    schema,
+    table,
+    type: tableInfo?.type || "table",
+    x: rect.left,
+    y: rect.bottom + 4,
+  };
+  renderTableMenu();
+}
+
+/** 关闭表操作菜单。 */
+function closeTableMenu() {
+  if (!state.tableMenu) { return; }
+  state.tableMenu = null;
+  document.querySelector(".tree-menu")?.remove();
+}
+
+/**
+ * 渲染表操作菜单浮层。
+ *
+ * 浮层挂到 body 并使用 fixed 定位，避免左栏重绘时被覆盖；
+ * 菜单项与 sqlens VS Code 扩展的右键菜单保持一致，视图仅保留打开操作。
+ */
+function renderTableMenu() {
+  const menu = state.tableMenu;
+  if (!menu) { return; }
+  // 只移除旧的浮层节点，保留本次菜单状态。
+  document.querySelector(".tree-menu")?.remove();
+  const conn = activeConnection();
+  const relational = supportsRelationalTableAdmin(conn);
+  const dataCapable = supportsTableData(conn);
+  const isView = menu.type !== "table";
+  const entries = [{ action: "open", label: "打开表" }];
+  if (dataCapable) {
+    entries.push({ divider: true });
+    if (!isView && relational) {
+      entries.push(
+        { action: "structure", label: "查看结构" },
+        { action: "ddl", label: "查看 DDL" },
+      );
+    }
+    entries.push({ action: "copy-ddl", label: "复制建表语句" });
+    if (!isView && relational) {
+      entries.push({ action: "test-data", label: "生成测试数据" });
+    }
+    entries.push({ action: "export", label: "导出数据" });
+    if (!isView) {
+      entries.push({ action: "import", label: "导入数据" });
+    }
+    if (!isView && relational) {
+      entries.push(
+        { divider: true },
+        { action: "rename", label: "重命名" },
+        { action: "copy", label: "复制表" },
+        { divider: true },
+        { action: "truncate", label: "清空表", danger: true },
+        { action: "drop", label: "删除表", danger: true },
+      );
+    }
+  }
+
+  const element = document.createElement("div");
+  element.className = "tree-menu";
+  element.setAttribute("role", "menu");
+  element.innerHTML = entries.map(entry => entry.divider
+    ? '<div class="tree-menu-sep" role="separator"></div>'
+    : `<button class="tree-menu-item ${entry.danger ? "tree-menu-danger" : ""}" type="button" role="menuitem" data-menu-action="${entry.action}">${esc(entry.label)}</button>`).join("");
+  document.body.appendChild(element);
+
+  // 贴近视口边缘时向内收，避免菜单被裁切。
+  const rect = element.getBoundingClientRect();
+  const left = Math.min(menu.x, window.innerWidth - rect.width - 8);
+  const top = Math.min(menu.y, window.innerHeight - rect.height - 8);
+  element.style.left = `${Math.max(8, left)}px`;
+  element.style.top = `${Math.max(8, top)}px`;
+  element.addEventListener("click", event => {
+    const button = event.target.closest("[data-menu-action]");
+    if (!button) { return; }
+    event.stopPropagation();
+    void runTableMenuAction(button.dataset.menuAction);
+  });
+  setTimeout(() => element.querySelector(".tree-menu-item")?.focus(), 0);
+}
+
+/** 执行表菜单动作。 */
+async function runTableMenuAction(action) {
+  const menu = state.tableMenu;
+  if (!menu) { return; }
+  const { schema, table } = menu;
+  closeTableMenu();
+  try {
+    if (action === "open") { await previewTable(schema, table); return; }
+    if (action === "structure") { await openTableStructure(schema, table); return; }
+    if (action === "ddl") { await showTableDdl(schema, table); return; }
+    if (action === "copy-ddl") { await copyCreateTable(schema, table); return; }
+    if (action === "test-data") { openTestDataForm(schema, table); return; }
+    if (action === "export") { openExportTable(schema, table); return; }
+    if (action === "import") { openImportTable(schema, table); return; }
+    if (action === "rename") { openRenameTable(schema, table, "rename"); return; }
+    if (action === "copy") { openRenameTable(schema, table, "copy"); return; }
+    if (action === "truncate") { confirmTableAction(schema, table, "truncate"); return; }
+    if (action === "drop") { confirmTableAction(schema, table, "drop"); return; }
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  }
+}
+
+/** 读取表的完整结构，包括列、索引、外键与 DDL。 */
+async function fetchTableStructure(schema, table) {
+  const conn = activeConnection();
+  if (!conn) { throw new Error("请先选择并连接数据库"); }
+  const query = new URLSearchParams({ table });
+  if (schema) { query.set("schema", schema); }
+  return api(`/connections/${encodeURIComponent(conn.id)}/tables/structure?${query}`);
+}
+
+/** 打开表结构弹窗。 */
+async function openTableStructure(schema, table) {
+  const data = await fetchTableStructure(schema, table);
+  const columns = data.columns || [];
+  const indexes = data.indexes || [];
+  const foreignKeys = data.foreignKeys || [];
+  const columnRows = columns.map(column => `
+    <tr>
+      <td>${esc(column.name)}</td>
+      <td class="mono">${esc(column.type || "")}</td>
+      <td>${column.nullable === false ? "否" : "是"}</td>
+      <td>${column.isPrimaryKey ? "是" : ""}</td>
+      <td>${column.isAutoIncrement ? "是" : ""}</td>
+      <td class="mono">${esc(column.defaultValue === null || column.defaultValue === undefined ? "" : String(column.defaultValue))}</td>
+      <td>${esc(column.comment || "")}</td>
+    </tr>`).join("");
+  const indexRows = indexes.map(index => `
+    <tr>
+      <td>${esc(index.name)}</td>
+      <td class="mono">${esc((index.columns || []).join(", "))}</td>
+      <td>${index.unique ? "唯一" : ""}</td>
+      <td>${esc(index.type || "")}</td>
+    </tr>`).join("");
+  const foreignRows = foreignKeys.map(item => `
+    <tr>
+      <td>${esc(item.name)}</td>
+      <td class="mono">${esc((item.columns || []).join(", "))}</td>
+      <td class="mono">${esc([item.referencedSchema, item.referencedTable].filter(Boolean).join("."))}(${esc((item.referencedColumns || []).join(", "))})</td>
+      <td>${esc(item.onDelete || "")}</td>
+      <td>${esc(item.onUpdate || "")}</td>
+    </tr>`).join("");
+  dom.modal.classList.add("wide");
+  dom.modal.innerHTML = `
+    <div class="modal-head">${esc(table)} 结构
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <div class="structure-title">列（${columns.length}）</div>
+      <table class="structure-table">
+        <thead><tr><th>名称</th><th>类型</th><th>可空</th><th>主键</th><th>自增</th><th>默认值</th><th>注释</th></tr></thead>
+        <tbody>${columnRows || '<tr><td colspan="7" class="muted">没有列信息</td></tr>'}</tbody>
+      </table>
+      <div class="structure-title">索引（${indexes.length}）</div>
+      <table class="structure-table">
+        <thead><tr><th>名称</th><th>列</th><th>唯一</th><th>类型</th></tr></thead>
+        <tbody>${indexRows || '<tr><td colspan="4" class="muted">没有索引</td></tr>'}</tbody>
+      </table>
+      <div class="structure-title">外键（${foreignKeys.length}）</div>
+      <table class="structure-table">
+        <thead><tr><th>名称</th><th>列</th><th>引用</th><th>删除规则</th><th>更新规则</th></tr></thead>
+        <tbody>${foreignRows || '<tr><td colspan="5" class="muted">没有外键</td></tr>'}</tbody>
+      </table>
+      <div class="structure-title">DDL</div>
+      <pre class="ddl-pre">${esc(data.ddl || "该驱动没有返回建表语句")}</pre>
+    </div>`;
+  dom.modalScrim.hidden = false;
+}
+
+/** 查看表 DDL。 */
+async function showTableDdl(schema, table) {
+  const conn = activeConnection();
+  if (!conn) { throw new Error("请先选择并连接数据库"); }
+  const query = new URLSearchParams({ table });
+  if (schema) { query.set("schema", schema); }
+  const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/ddl?${query}`);
+  dom.modal.classList.add("wide");
+  dom.modal.innerHTML = `
+    <div class="modal-head">${esc(table)} DDL
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body"><pre class="ddl-pre">${esc(data.ddl || "该驱动没有返回建表语句")}</pre></div>`;
+  dom.modalScrim.hidden = false;
+}
+
+/** 复制建表语句。 */
+async function copyCreateTable(schema, table) {
+  const data = await fetchTableStructure(schema, table);
+  if (!data.ddl) { throw new Error("该驱动没有返回建表语句"); }
+  await navigator.clipboard.writeText(data.ddl);
+  toast("已复制建表语句", "ok");
+}
+
+/** 打开测试数据行数输入框，生成语句后插入编辑器。 */
+function openTestDataForm(schema, table) {
+  openPrompt({
+    title: "生成测试数据",
+    label: "生成行数（1–1000）",
+    value: "10",
+    confirmText: "生成",
+    onConfirm: async value => {
+      const rowCount = Number(value);
+      if (!Number.isInteger(rowCount) || rowCount < 1 || rowCount > 1000) {
+        toast("请输入 1 到 1000 之间的整数", "err");
+        return;
+      }
+      const conn = activeConnection();
+      if (!conn) { throw new Error("请先选择并连接数据库"); }
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/test-data`, {
+        method: "POST",
+        body: { connectionId: conn.id, table, schema, rowCount },
+      });
+      closeModal();
+      insertCode(data.sql || "");
+      toast(`已生成 ${data.statements || rowCount} 条 INSERT 语句`, "ok");
+    },
+  });
+}
+
+/** 读取整表数据，不追加行数限制。 */
+async function fetchTableExport(schema, table) {
+  const conn = activeConnection();
+  if (!conn) { throw new Error("请先选择并连接数据库"); }
+  const query = new URLSearchParams({ table });
+  if (schema) { query.set("schema", schema); }
+  return api(`/connections/${encodeURIComponent(conn.id)}/tables/export?${query}`);
+}
+
+/** 把整表导出结果序列化为 CSV 文本。 */
+function serializeExportCsv(columns, rows) {
+  const lines = [columns.map(name => delimitedCell(name, ",")).join(",")];
+  for (const row of rows) {
+    lines.push(columns.map((_, index) => delimitedCell(row[index], ",")).join(","));
+  }
+  return lines.join("\r\n");
+}
+
+/** 把整表导出结果序列化为 JSON 文本，列名作为对象键。 */
+function serializeExportJson(columns, rows) {
+  const records = rows.map(row => {
+    const record = {};
+    columns.forEach((name, index) => { record[name] = row[index] ?? null; });
+    return record;
+  });
+  return JSON.stringify(records, null, 2);
+}
+
+/** 把整表导出结果序列化为 INSERT 语句。 */
+function serializeExportSql(schema, table, columns, rows) {
+  const conn = activeConnection();
+  const columnList = columns.map(name => quoteIdent(name, conn?.type)).join(", ");
+  const target = qualifiedTable(table, schema);
+  return rows
+    .map(row => `INSERT INTO ${target} (${columnList}) VALUES (${columns.map((_, index) => sqlLiteral(row[index])).join(", ")});`)
+    .join("\n");
+}
+
+/** 打开整表导出弹窗，按 CSV、JSON 或 SQL 格式下载全部数据。 */
+function openExportTable(schema, table) {
+  let busy = false;
+  dom.modal.innerHTML = `
+    <div class="modal-head">导出数据 · ${esc(table)}
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">导出整表数据，不受结果集预览行数限制。</p>
+      <label class="prompt-field">
+        <span class="field-label">导出格式</span>
+        <select class="text-input" id="exportTableFormat">
+          <option value="csv">CSV</option>
+          <option value="json">JSON</option>
+          <option value="sql">SQL（INSERT 语句）</option>
+        </select>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="button" id="exportTableConfirm">导出</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+
+  const confirm = dom.modal.querySelector("#exportTableConfirm");
+  confirm.addEventListener("click", async () => {
+    if (busy) { return; }
+    busy = true;
+    confirm.disabled = true;
+    confirm.textContent = "导出中…";
+    try {
+      const format = dom.modal.querySelector("#exportTableFormat").value;
+      const data = await fetchTableExport(schema, table);
+      const columns = data.columns || [];
+      const rows = data.rows || [];
+      let content = "";
+      let extension = format;
+      let mime = "text/csv";
+      if (format === "json") {
+        content = serializeExportJson(columns, rows);
+        mime = "application/json";
+      } else if (format === "sql") {
+        content = serializeExportSql(schema, table, columns, rows);
+        mime = "text/plain";
+      } else {
+        content = serializeExportCsv(columns, rows);
+      }
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
+      const base = String(table || "table").replace(/[^\w.-]/g, "_");
+      downloadText(`${base}-${stamp}.${extension}`, content, mime);
+      closeModal();
+      toast(`已导出 ${rows.length} 行`, "ok");
+    } catch (error) {
+      toast(error.message || String(error), "err");
+      busy = false;
+      confirm.disabled = false;
+      confirm.textContent = "导出";
+    }
+  });
+  confirm.focus();
+}
+
+/**
+ * 解析 CSV 文本。
+ *
+ * 支持引号包裹、字段内逗号与换行、转义双引号、CRLF 与 UTF-8 BOM；
+ * 返回按行拆分的二维数组，空行由调用方过滤。
+ */
+function parseCsvText(text) {
+  const source = String(text || "").replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let entry = "";
+  let inQuotes = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (char === '"') {
+      if (inQuotes && next === '"') {
+        entry += '"';
+        index += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === "," && !inQuotes) {
+      row.push(entry);
+      entry = "";
+    } else if ((char === "\r" || char === "\n") && !inQuotes) {
+      if (char === "\r" && next === "\n") { index += 1; }
+      row.push(entry);
+      rows.push(row);
+      row = [];
+      entry = "";
+    } else {
+      entry += char;
+    }
+  }
+  if (entry || row.length) {
+    row.push(entry);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** 把 CSV 文本转换为对象数组，首行作为列名。 */
+function csvToRows(text) {
+  const parsed = parseCsvText(text);
+  if (parsed.length < 2) {
+    throw new Error("CSV 至少需要表头行和一行数据");
+  }
+  const headers = parsed[0].map(name => name.trim());
+  if (!headers.some(Boolean)) {
+    throw new Error("CSV 表头不能为空");
+  }
+  const rows = [];
+  for (let index = 1; index < parsed.length; index += 1) {
+    const values = parsed[index];
+    if (!values.length || (values.length === 1 && values[0] === "")) { continue; }
+    const record = {};
+    headers.forEach((name, position) => {
+      if (!name) { return; }
+      record[name] = values[position] !== undefined ? values[position] : null;
+    });
+    rows.push(record);
+  }
+  if (!rows.length) {
+    throw new Error("CSV 没有可导入的数据行");
+  }
+  return rows;
+}
+
+/** 把 JSON 文本转换为对象数组。 */
+function jsonToRows(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text || "").replace(/^\uFEFF/, ""));
+  } catch {
+    throw new Error("JSON 文件格式不正确");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("JSON 文件必须是对象数组");
+  }
+  const rows = parsed.filter(item => item && typeof item === "object" && !Array.isArray(item));
+  if (!rows.length) {
+    throw new Error("JSON 没有可导入的对象行");
+  }
+  return rows;
+}
+
+/** 打开导入数据弹窗，解析本地 CSV 或 JSON 后按批提交。 */
+function openImportTable(schema, table) {
+  let rows = [];
+  let busy = false;
+  let offset = 0;
+  dom.modal.classList.add("import-modal");
+  dom.modal.innerHTML = `
+    <div class="modal-head">导入数据 · ${esc(table)}
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">支持 CSV（首行为表头）与 JSON（对象数组）。数据按每批 100 行提交。</p>
+      <label class="imp-file">
+        <input type="file" id="importTableFile" accept=".csv,.json">
+        <span class="btn sm">${icon("upload")}选择文件</span>
+        <span class="imp-file-name" id="importTableFileName">未选择文件</span>
+      </label>
+      <div class="imp-meta" id="importTableSummary"></div>
+      <div class="imp-error" id="importTableError" hidden></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="button" id="importTableConfirm" disabled>导入</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+
+  const fileInput = dom.modal.querySelector("#importTableFile");
+  const fileName = dom.modal.querySelector("#importTableFileName");
+  const summary = dom.modal.querySelector("#importTableSummary");
+  const errorBox = dom.modal.querySelector("#importTableError");
+  const confirm = dom.modal.querySelector("#importTableConfirm");
+
+  /** 在弹窗内展示解析错误。 */
+  const showError = message => {
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files?.[0];
+    if (!file) { return; }
+    rows = [];
+    offset = 0;
+    confirm.disabled = true;
+    errorBox.hidden = true;
+    summary.textContent = "";
+    fileName.textContent = file.name;
+    try {
+      const text = await file.text();
+      rows = file.name.toLowerCase().endsWith(".json") ? jsonToRows(text) : csvToRows(text);
+      const columns = Object.keys(rows[0] || {});
+      summary.textContent = `共 ${rows.length} 行 · ${columns.length} 列：${columns.slice(0, 6).join(", ")}${columns.length > 6 ? "…" : ""}`;
+      confirm.disabled = false;
+      toast(`已读取 ${file.name}`, "ok");
+    } catch (error) {
+      showError(error.message || String(error));
+    }
+  });
+
+  confirm.addEventListener("click", async () => {
+    if (busy || !rows.length) { return; }
+    busy = true;
+    confirm.disabled = true;
+    confirm.textContent = "导入中…";
+    const conn = activeConnection();
+    if (!conn) {
+      showError("请先选择并连接数据库");
+      busy = false;
+      confirm.disabled = false;
+      confirm.textContent = "导入";
+      return;
+    }
+    let inserted = 0;
+    const errors = [];
+    try {
+      for (let index = offset; index < rows.length; index += 100) {
+        const chunk = rows.slice(index, index + 100);
+        summary.textContent = `正在导入 ${index + 1}–${index + chunk.length} / ${rows.length} 行…`;
+        const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/import`, {
+          method: "POST",
+          body: { connectionId: conn.id, table, schema, rows: chunk },
+        });
+        inserted += Number(data.inserted) || 0;
+        if (Array.isArray(data.errors) && data.errors.length) {
+          errors.push(...data.errors);
+          // 失败的批次整体回滚，重试时从该批起点继续，避免重复写入。
+          offset = index;
+          break;
+        }
+        offset = index + chunk.length;
+      }
+      if (errors.length) {
+        summary.textContent = `本次已导入 ${inserted} 行，剩余 ${rows.length - offset} 行待重试`;
+        showError(errors.slice(0, 3).join("；"));
+        toast(`导入完成，${errors.length} 个批次失败`, "err");
+        busy = false;
+        confirm.disabled = false;
+        confirm.textContent = "重试";
+        return;
+      }
+      closeModal();
+      await loadTables(schema).catch(() => undefined);
+      toast(`已导入 ${inserted} 行`, "ok");
+    } catch (error) {
+      showError(error.message || String(error));
+      toast("导入失败", "err");
+      busy = false;
+      confirm.disabled = false;
+      confirm.textContent = "重试";
+    }
+  });
+}
+
+/** 打开重命名或复制表弹窗。 */
+function openRenameTable(schema, table, action) {
+  const copy = action === "copy";
+  openPrompt({
+    title: copy ? "复制表" : "重命名表",
+    label: copy ? "新表名" : "新表名",
+    value: copy ? `${table}_copy` : table,
+    confirmText: copy ? "复制" : "重命名",
+    onConfirm: async newName => {
+      if (newName === table) {
+        toast("新表名与原表名相同", "err");
+        return;
+      }
+      const conn = activeConnection();
+      if (!conn) { throw new Error("请先选择并连接数据库"); }
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
+        method: "POST",
+        body: { connectionId: conn.id, table, schema, newName },
+      });
+      if (!copy) { state.columns.delete(`${schema}\u0000${table}`); }
+      state.columns.delete(`${schema}\u0000${data.name}`);
+      closeModal();
+      await loadTables(schema);
+      toast(copy ? `已复制为 ${data.name}` : `已重命名为 ${data.name}`, "ok");
+    },
+  });
+}
+
+/** 二次确认后执行清空或删除表。 */
+function confirmTableAction(schema, table, action) {
+  const drop = action === "drop";
+  openConfirm({
+    title: drop ? "删除表" : "清空表",
+    message: drop
+      ? `确定删除表「${table}」？该操作不可恢复。`
+      : `确定清空表「${table}」的全部数据？该操作不可恢复。`,
+    confirmText: drop ? "删除" : "清空",
+    onConfirm: async () => {
+      const conn = activeConnection();
+      if (!conn) { throw new Error("请先选择并连接数据库"); }
+      await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
+        method: "POST",
+        body: { connectionId: conn.id, table, schema },
+      });
+      if (drop) {
+        state.columns.delete(`${schema}\u0000${table}`);
+        state.tableExpanded.delete(`${schema}\u0000${table}`);
+        if (state.selectedTable?.table === table && state.selectedTable?.schema === schema) {
+          state.selectedTable = null;
+        }
+      }
+      closeModal();
+      await loadTables(schema);
+      toast(drop ? `已删除表 ${table}` : `已清空表 ${table}`, "ok");
+    },
+  });
+}
+
+/** 生成建表弹窗中的一列输入行。 */
+function createTableColumnRow(values = {}) {
+  const types = COMMON_COLUMN_TYPES[String(activeConnection()?.type || "").toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
+  return `
+    <div class="ct-col" data-col-row>
+      <input class="text-input" data-col="name" value="${esc(values.name || "")}" placeholder="列名" autocomplete="off" spellcheck="false">
+      <input class="text-input mono" data-col="type" list="ctTypeList" value="${esc(values.type || "")}" placeholder="类型" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="可空"><input type="checkbox" data-col="nullable" ${values.nullable === false ? "" : "checked"}>空</label>
+      <input class="text-input" data-col="default" value="${esc(values.defaultValue || "")}" placeholder="默认值" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="主键"><input type="checkbox" data-col="pk" ${values.isPrimaryKey ? "checked" : ""}>主键</label>
+      <label class="ct-check" title="自增"><input type="checkbox" data-col="auto" ${values.isAutoIncrement ? "checked" : ""}>自增</label>
+      <input class="text-input" data-col="comment" value="${esc(values.comment || "")}" placeholder="注释" autocomplete="off" spellcheck="false">
+      <button class="ibtn" type="button" data-ct-remove title="删除该列">${icon("trash")}</button>
+    </div>`;
+}
+
+/** 打开建表弹窗。 */
+function openCreateTable() {
+  const conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!supportsRelationalTableAdmin(conn)) {
+    toast(`${conn.type} 暂不支持页面建表`, "err");
+    return;
+  }
+  const types = COMMON_COLUMN_TYPES[String(conn.type).toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
+  const schemas = state.schemas.map(item => item.name || item).filter(Boolean);
+  const schema = schemas.includes(state.currentDatabase) ? state.currentDatabase : (schemas[0] || "");
+  dom.modal.classList.add("wide");
+  dom.modal.innerHTML = `
+    <div class="modal-head">新建表
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <div class="ct-head">
+        <label class="ct-field"><span class="field-label">表名</span>
+          <input class="text-input" id="ctTableName" type="text" autocomplete="off" spellcheck="false" placeholder="table_name">
+        </label>
+        ${schemas.length ? `<label class="ct-field"><span class="field-label">Schema</span>
+          <select class="text-input" id="ctSchema">${schemas.map(name => `<option value="${esc(name)}" ${name === schema ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
+        </label>` : ""}
+        <label class="ct-field"><span class="field-label">表注释</span>
+          <input class="text-input" id="ctComment" type="text" autocomplete="off" spellcheck="false" placeholder="可选，仅 MySQL 生效">
+        </label>
+      </div>
+      <datalist id="ctTypeList">${types.map(type => `<option value="${esc(type)}"></option>`).join("")}</datalist>
+      <div class="ct-cols-head"><span>列定义</span><button class="btn ghost sm" type="button" id="ctAddColumn">${icon("plus")}添加列</button></div>
+      <div class="ct-cols" id="ctColumns">
+        ${createTableColumnRow({ name: "id", type: types[0] || "INT", nullable: false, isPrimaryKey: true, isAutoIncrement: true })}
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="button" id="ctSubmit">创建</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+
+  dom.modal.querySelector("#ctAddColumn").addEventListener("click", () => {
+    dom.modal.querySelector("#ctColumns").insertAdjacentHTML("beforeend", createTableColumnRow({ type: types[0] || "" }));
+  });
+  dom.modal.querySelector("#ctColumns").addEventListener("click", event => {
+    if (!event.target.closest("[data-ct-remove]")) { return; }
+    const row = event.target.closest("[data-col-row]");
+    const rows = dom.modal.querySelectorAll("[data-col-row]");
+    if (rows.length <= 1) { toast("至少保留一列", "err"); return; }
+    row?.remove();
+  });
+  dom.modal.querySelector("#ctSubmit").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    const table = dom.modal.querySelector("#ctTableName").value.trim();
+    if (!table) { toast("表名不能为空", "err"); return; }
+    const columns = [...dom.modal.querySelectorAll("[data-col-row]")].map(row => {
+      const field = name => row.querySelector(`[data-col="${name}"]`);
+      return {
+        name: field("name").value.trim(),
+        type: field("type").value.trim(),
+        nullable: field("nullable").checked,
+        defaultValue: field("default").value.trim(),
+        isPrimaryKey: field("pk").checked,
+        isAutoIncrement: field("auto").checked,
+        comment: field("comment").value.trim(),
+      };
+    }).filter(column => column.name || column.type);
+    if (!columns.length) { toast("至少填写一列", "err"); return; }
+    button.disabled = true;
+    try {
+      const body = {
+        connectionId: conn.id,
+        table,
+        schema: dom.modal.querySelector("#ctSchema")?.value || undefined,
+        comment: dom.modal.querySelector("#ctComment").value.trim() || undefined,
+        columns,
+      };
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/create`, { method: "POST", body });
+      closeModal();
+      await loadTables(body.schema || state.currentDatabase || "");
+      toast(`已创建表 ${table}`, "ok");
+      console.info("[sqlens] created table", data.sql);
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  dom.modal.querySelector("#ctTableName").focus();
+}
+
+/** 打开建库弹窗，仅网络型数据库支持。 */
+function openCreateDatabase() {
+  const conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (isFileConnection(conn) || !CREATE_DATABASE_TYPES.has(String(conn.type).toLowerCase())) {
+    toast(`${conn.type} 不支持在页面新建数据库`, "err");
+    return;
+  }
+  openPrompt({
+    title: "新建数据库",
+    label: "数据库名称",
+    placeholder: "例如：orders",
+    confirmText: "创建",
+    onConfirm: async database => {
+      await api(`/connections/${encodeURIComponent(conn.id)}/databases`, {
+        method: "POST",
+        body: { connectionId: conn.id, database },
+      });
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/databases`);
+      state.databases = (data.databases || [])
+        .map(item => typeof item === "string" ? item : item?.name)
+        .filter(Boolean);
+      closeModal();
+      renderRail();
+      toast(`已创建数据库 ${database}`, "ok");
+    },
+  });
+}
+
+/* ── Redis 键浏览 ─────────────────────────────────────────── */
+
+/** 清空 Redis 键浏览缓存。 */
+function resetRedisState() {
+  state.redis.groups = [];
+  state.redis.keys.clear();
+  state.redis.hasMore.clear();
+  state.redis.expanded.clear();
+  state.redis.loading.clear();
+  state.redis.page.clear();
+  state.redis.loaded = false;
+}
+
+/** 加载 Redis 键类型分组。 */
+async function loadRedisGroups() {
+  const conn = activeConnection();
+  if (!conn) { return; }
+  resetRedisState();
+  try {
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables`);
+    state.redis.groups = data.tables || [];
+  } catch (error) {
+    state.redis.groups = [];
+    throw error;
+  } finally {
+    state.redis.loaded = true;
+    renderRail();
+  }
+}
+
+/** 按分组分页读取 Redis 键。 */
+async function loadRedisKeys(group, page) {
+  const conn = activeConnection();
+  if (!conn) { return; }
+  state.redis.loading.add(group);
+  renderRail();
+  try {
+    const query = new URLSearchParams({ group, page: String(page) });
+    // 左栏筛选同时作为 MATCH 模式下发，减少大库扫描结果。
+    if (state.filter) { query.set("filter", `*${state.filter}*`); }
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
+    const rows = data.result?.rows || [];
+    const items = rows.map(row => ({ key: String(row[0] ?? ""), type: String(row[1] ?? "") }));
+    const current = page > 0 ? (state.redis.keys.get(group) || []) : [];
+    const merged = page > 0 ? [...current, ...items] : items;
+    state.redis.keys.set(group, merged);
+    state.redis.hasMore.set(group, Boolean(data.hasMore));
+    state.redis.page.set(group, page);
+  } finally {
+    state.redis.loading.delete(group);
+    renderRail();
+  }
+}
+
+/** 展开或收起 Redis 键分组。 */
+async function toggleRedisGroup(group) {
+  if (state.redis.expanded.has(group)) {
+    state.redis.expanded.delete(group);
+    renderRail();
+    return;
+  }
+  state.redis.expanded.add(group);
+  renderRail();
+  if (!state.redis.keys.has(group)) {
+    await loadRedisKeys(group, 0).catch(error => toast(error.message, "err"));
+  }
+}
+
+/**
+ * 左栏筛选变化后重新扫描 Redis 键。
+ *
+ * 筛选既作用于已缓存的键，也作为 MATCH 模式下发给服务端；重新拉取可以
+ * 避免已展开分组只显示旧缓存中的少量命中项。
+ */
+async function refreshRedisFilter() {
+  const conn = activeConnection();
+  if (!conn || !isRedisConnection(conn) || !state.redis.groups.length) { return; }
+  console.debug("[sqlens] redis filter changed, rescanning groups", state.filter);
+  const groups = state.redis.groups.filter(group =>
+    state.filter || state.redis.expanded.has(group.name));
+  await Promise.all(
+    groups.map(group =>
+      loadRedisKeys(group.name, 0).catch(error => toast(error.message, "err"))),
+  );
+}
+
+/** 读取单个 Redis 键的条目并在结果区展示。 */
+async function openRedisKey(group, key, type) {
+  const conn = activeConnection();
+  if (!conn) { return; }
+  const query = new URLSearchParams({ key, type: type || "string", page: "0" });
+  const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
+  state.selectedTable = { schema: group, table: key };
+  showResult(data.result, `KEY ${key} (${type || "string"})`);
+  renderRail();
 }
 
 /* ── 草稿 ─────────────────────────────────────────────────── */
@@ -1555,6 +2546,25 @@ async function runQuery(sqlOverride, options = {}) {
   if (!conn.connected) {
     try { await connectConnection(conn.id); conn = activeConnection(); }
     catch (error) { toast(error.message || String(error), "err"); return; }
+  }
+
+  // 安全模式只约束页面入口；AI 工具仍按 readOnly、allowWrite、allowDdl 独立判定。
+  if (state.settings?.safeMode !== false && !options.confirmed && isWriteSql(sql, conn.type)) {
+    openConfirm({
+      title: "确认执行写语句",
+      message: `当前连接为「${conn.name}」，以下语句会修改数据或结构：\n${sql.slice(0, 600)}${sql.length > 600 ? "…" : ""}`,
+      confirmText: "执行",
+      onConfirm: async () => {
+        closeModal();
+        await runQuery(sql, { ...options, confirmed: true });
+      },
+    });
+    return;
+  }
+
+  // 自动收藏在真正执行前完成，失败不阻断查询。
+  if (state.settings?.autoSaveQueries) {
+    await autoSaveQuery(conn, sql).catch(error => toast(`自动收藏失败：${error.message || error}`, "err"));
   }
 
   await saveDraftNow();
@@ -1626,6 +2636,83 @@ async function runQuery(sqlOverride, options = {}) {
     renderConsole();
     updateContext();
   }
+}
+
+/**
+ * 判断 SQL 是否包含写语句。
+ *
+ * Redis 每行一条命令，按首词判断；其余驱动跳过注释与字符串后匹配
+ * 语句关键字，避免把 SELECT 中的普通单词误判为写操作。
+ */
+function isWriteSql(sql, type) {
+  const text = String(sql || "");
+  if (String(type || "").toLowerCase() === "redis") {
+    return text.split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line && !line.startsWith("#"))
+      .some(line => /^(set|mset|hset|hmset|lpush|rpush|sadd|zadd|xadd|del|unlink|expire|rename|flushdb|flushall|eval|script)\b/i.test(line));
+  }
+  const stripped = stripSqlComments(text);
+  return /(^|;)\s*(insert|update|delete|create|alter|drop|truncate|replace|merge|grant|revoke|rename|call|exec|execute)\b/i.test(stripped);
+}
+
+/** 去掉 SQL 行注释与块注释，保留字符串原文。 */
+function stripSqlComments(sql) {
+  let output = "";
+  let quote = "";
+  for (let index = 0; index < sql.length; index += 1) {
+    const char = sql[index];
+    const next = sql[index + 1];
+    if (quote) {
+      output += char;
+      if (char === "\\" && quote !== "`") { output += next || ""; index += 1; continue; }
+      if (char === quote) {
+        if (next === quote) { output += next; index += 1; continue; }
+        quote = "";
+      }
+      continue;
+    }
+    if (char === "'" || char === '"' || char === "`") { quote = char; output += char; continue; }
+    if (char === "-" && next === "-") {
+      while (index < sql.length && sql[index] !== "\n") { index += 1; }
+      output += "\n";
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index < sql.length && !(sql[index] === "*" && sql[index + 1] === "/")) { index += 1; }
+      index += 1;
+      output += " ";
+      continue;
+    }
+    output += char;
+  }
+  return output;
+}
+
+/**
+ * 把当前 SQL 写入收藏目录。
+ *
+ * 同一连接下按 SQL 文本去重；已存在时直接返回，不覆盖用户已改名的收藏。
+ */
+async function autoSaveQuery(conn, sql) {
+  const normalized = String(sql || "").trim();
+  if (!normalized) { return; }
+  await loadSavedQueries();
+  const group = state.savedQueries.find(item => item.connectionId === conn.id);
+  if (group?.queries?.some(query => String(query.sql || "").trim() === normalized)) { return; }
+  await api("/saved-queries", {
+    method: "POST",
+    body: {
+      connectionId: conn.id,
+      connectionName: conn.name,
+      name: defaultQueryName(normalized),
+      sql: normalized,
+    },
+  });
+  state.sectionCollapsed.delete("saved");
+  state.savedGroupCollapsed.delete(conn.id);
+  await loadSavedQueries();
 }
 
 /** 取消当前查询。 */
@@ -2425,6 +3512,23 @@ function renderResultStatus(result, total) {
     ${time}${warning}${affected}${messageText}`;
 }
 
+/**
+ * 直接展示一份结果，不经过查询接口。
+ *
+ * 表预览、Redis 键条目与结构类操作共用结果区，需要重置筛选、排序与
+ * 分页状态，并把控制台切回结果页签。
+ */
+function showResult(result, sql) {
+  state.query.result = result;
+  state.query.error = "";
+  state.query.sql = sql || "";
+  state.query.resultIndex = 0;
+  resetResultView();
+  state.consoleTab = "result";
+  setConsoleTab("result");
+  dom.consoleMeta.textContent = `${fmtNumber(result?.rows?.length || 0)} 行`;
+}
+
 /** 渲染查询结果主视图。 */
 function renderResult() {
   if (state.query.error) {
@@ -3101,13 +4205,22 @@ async function openSettings() {
       <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">这些选项只影响 AI 工具调用；页面里手动执行的 SQL 不受只读限制。写操作默认关闭。</p>
+      <p class="modal-note">AI 工具默认只读；页面手动执行仍受安全模式约束。写语句默认关闭，预览类参数保存后立即作用于已打开的连接。</p>
       ${switchField("readOnly", "AI 只读", "工具只允许执行 SELECT 等只读语句。", settings.readOnly)}
       ${switchField("allowWrite", "允许写语句", "允许工具执行 INSERT、UPDATE、DELETE；UPDATE/DELETE 必须带 WHERE。", settings.allowWrite)}
       ${switchField("allowDdl", "允许 DDL", "允许工具执行 CREATE、ALTER、DROP 等结构变更。", settings.allowDdl)}
       ${switchField("maskSensitiveColumns", "掩码敏感列", "工具结果中的密码、token 等列自动替换为掩码。", settings.maskSensitiveColumns)}
+      ${switchField("safeMode", "页面安全模式", "页面执行写语句或结构变更前要求二次确认。", settings.safeMode)}
+      ${switchField("autoSaveQueries", "自动收藏 SQL", "每次运行前把当前 SQL 写入收藏目录；同一连接下相同 SQL 不重复保存。", settings.autoSaveQueries)}
+      ${switchField("autoUppercaseKeywords", "自动大写关键字", "输入空格、括号或逗号后，把刚输入的 SQL 关键字转为大写。", settings.autoUppercaseKeywords)}
       ${numberField("maxRows", "默认行数上限", "工具与查询的默认最大返回行数。", settings.maxRows, 1)}
       ${numberField("timeoutMs", "查询超时（毫秒）", "超过该时间后取消查询，最小 1000。", settings.timeoutMs, 1000)}
+      ${numberField("defaultRowsPerPage", "结果每页行数", "结果表格默认每页展示的行数，最小 10。", settings.defaultRowsPerPage, 10)}
+      ${numberField("redisScanCount", "Redis 扫描批量", "Redis 浏览键时每批 SCAN 的数量。", settings.redisScanCount, 1)}
+      ${numberField("redisMaxValuePreview", "Redis 值预览字节", "Redis 字符串值在结果中最多展示的字节数。", settings.redisMaxValuePreview, 0)}
+      ${numberField("clickhouseStringMaxBytes", "ClickHouse 字符串预览", "ClickHouse 字符串列最多展示的字节数。", settings.clickhouseStringMaxBytes, 0)}
+      ${arrayField("mcpAllowedConnections", "AI 可用连接", "按连接 id 或名称限制 AI 访问；留空表示允许全部连接。", settings.mcpAllowedConnections, "例如 prod-mysql, 测试库")}
+      ${arrayField("mcpBlockedTables", "AI 禁止表", "按裸表名或 schema.table 拦截 AI 查询；留空表示不限制。", settings.mcpBlockedTables, "例如 users, public.orders")}
       <div class="path-list">
         <div>连接文件：<b>~/.config/sqlens/connections.json</b></div>
         <div>插件设置：<b>~/.config/magpie/sqlens-page/</b></div>
@@ -3145,16 +4258,47 @@ function numberField(key, label, desc, value, min) {
     </div>`;
 }
 
+/** 生成数组字段，支持逗号、中文逗号与换行分隔。 */
+function arrayField(key, label, desc, values, placeholder) {
+  return `
+    <div class="field">
+      <div class="field-main">
+        <div class="field-label">${esc(label)}</div>
+        <div class="field-desc">${esc(desc)}</div>
+      </div>
+      <textarea class="array-input" data-key="${key}" data-type="array" rows="2" placeholder="${esc(placeholder)}" spellcheck="false">${esc((values || []).join(", "))}</textarea>
+    </div>`;
+}
+
+/** 把数组输入框的文本拆成去重后的字符串数组。 */
+function parseArrayInput(value) {
+  const seen = new Set();
+  return String(value || "")
+    .split(/[,，\n]/)
+    .map(item => item.trim())
+    .filter(item => {
+      if (!item || seen.has(item)) { return false; }
+      seen.add(item);
+      return true;
+    });
+}
+
 /** 保存设置并关闭弹窗。 */
 async function saveSettings() {
   const next = {};
   for (const input of dom.modal.querySelectorAll("[data-key]")) {
     const key = input.dataset.key;
-    next[key] = input.type === "checkbox" ? input.checked : Number(input.value);
+    if (input.type === "checkbox") {
+      next[key] = input.checked;
+    } else if (input.dataset.type === "array") {
+      next[key] = parseArrayInput(input.value);
+    } else {
+      next[key] = Number(input.value);
+    }
   }
   try {
     const data = await api("/settings", { method: "PUT", body: next });
-    state.settings = data.settings;
+    applySettings(data.settings);
     closeModal();
     toast("设置已保存", "ok");
   } catch (error) {
@@ -3162,11 +4306,27 @@ async function saveSettings() {
   }
 }
 
+/**
+ * 把设置应用到当前页面。
+ *
+ * 编辑器关键字大写、结果分页与已加载的结果视图需要立即响应；
+ * 其余参数由后端在查询或驱动读取时生效。
+ */
+function applySettings(settings) {
+  state.settings = settings || state.settings;
+  editor?.setAutoUppercase(Boolean(state.settings?.autoUppercaseKeywords));
+  const pageSize = Number(state.settings?.defaultRowsPerPage);
+  if (Number.isFinite(pageSize) && pageSize >= 10) {
+    state.resultView.pageSize = pageSize;
+    if (state.query.result) { renderResultTable(); }
+  }
+}
+
 /** 关闭弹窗。 */
 function closeModal() {
   dom.modalScrim.hidden = true;
   dom.modal.innerHTML = "";
-  dom.modal.classList.remove("conn-modal", "import-modal");
+  dom.modal.classList.remove("conn-modal", "import-modal", "wide");
 }
 
 /* ── 编辑器 ───────────────────────────────────────────────── */
@@ -3481,6 +4641,25 @@ function wireRail() {
     if (action === "delete-saved-query") { deleteSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "toggle-schema") { void toggleSchema(target.dataset.schema); return; }
     if (action === "toggle-table") { void toggleTable(target.dataset.schema, target.dataset.table); return; }
+    if (action === "table-menu") {
+      event.stopPropagation();
+      openTableMenu(target);
+      return;
+    }
+    if (action === "toggle-redis-group") { void toggleRedisGroup(target.dataset.group); return; }
+    if (action === "redis-key") { void openRedisKey(target.dataset.group, target.dataset.key, target.dataset.type); return; }
+    if (action === "redis-more") {
+      const group = target.dataset.group;
+      const page = state.redis.page.get(group) || 0;
+      void loadRedisKeys(group, page + 1).catch(error => toast(error.message, "err"));
+      return;
+    }
+    if (action === "refresh-redis") {
+      void loadRedisGroups().then(() => toast("Redis 键分组已刷新", "ok")).catch(error => toast(error.message, "err"));
+      return;
+    }
+    if (action === "create-table") { openCreateTable(); return; }
+    if (action === "create-database") { openCreateDatabase(); return; }
     if (action === "insert-table") { editor.insert(qualifiedTable(target.dataset.table, target.dataset.schema)); editor.focus(); return; }
     if (action === "preview-table") { void previewTable(target.dataset.schema, target.dataset.table); return; }
     if (action === "insert-column") { editor.insert(target.dataset.column); editor.focus(); return; }
@@ -3501,6 +4680,7 @@ function wireRail() {
   dom.railFilter.addEventListener("input", debounce(() => {
     state.filter = dom.railFilter.value.trim().toLowerCase();
     renderRail();
+    void refreshRedisFilter();
   }, 120));
 
   $("btnRefreshConnections").addEventListener("click", () => {
@@ -3855,6 +5035,25 @@ function wireModal() {
   });
 }
 
+/**
+ * 绑定表操作菜单的关闭事件。
+ *
+ * 菜单挂在 body 上，左栏滚动、窗口缩放或点击空白处时都需要及时关闭，
+ * 避免浮层停留在旧表位置。
+ */
+function wireTableMenu() {
+  document.addEventListener("click", event => {
+    if (!state.tableMenu) { return; }
+    if (event.target.closest?.(".tree-menu")) { return; }
+    closeTableMenu();
+  });
+  dom.railScroll.addEventListener("scroll", closeTableMenu, { passive: true });
+  window.addEventListener("resize", closeTableMenu);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") { closeTableMenu(); }
+  });
+}
+
 /* ── 启动 ─────────────────────────────────────────────────── */
 
 /** 初始化编辑器。 */
@@ -3896,6 +5095,7 @@ async function boot() {
 
   initEditor();
   wireRail();
+  wireTableMenu();
   wireWorkbench();
   wireModal();
   wireSplitters();

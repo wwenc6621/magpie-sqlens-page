@@ -25641,6 +25641,173 @@
     mssql: MSSQL,
     sqlite: SQLite
   };
+  var SQL_KEYWORDS = /* @__PURE__ */ new Set([
+    "select",
+    "from",
+    "where",
+    "and",
+    "or",
+    "not",
+    "null",
+    "is",
+    "in",
+    "like",
+    "between",
+    "exists",
+    "as",
+    "on",
+    "join",
+    "left",
+    "right",
+    "inner",
+    "outer",
+    "full",
+    "cross",
+    "group",
+    "by",
+    "order",
+    "having",
+    "limit",
+    "offset",
+    "union",
+    "all",
+    "distinct",
+    "insert",
+    "into",
+    "values",
+    "update",
+    "set",
+    "delete",
+    "create",
+    "table",
+    "view",
+    "index",
+    "drop",
+    "alter",
+    "truncate",
+    "replace",
+    "merge",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "asc",
+    "desc",
+    "with",
+    "primary",
+    "key",
+    "foreign",
+    "references",
+    "default",
+    "unique",
+    "check",
+    "constraint",
+    "add",
+    "column",
+    "if",
+    "begin",
+    "commit",
+    "rollback",
+    "grant",
+    "revoke",
+    "explain",
+    "analyze",
+    "using",
+    "natural",
+    "lateral",
+    "over",
+    "partition",
+    "window",
+    "fetch",
+    "next",
+    "rows",
+    "only",
+    "returning"
+  ]);
+  function insideLiteral(text, position) {
+    let quote = "";
+    let lineComment = false;
+    let blockComment = false;
+    for (let index = 0; index < position; index += 1) {
+      const char = text[index];
+      const next = text[index + 1];
+      if (lineComment) {
+        if (char === "\n") {
+          lineComment = false;
+        }
+        continue;
+      }
+      if (blockComment) {
+        if (char === "*" && next === "/") {
+          blockComment = false;
+          index += 1;
+        }
+        continue;
+      }
+      if (quote) {
+        if (char === "\\" && quote !== "]") {
+          index += 1;
+          continue;
+        }
+        if (quote === "]" && char === "]") {
+          if (next === "]") {
+            index += 1;
+            continue;
+          }
+          quote = "";
+          continue;
+        }
+        if (quote !== "]" && char === quote) {
+          if (next === quote) {
+            index += 1;
+            continue;
+          }
+          quote = "";
+        }
+        continue;
+      }
+      if (char === "-" && next === "-") {
+        lineComment = true;
+        index += 1;
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        blockComment = true;
+        index += 1;
+        continue;
+      }
+      if (char === "'" || char === '"' || char === "`") {
+        quote = char;
+        continue;
+      }
+      if (char === "[") {
+        quote = "]";
+      }
+    }
+    return Boolean(quote || lineComment || blockComment);
+  }
+  function uppercaseBeforeCursor(state2) {
+    const cursor = state2.selection.main.head;
+    const text = state2.doc.toString();
+    if (insideLiteral(text, cursor)) {
+      return null;
+    }
+    const match = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(text.slice(0, cursor));
+    if (!match) {
+      return null;
+    }
+    const word = match[1];
+    if (!SQL_KEYWORDS.has(word.toLowerCase())) {
+      return null;
+    }
+    const upper = word.toUpperCase();
+    if (upper === word) {
+      return null;
+    }
+    const from = cursor - word.length;
+    return { from, to: cursor, insert: upper };
+  }
   var highlight = HighlightStyle.define([
     { tag: tags.keyword, color: "var(--accent)", fontWeight: "600" },
     { tag: [tags.string, tags.special(tags.string)], color: "var(--green)" },
@@ -25723,6 +25890,23 @@ ${match.trim().toUpperCase()} `);
   function createEditor(options) {
     const dialect2 = new Compartment();
     let changeTimer = 0;
+    let uppercaseEnabled = false;
+    const uppercaseFilter = EditorState.transactionFilter.of((tr) => {
+      if (!uppercaseEnabled || !tr.docChanged || !tr.isUserEvent("input.type")) {
+        return tr;
+      }
+      const inserted = tr.changes.iterChanges((_fromA, _toA, _fromB, toB, text) => text.toString());
+      const last2 = inserted[inserted.length - 1] || "";
+      if (!/[\s(),;]$/.test(last2)) {
+        return tr;
+      }
+      const next = tr.state;
+      const change = uppercaseBeforeCursor(next);
+      if (!change) {
+        return tr;
+      }
+      return [tr, { changes: change, sequential: true }];
+    });
     const updateListener2 = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         clearTimeout(changeTimer);
@@ -25760,6 +25944,7 @@ ${match.trim().toUpperCase()} `);
           dialect2.of(sql({ dialect: StandardSQL })),
           baseTheme6,
           syntaxHighlighting(highlight),
+          uppercaseFilter,
           updateListener2,
           runKey,
           EditorView.lineWrapping
@@ -25799,6 +25984,9 @@ ${match.trim().toUpperCase()} `);
       const selected = DIALECTS[String(type || "").toLowerCase()] || StandardSQL;
       view.dispatch({ effects: dialect2.reconfigure(sql({ dialect: selected })) });
     }
+    function setAutoUppercase(enabled) {
+      uppercaseEnabled = Boolean(enabled);
+    }
     function format() {
       const next = formatSql(getValue());
       if (next && next !== getValue()) {
@@ -25822,6 +26010,7 @@ ${match.trim().toUpperCase()} `);
       setValue,
       insert: insert2,
       setDialect,
+      setAutoUppercase,
       format,
       getSelection: getSelection2,
       getStatementAtCursor,
@@ -25960,7 +26149,8 @@ ${match.trim().toUpperCase()} `);
     file: '<path d="M6 3.5h5.2L14.5 7v9.5H6z"/><path d="M11.2 3.5V7h3.3"/>',
     upload: '<path d="M10 13.5v-9M6.2 8L10 4.2 13.8 8"/><path d="M4 16.5h12"/>',
     folder: '<path d="M3.5 6.2h5l1.5 1.8h6.5v7.3H3.5z"/>',
-    link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>'
+    link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>',
+    key: '<circle cx="6.4" cy="13.6" r="3.1"/><path d="M8.6 11.4L16 4M12.8 7.2l2.2 2.2M14.9 5.1l2.2 2.2"/>'
   };
   function icon(name2, filled = false) {
     const attrs = filled ? 'fill="currentColor" stroke="none"' : 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
@@ -26016,6 +26206,16 @@ ${match.trim().toUpperCase()} `);
     tableLoading: /* @__PURE__ */ new Set(),
     selectedTable: null,
     settings: null,
+    tableMenu: null,
+    redis: {
+      groups: [],
+      keys: /* @__PURE__ */ new Map(),
+      hasMore: /* @__PURE__ */ new Map(),
+      expanded: /* @__PURE__ */ new Set(),
+      loading: /* @__PURE__ */ new Set(),
+      page: /* @__PURE__ */ new Map(),
+      loaded: false
+    },
     filter: "",
     query: {
       running: false,
@@ -26299,6 +26499,9 @@ ${match.trim().toUpperCase()} `);
     if (!conn.connected) {
       return sectionShell("schema", "Schema", `<div class="sec-empty">\u8FDE\u63A5 <b>${esc(conn.name)}</b> \u540E\u52A0\u8F7D\u6570\u636E\u5E93\u7ED3\u6784\u3002</div>`);
     }
+    if (isRedisConnection(conn)) {
+      return renderRedisSection(conn);
+    }
     if (!state.schemas.length) {
       return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">\u6CA1\u6709\u53EF\u663E\u793A\u7684 schema\uFF0C\u6216\u5F53\u524D\u6570\u636E\u5E93\u6682\u4E0D\u652F\u6301\u7ED3\u6784\u6D4F\u89C8\u3002</div>`);
     }
@@ -26342,6 +26545,7 @@ ${match.trim().toUpperCase()} `);
           <span class="tree-actions">
             <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u63D2\u5165\u8868\u540D">${icon("insert")}</button>
             <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u9884\u89C8 100 \u884C">${icon("play", true)}</button>
+            <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u66F4\u591A\u8868\u64CD\u4F5C">${icon("more")}</button>
           </span>
         </div>`);
         if (!open) {
@@ -26363,12 +26567,69 @@ ${match.trim().toUpperCase()} `);
         }
       }
     }
-    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown");
+    const actions = `
+    <button class="ibtn" type="button" data-action="create-table" title="\u65B0\u5EFA\u8868">${icon("plus")}</button>
+    <button class="ibtn" type="button" data-action="create-database" title="\u65B0\u5EFA\u6570\u636E\u5E93">${icon("database")}</button>`;
+    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
+  }
+  function isRedisConnection(conn) {
+    return String(conn?.type || "").toLowerCase() === "redis";
+  }
+  function renderRedisSection(conn) {
+    const groups = state.redis.groups;
+    const rows = [];
+    for (const group of groups) {
+      const name2 = group.name;
+      const expanded = state.redis.expanded.has(name2) || Boolean(state.filter);
+      const loading = state.redis.loading.has(name2);
+      const keys2 = (state.redis.keys.get(name2) || []).filter((item) => matchesFilter(item.key));
+      const count = Number.isFinite(Number(group.rowCount)) ? `${group.rowCount}` : "";
+      rows.push(`
+      <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-redis-group" data-group="${esc(name2)}" tabindex="0" role="button">
+        <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
+        ${icon("database")}
+        <span class="tree-name">${esc(name2)}</span>
+        <span class="tree-meta">${esc(count)}</span>
+      </div>`);
+      if (!expanded) {
+        continue;
+      }
+      if (loading) {
+        rows.push(`<div class="tree-loading">\u6B63\u5728\u626B\u63CF\u952E\u2026</div>`);
+        continue;
+      }
+      if (!keys2.length) {
+        rows.push(`<div class="tree-loading">${state.filter ? "\u6CA1\u6709\u5339\u914D\u7684\u952E" : "\u6CA1\u6709\u952E"}</div>`);
+        continue;
+      }
+      for (const item of keys2) {
+        rows.push(`
+        <div class="tree-row table-row ${state.selectedTable?.table === item.key && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="redis-key" data-group="${esc(name2)}" data-key="${esc(item.key)}" data-type="${esc(item.type || "")}" tabindex="0" role="button" title="${esc(item.key)}">
+          ${icon("key")}
+          <span class="tree-name">${esc(item.key)}</span>
+          <span class="tree-meta">${esc(item.type || "")}</span>
+        </div>`);
+      }
+      if (state.redis.hasMore.get(name2)) {
+        rows.push(`<div class="tree-row redis-more" data-action="redis-more" data-group="${esc(name2)}" tabindex="0" role="button"><span class="tree-name">\u52A0\u8F7D\u66F4\u591A\u952E\u2026</span></div>`);
+      }
+    }
+    const empty2 = state.redis.groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u952E\u5206\u7EC4</div>` : `<div class="sec-empty">${state.redis.loaded ? "\u5F53\u524D\u5E93\u6CA1\u6709\u53EF\u6D4F\u89C8\u7684\u952E\u5206\u7EC4\u3002" : "\u6B63\u5728\u8BFB\u53D6 Redis \u952E\u5206\u7EC4\u2026"}</div>`;
+    const actions = `<button class="ibtn" type="button" data-action="refresh-redis" title="\u5237\u65B0\u952E\u5206\u7EC4">${icon("refresh")}</button>`;
+    return sectionShell(
+      "schema",
+      "Keys",
+      `${renderDatabasePicker(conn)}${rows.join("") || empty2}`,
+      `<span class="sec-count">${state.redis.groups.length}</span>`,
+      "schema",
+      isSectionCollapsed("schema") ? "chevronRight" : "chevronDown",
+      actions
+    );
   }
   function isSectionCollapsed(section) {
     return state.sectionCollapsed.has(section);
   }
-  function sectionShell(section, title, body, extra = "", className = section, caret = "") {
+  function sectionShell(section, title, body, extra = "", className = section, caret = "", actions = "") {
     const collapsed = isSectionCollapsed(section);
     const open = caret ? caret === "chevronDown" : !collapsed;
     return `
@@ -26377,6 +26638,7 @@ ${match.trim().toUpperCase()} `);
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="${section}">
           <span class="sec-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>${title}${extra}
         </button>
+        ${actions ? `<div class="sec-actions">${actions}</div>` : ""}
       </div>
       <div class="sec-body">${body}</div>
     </section>`;
@@ -27127,6 +27389,7 @@ ${match.trim().toUpperCase()} `);
   }
   async function loadDatabaseContext() {
     const conn = activeConnection();
+    closeTableMenu();
     state.tables.clear();
     state.columns.clear();
     state.tableExpanded.clear();
@@ -27141,12 +27404,26 @@ ${match.trim().toUpperCase()} `);
     editor?.setDialect(conn.type);
     const [databases, schemas] = await Promise.all([
       api(`/connections/${encodeURIComponent(conn.id)}/databases`).catch(() => ({ databases: [] })),
-      api(`/connections/${encodeURIComponent(conn.id)}/schemas`).catch(() => ({ schemas: [] }))
+      // Redis 没有 schema 概念，跳过 schema 请求；数据库下拉仍需保留 db0…dbN。
+      isRedisConnection(conn) ? Promise.resolve({ schemas: [] }) : api(`/connections/${encodeURIComponent(conn.id)}/schemas`).catch(() => ({ schemas: [] }))
     ]);
     state.databases = (databases.databases || []).map((item) => typeof item === "string" ? item : item?.name).filter(Boolean);
     const names = databaseNames(conn);
     state.currentDatabase = state.currentDatabase && names.includes(state.currentDatabase) ? state.currentDatabase : names.includes(conn.database) ? conn.database : names[0] || "";
     state.schemas = (schemas.schemas || []).map((item) => typeof item === "string" ? { name: item } : item);
+    if (!isRedisConnection(conn) && !state.schemas.length) {
+      const fallback = state.currentDatabase || conn.database || "";
+      if (fallback) {
+        state.schemas = [{ name: fallback, isDefault: true }];
+      }
+    }
+    if (isRedisConnection(conn)) {
+      resetRedisState();
+      await loadRedisGroups().catch((error) => toast(error.message, "err"));
+      renderRail();
+      updateContext();
+      return;
+    }
     state.schemaExpanded = new Set(state.schemas.filter((item) => item.isDefault).map((item) => item.name));
     if (!state.schemaExpanded.size && state.schemas[0]) {
       state.schemaExpanded.add(state.schemas[0].name);
@@ -27223,17 +27500,30 @@ ${match.trim().toUpperCase()} `);
     if (!conn || !database || database === state.currentDatabase) {
       return;
     }
+    closeTableMenu();
     try {
       await api(`/connections/${encodeURIComponent(conn.id)}/database`, {
         method: "POST",
         body: { database }
       });
       state.currentDatabase = database;
+      if (isRedisConnection(conn)) {
+        await loadRedisGroups();
+        renderRail();
+        updateContext();
+        return;
+      }
       state.schemas = [];
       state.tables.clear();
       state.columns.clear();
       const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
       state.schemas = (data.schemas || []).map((item) => typeof item === "string" ? { name: item } : item);
+      if (!state.schemas.length) {
+        const fallback = database || state.currentDatabase || conn.database || "";
+        if (fallback) {
+          state.schemas = [{ name: fallback, isDefault: true }];
+        }
+      }
       state.schemaExpanded = new Set(state.schemas.filter((item) => item.isDefault).map((item) => item.name));
       if (!state.schemaExpanded.size && state.schemas[0]) {
         state.schemaExpanded.add(state.schemas[0].name);
@@ -27244,6 +27534,948 @@ ${match.trim().toUpperCase()} `);
     } catch (error) {
       toast(error.message || String(error), "err");
     }
+  }
+  var RELATIONAL_TABLE_TYPES = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql", "sqlite", "mssql"]);
+  var TABLE_DATA_TYPES = /* @__PURE__ */ new Set([...RELATIONAL_TABLE_TYPES, "clickhouse"]);
+  var CREATE_DATABASE_TYPES = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql"]);
+  var COMMON_COLUMN_TYPES = {
+    mysql: [
+      "INT",
+      "BIGINT",
+      "VARCHAR(255)",
+      "TEXT",
+      "TINYINT",
+      "SMALLINT",
+      "MEDIUMINT",
+      "DECIMAL(10,2)",
+      "FLOAT",
+      "DOUBLE",
+      "DATE",
+      "TIME",
+      "DATETIME",
+      "TIMESTAMP",
+      "JSON",
+      "BLOB",
+      "CHAR(36)",
+      "BINARY",
+      "VARBINARY"
+    ],
+    mariadb: [
+      "INT",
+      "BIGINT",
+      "VARCHAR(255)",
+      "TEXT",
+      "TINYINT",
+      "SMALLINT",
+      "MEDIUMINT",
+      "DECIMAL(10,2)",
+      "FLOAT",
+      "DOUBLE",
+      "DATE",
+      "TIME",
+      "DATETIME",
+      "TIMESTAMP",
+      "JSON",
+      "BLOB",
+      "CHAR(36)"
+    ],
+    postgresql: [
+      "integer",
+      "bigint",
+      "character varying(255)",
+      "text",
+      "boolean",
+      "smallint",
+      "numeric(10,2)",
+      "real",
+      "double precision",
+      "date",
+      "time without time zone",
+      "timestamp without time zone",
+      "jsonb",
+      "bytea",
+      "uuid",
+      "json",
+      "interval"
+    ],
+    sqlite: [
+      "INTEGER",
+      "TEXT",
+      "REAL",
+      "NUMERIC",
+      "BLOB",
+      "INT",
+      "VARCHAR(255)",
+      "DATETIME",
+      "BOOLEAN"
+    ],
+    mssql: [
+      "INT",
+      "BIGINT",
+      "NVARCHAR(255)",
+      "NVARCHAR(MAX)",
+      "VARCHAR(255)",
+      "BIT",
+      "DECIMAL(10,2)",
+      "FLOAT",
+      "DATE",
+      "TIME",
+      "DATETIME2",
+      "UNIQUEIDENTIFIER",
+      "VARBINARY(MAX)"
+    ],
+    clickhouse: [
+      "String",
+      "UInt8",
+      "UInt16",
+      "UInt32",
+      "UInt64",
+      "Int8",
+      "Int16",
+      "Int32",
+      "Int64",
+      "Float32",
+      "Float64",
+      "Date",
+      "DateTime",
+      "UUID",
+      "Decimal(10, 2)"
+    ]
+  };
+  function supportsRelationalTableAdmin(conn) {
+    return RELATIONAL_TABLE_TYPES.has(String(conn?.type || "").toLowerCase());
+  }
+  function supportsTableData(conn) {
+    return TABLE_DATA_TYPES.has(String(conn?.type || "").toLowerCase());
+  }
+  function openTableMenu(target) {
+    const schema = target.dataset.schema || "";
+    const table = target.dataset.table || "";
+    if (!table) {
+      return;
+    }
+    const tableInfo = (state.tables.get(schema) || []).find((item) => item.name === table);
+    const rect = target.getBoundingClientRect();
+    state.tableMenu = {
+      schema,
+      table,
+      type: tableInfo?.type || "table",
+      x: rect.left,
+      y: rect.bottom + 4
+    };
+    renderTableMenu();
+  }
+  function closeTableMenu() {
+    if (!state.tableMenu) {
+      return;
+    }
+    state.tableMenu = null;
+    document.querySelector(".tree-menu")?.remove();
+  }
+  function renderTableMenu() {
+    const menu = state.tableMenu;
+    if (!menu) {
+      return;
+    }
+    document.querySelector(".tree-menu")?.remove();
+    const conn = activeConnection();
+    const relational = supportsRelationalTableAdmin(conn);
+    const dataCapable = supportsTableData(conn);
+    const isView = menu.type !== "table";
+    const entries = [{ action: "open", label: "\u6253\u5F00\u8868" }];
+    if (dataCapable) {
+      entries.push({ divider: true });
+      if (!isView && relational) {
+        entries.push(
+          { action: "structure", label: "\u67E5\u770B\u7ED3\u6784" },
+          { action: "ddl", label: "\u67E5\u770B DDL" }
+        );
+      }
+      entries.push({ action: "copy-ddl", label: "\u590D\u5236\u5EFA\u8868\u8BED\u53E5" });
+      if (!isView && relational) {
+        entries.push({ action: "test-data", label: "\u751F\u6210\u6D4B\u8BD5\u6570\u636E" });
+      }
+      entries.push({ action: "export", label: "\u5BFC\u51FA\u6570\u636E" });
+      if (!isView) {
+        entries.push({ action: "import", label: "\u5BFC\u5165\u6570\u636E" });
+      }
+      if (!isView && relational) {
+        entries.push(
+          { divider: true },
+          { action: "rename", label: "\u91CD\u547D\u540D" },
+          { action: "copy", label: "\u590D\u5236\u8868" },
+          { divider: true },
+          { action: "truncate", label: "\u6E05\u7A7A\u8868", danger: true },
+          { action: "drop", label: "\u5220\u9664\u8868", danger: true }
+        );
+      }
+    }
+    const element = document.createElement("div");
+    element.className = "tree-menu";
+    element.setAttribute("role", "menu");
+    element.innerHTML = entries.map((entry) => entry.divider ? '<div class="tree-menu-sep" role="separator"></div>' : `<button class="tree-menu-item ${entry.danger ? "tree-menu-danger" : ""}" type="button" role="menuitem" data-menu-action="${entry.action}">${esc(entry.label)}</button>`).join("");
+    document.body.appendChild(element);
+    const rect = element.getBoundingClientRect();
+    const left = Math.min(menu.x, window.innerWidth - rect.width - 8);
+    const top2 = Math.min(menu.y, window.innerHeight - rect.height - 8);
+    element.style.left = `${Math.max(8, left)}px`;
+    element.style.top = `${Math.max(8, top2)}px`;
+    element.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-menu-action]");
+      if (!button) {
+        return;
+      }
+      event.stopPropagation();
+      void runTableMenuAction(button.dataset.menuAction);
+    });
+    setTimeout(() => element.querySelector(".tree-menu-item")?.focus(), 0);
+  }
+  async function runTableMenuAction(action) {
+    const menu = state.tableMenu;
+    if (!menu) {
+      return;
+    }
+    const { schema, table } = menu;
+    closeTableMenu();
+    try {
+      if (action === "open") {
+        await previewTable(schema, table);
+        return;
+      }
+      if (action === "structure") {
+        await openTableStructure(schema, table);
+        return;
+      }
+      if (action === "ddl") {
+        await showTableDdl(schema, table);
+        return;
+      }
+      if (action === "copy-ddl") {
+        await copyCreateTable(schema, table);
+        return;
+      }
+      if (action === "test-data") {
+        openTestDataForm(schema, table);
+        return;
+      }
+      if (action === "export") {
+        openExportTable(schema, table);
+        return;
+      }
+      if (action === "import") {
+        openImportTable(schema, table);
+        return;
+      }
+      if (action === "rename") {
+        openRenameTable(schema, table, "rename");
+        return;
+      }
+      if (action === "copy") {
+        openRenameTable(schema, table, "copy");
+        return;
+      }
+      if (action === "truncate") {
+        confirmTableAction(schema, table, "truncate");
+        return;
+      }
+      if (action === "drop") {
+        confirmTableAction(schema, table, "drop");
+        return;
+      }
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    }
+  }
+  async function fetchTableStructure(schema, table) {
+    const conn = activeConnection();
+    if (!conn) {
+      throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+    }
+    const query = new URLSearchParams({ table });
+    if (schema) {
+      query.set("schema", schema);
+    }
+    return api(`/connections/${encodeURIComponent(conn.id)}/tables/structure?${query}`);
+  }
+  async function openTableStructure(schema, table) {
+    const data = await fetchTableStructure(schema, table);
+    const columns = data.columns || [];
+    const indexes = data.indexes || [];
+    const foreignKeys = data.foreignKeys || [];
+    const columnRows = columns.map((column) => `
+    <tr>
+      <td>${esc(column.name)}</td>
+      <td class="mono">${esc(column.type || "")}</td>
+      <td>${column.nullable === false ? "\u5426" : "\u662F"}</td>
+      <td>${column.isPrimaryKey ? "\u662F" : ""}</td>
+      <td>${column.isAutoIncrement ? "\u662F" : ""}</td>
+      <td class="mono">${esc(column.defaultValue === null || column.defaultValue === void 0 ? "" : String(column.defaultValue))}</td>
+      <td>${esc(column.comment || "")}</td>
+    </tr>`).join("");
+    const indexRows = indexes.map((index) => `
+    <tr>
+      <td>${esc(index.name)}</td>
+      <td class="mono">${esc((index.columns || []).join(", "))}</td>
+      <td>${index.unique ? "\u552F\u4E00" : ""}</td>
+      <td>${esc(index.type || "")}</td>
+    </tr>`).join("");
+    const foreignRows = foreignKeys.map((item) => `
+    <tr>
+      <td>${esc(item.name)}</td>
+      <td class="mono">${esc((item.columns || []).join(", "))}</td>
+      <td class="mono">${esc([item.referencedSchema, item.referencedTable].filter(Boolean).join("."))}(${esc((item.referencedColumns || []).join(", "))})</td>
+      <td>${esc(item.onDelete || "")}</td>
+      <td>${esc(item.onUpdate || "")}</td>
+    </tr>`).join("");
+    dom.modal.classList.add("wide");
+    dom.modal.innerHTML = `
+    <div class="modal-head">${esc(table)} \u7ED3\u6784
+      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <div class="structure-title">\u5217\uFF08${columns.length}\uFF09</div>
+      <table class="structure-table">
+        <thead><tr><th>\u540D\u79F0</th><th>\u7C7B\u578B</th><th>\u53EF\u7A7A</th><th>\u4E3B\u952E</th><th>\u81EA\u589E</th><th>\u9ED8\u8BA4\u503C</th><th>\u6CE8\u91CA</th></tr></thead>
+        <tbody>${columnRows || '<tr><td colspan="7" class="muted">\u6CA1\u6709\u5217\u4FE1\u606F</td></tr>'}</tbody>
+      </table>
+      <div class="structure-title">\u7D22\u5F15\uFF08${indexes.length}\uFF09</div>
+      <table class="structure-table">
+        <thead><tr><th>\u540D\u79F0</th><th>\u5217</th><th>\u552F\u4E00</th><th>\u7C7B\u578B</th></tr></thead>
+        <tbody>${indexRows || '<tr><td colspan="4" class="muted">\u6CA1\u6709\u7D22\u5F15</td></tr>'}</tbody>
+      </table>
+      <div class="structure-title">\u5916\u952E\uFF08${foreignKeys.length}\uFF09</div>
+      <table class="structure-table">
+        <thead><tr><th>\u540D\u79F0</th><th>\u5217</th><th>\u5F15\u7528</th><th>\u5220\u9664\u89C4\u5219</th><th>\u66F4\u65B0\u89C4\u5219</th></tr></thead>
+        <tbody>${foreignRows || '<tr><td colspan="5" class="muted">\u6CA1\u6709\u5916\u952E</td></tr>'}</tbody>
+      </table>
+      <div class="structure-title">DDL</div>
+      <pre class="ddl-pre">${esc(data.ddl || "\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5")}</pre>
+    </div>`;
+    dom.modalScrim.hidden = false;
+  }
+  async function showTableDdl(schema, table) {
+    const conn = activeConnection();
+    if (!conn) {
+      throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+    }
+    const query = new URLSearchParams({ table });
+    if (schema) {
+      query.set("schema", schema);
+    }
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/ddl?${query}`);
+    dom.modal.classList.add("wide");
+    dom.modal.innerHTML = `
+    <div class="modal-head">${esc(table)} DDL
+      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <div class="modal-body"><pre class="ddl-pre">${esc(data.ddl || "\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5")}</pre></div>`;
+    dom.modalScrim.hidden = false;
+  }
+  async function copyCreateTable(schema, table) {
+    const data = await fetchTableStructure(schema, table);
+    if (!data.ddl) {
+      throw new Error("\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5");
+    }
+    await navigator.clipboard.writeText(data.ddl);
+    toast("\u5DF2\u590D\u5236\u5EFA\u8868\u8BED\u53E5", "ok");
+  }
+  function openTestDataForm(schema, table) {
+    openPrompt({
+      title: "\u751F\u6210\u6D4B\u8BD5\u6570\u636E",
+      label: "\u751F\u6210\u884C\u6570\uFF081\u20131000\uFF09",
+      value: "10",
+      confirmText: "\u751F\u6210",
+      onConfirm: async (value) => {
+        const rowCount = Number(value);
+        if (!Number.isInteger(rowCount) || rowCount < 1 || rowCount > 1e3) {
+          toast("\u8BF7\u8F93\u5165 1 \u5230 1000 \u4E4B\u95F4\u7684\u6574\u6570", "err");
+          return;
+        }
+        const conn = activeConnection();
+        if (!conn) {
+          throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+        }
+        const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/test-data`, {
+          method: "POST",
+          body: { connectionId: conn.id, table, schema, rowCount }
+        });
+        closeModal();
+        insertCode(data.sql || "");
+        toast(`\u5DF2\u751F\u6210 ${data.statements || rowCount} \u6761 INSERT \u8BED\u53E5`, "ok");
+      }
+    });
+  }
+  async function fetchTableExport(schema, table) {
+    const conn = activeConnection();
+    if (!conn) {
+      throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+    }
+    const query = new URLSearchParams({ table });
+    if (schema) {
+      query.set("schema", schema);
+    }
+    return api(`/connections/${encodeURIComponent(conn.id)}/tables/export?${query}`);
+  }
+  function serializeExportCsv(columns, rows) {
+    const lines = [columns.map((name2) => delimitedCell(name2, ",")).join(",")];
+    for (const row of rows) {
+      lines.push(columns.map((_, index) => delimitedCell(row[index], ",")).join(","));
+    }
+    return lines.join("\r\n");
+  }
+  function serializeExportJson(columns, rows) {
+    const records = rows.map((row) => {
+      const record = {};
+      columns.forEach((name2, index) => {
+        record[name2] = row[index] ?? null;
+      });
+      return record;
+    });
+    return JSON.stringify(records, null, 2);
+  }
+  function serializeExportSql(schema, table, columns, rows) {
+    const conn = activeConnection();
+    const columnList = columns.map((name2) => quoteIdent(name2, conn?.type)).join(", ");
+    const target = qualifiedTable(table, schema);
+    return rows.map((row) => `INSERT INTO ${target} (${columnList}) VALUES (${columns.map((_, index) => sqlLiteral(row[index])).join(", ")});`).join("\n");
+  }
+  function openExportTable(schema, table) {
+    let busy = false;
+    dom.modal.innerHTML = `
+    <div class="modal-head">\u5BFC\u51FA\u6570\u636E \xB7 ${esc(table)}
+      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">\u5BFC\u51FA\u6574\u8868\u6570\u636E\uFF0C\u4E0D\u53D7\u7ED3\u679C\u96C6\u9884\u89C8\u884C\u6570\u9650\u5236\u3002</p>
+      <label class="prompt-field">
+        <span class="field-label">\u5BFC\u51FA\u683C\u5F0F</span>
+        <select class="text-input" id="exportTableFormat">
+          <option value="csv">CSV</option>
+          <option value="json">JSON</option>
+          <option value="sql">SQL\uFF08INSERT \u8BED\u53E5\uFF09</option>
+        </select>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
+      <button class="btn primary" type="button" id="exportTableConfirm">\u5BFC\u51FA</button>
+    </div>`;
+    dom.modalScrim.hidden = false;
+    const confirm = dom.modal.querySelector("#exportTableConfirm");
+    confirm.addEventListener("click", async () => {
+      if (busy) {
+        return;
+      }
+      busy = true;
+      confirm.disabled = true;
+      confirm.textContent = "\u5BFC\u51FA\u4E2D\u2026";
+      try {
+        const format = dom.modal.querySelector("#exportTableFormat").value;
+        const data = await fetchTableExport(schema, table);
+        const columns = data.columns || [];
+        const rows = data.rows || [];
+        let content2 = "";
+        let extension = format;
+        let mime = "text/csv";
+        if (format === "json") {
+          content2 = serializeExportJson(columns, rows);
+          mime = "application/json";
+        } else if (format === "sql") {
+          content2 = serializeExportSql(schema, table, columns, rows);
+          mime = "text/plain";
+        } else {
+          content2 = serializeExportCsv(columns, rows);
+        }
+        const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
+        const base2 = String(table || "table").replace(/[^\w.-]/g, "_");
+        downloadText(`${base2}-${stamp}.${extension}`, content2, mime);
+        closeModal();
+        toast(`\u5DF2\u5BFC\u51FA ${rows.length} \u884C`, "ok");
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        busy = false;
+        confirm.disabled = false;
+        confirm.textContent = "\u5BFC\u51FA";
+      }
+    });
+    confirm.focus();
+  }
+  function parseCsvText(text) {
+    const source = String(text || "").replace(/^\uFEFF/, "");
+    const rows = [];
+    let row = [];
+    let entry = "";
+    let inQuotes = false;
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      const next = source[index + 1];
+      if (char === '"') {
+        if (inQuotes && next === '"') {
+          entry += '"';
+          index += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (char === "," && !inQuotes) {
+        row.push(entry);
+        entry = "";
+      } else if ((char === "\r" || char === "\n") && !inQuotes) {
+        if (char === "\r" && next === "\n") {
+          index += 1;
+        }
+        row.push(entry);
+        rows.push(row);
+        row = [];
+        entry = "";
+      } else {
+        entry += char;
+      }
+    }
+    if (entry || row.length) {
+      row.push(entry);
+      rows.push(row);
+    }
+    return rows;
+  }
+  function csvToRows(text) {
+    const parsed = parseCsvText(text);
+    if (parsed.length < 2) {
+      throw new Error("CSV \u81F3\u5C11\u9700\u8981\u8868\u5934\u884C\u548C\u4E00\u884C\u6570\u636E");
+    }
+    const headers = parsed[0].map((name2) => name2.trim());
+    if (!headers.some(Boolean)) {
+      throw new Error("CSV \u8868\u5934\u4E0D\u80FD\u4E3A\u7A7A");
+    }
+    const rows = [];
+    for (let index = 1; index < parsed.length; index += 1) {
+      const values = parsed[index];
+      if (!values.length || values.length === 1 && values[0] === "") {
+        continue;
+      }
+      const record = {};
+      headers.forEach((name2, position) => {
+        if (!name2) {
+          return;
+        }
+        record[name2] = values[position] !== void 0 ? values[position] : null;
+      });
+      rows.push(record);
+    }
+    if (!rows.length) {
+      throw new Error("CSV \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u884C");
+    }
+    return rows;
+  }
+  function jsonToRows(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(text || "").replace(/^\uFEFF/, ""));
+    } catch {
+      throw new Error("JSON \u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E");
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error("JSON \u6587\u4EF6\u5FC5\u987B\u662F\u5BF9\u8C61\u6570\u7EC4");
+    }
+    const rows = parsed.filter((item) => item && typeof item === "object" && !Array.isArray(item));
+    if (!rows.length) {
+      throw new Error("JSON \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u5BF9\u8C61\u884C");
+    }
+    return rows;
+  }
+  function openImportTable(schema, table) {
+    let rows = [];
+    let busy = false;
+    let offset = 0;
+    dom.modal.classList.add("import-modal");
+    dom.modal.innerHTML = `
+    <div class="modal-head">\u5BFC\u5165\u6570\u636E \xB7 ${esc(table)}
+      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">\u652F\u6301 CSV\uFF08\u9996\u884C\u4E3A\u8868\u5934\uFF09\u4E0E JSON\uFF08\u5BF9\u8C61\u6570\u7EC4\uFF09\u3002\u6570\u636E\u6309\u6BCF\u6279 100 \u884C\u63D0\u4EA4\u3002</p>
+      <label class="imp-file">
+        <input type="file" id="importTableFile" accept=".csv,.json">
+        <span class="btn sm">${icon("upload")}\u9009\u62E9\u6587\u4EF6</span>
+        <span class="imp-file-name" id="importTableFileName">\u672A\u9009\u62E9\u6587\u4EF6</span>
+      </label>
+      <div class="imp-meta" id="importTableSummary"></div>
+      <div class="imp-error" id="importTableError" hidden></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
+      <button class="btn primary" type="button" id="importTableConfirm" disabled>\u5BFC\u5165</button>
+    </div>`;
+    dom.modalScrim.hidden = false;
+    const fileInput = dom.modal.querySelector("#importTableFile");
+    const fileName = dom.modal.querySelector("#importTableFileName");
+    const summary = dom.modal.querySelector("#importTableSummary");
+    const errorBox = dom.modal.querySelector("#importTableError");
+    const confirm = dom.modal.querySelector("#importTableConfirm");
+    const showError = (message) => {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+    };
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      if (!file) {
+        return;
+      }
+      rows = [];
+      offset = 0;
+      confirm.disabled = true;
+      errorBox.hidden = true;
+      summary.textContent = "";
+      fileName.textContent = file.name;
+      try {
+        const text = await file.text();
+        rows = file.name.toLowerCase().endsWith(".json") ? jsonToRows(text) : csvToRows(text);
+        const columns = Object.keys(rows[0] || {});
+        summary.textContent = `\u5171 ${rows.length} \u884C \xB7 ${columns.length} \u5217\uFF1A${columns.slice(0, 6).join(", ")}${columns.length > 6 ? "\u2026" : ""}`;
+        confirm.disabled = false;
+        toast(`\u5DF2\u8BFB\u53D6 ${file.name}`, "ok");
+      } catch (error) {
+        showError(error.message || String(error));
+      }
+    });
+    confirm.addEventListener("click", async () => {
+      if (busy || !rows.length) {
+        return;
+      }
+      busy = true;
+      confirm.disabled = true;
+      confirm.textContent = "\u5BFC\u5165\u4E2D\u2026";
+      const conn = activeConnection();
+      if (!conn) {
+        showError("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+        busy = false;
+        confirm.disabled = false;
+        confirm.textContent = "\u5BFC\u5165";
+        return;
+      }
+      let inserted = 0;
+      const errors = [];
+      try {
+        for (let index = offset; index < rows.length; index += 100) {
+          const chunk = rows.slice(index, index + 100);
+          summary.textContent = `\u6B63\u5728\u5BFC\u5165 ${index + 1}\u2013${index + chunk.length} / ${rows.length} \u884C\u2026`;
+          const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/import`, {
+            method: "POST",
+            body: { connectionId: conn.id, table, schema, rows: chunk }
+          });
+          inserted += Number(data.inserted) || 0;
+          if (Array.isArray(data.errors) && data.errors.length) {
+            errors.push(...data.errors);
+            offset = index;
+            break;
+          }
+          offset = index + chunk.length;
+        }
+        if (errors.length) {
+          summary.textContent = `\u672C\u6B21\u5DF2\u5BFC\u5165 ${inserted} \u884C\uFF0C\u5269\u4F59 ${rows.length - offset} \u884C\u5F85\u91CD\u8BD5`;
+          showError(errors.slice(0, 3).join("\uFF1B"));
+          toast(`\u5BFC\u5165\u5B8C\u6210\uFF0C${errors.length} \u4E2A\u6279\u6B21\u5931\u8D25`, "err");
+          busy = false;
+          confirm.disabled = false;
+          confirm.textContent = "\u91CD\u8BD5";
+          return;
+        }
+        closeModal();
+        await loadTables(schema).catch(() => void 0);
+        toast(`\u5DF2\u5BFC\u5165 ${inserted} \u884C`, "ok");
+      } catch (error) {
+        showError(error.message || String(error));
+        toast("\u5BFC\u5165\u5931\u8D25", "err");
+        busy = false;
+        confirm.disabled = false;
+        confirm.textContent = "\u91CD\u8BD5";
+      }
+    });
+  }
+  function openRenameTable(schema, table, action) {
+    const copy = action === "copy";
+    openPrompt({
+      title: copy ? "\u590D\u5236\u8868" : "\u91CD\u547D\u540D\u8868",
+      label: copy ? "\u65B0\u8868\u540D" : "\u65B0\u8868\u540D",
+      value: copy ? `${table}_copy` : table,
+      confirmText: copy ? "\u590D\u5236" : "\u91CD\u547D\u540D",
+      onConfirm: async (newName) => {
+        if (newName === table) {
+          toast("\u65B0\u8868\u540D\u4E0E\u539F\u8868\u540D\u76F8\u540C", "err");
+          return;
+        }
+        const conn = activeConnection();
+        if (!conn) {
+          throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+        }
+        const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
+          method: "POST",
+          body: { connectionId: conn.id, table, schema, newName }
+        });
+        if (!copy) {
+          state.columns.delete(`${schema}\0${table}`);
+        }
+        state.columns.delete(`${schema}\0${data.name}`);
+        closeModal();
+        await loadTables(schema);
+        toast(copy ? `\u5DF2\u590D\u5236\u4E3A ${data.name}` : `\u5DF2\u91CD\u547D\u540D\u4E3A ${data.name}`, "ok");
+      }
+    });
+  }
+  function confirmTableAction(schema, table, action) {
+    const drop = action === "drop";
+    openConfirm({
+      title: drop ? "\u5220\u9664\u8868" : "\u6E05\u7A7A\u8868",
+      message: drop ? `\u786E\u5B9A\u5220\u9664\u8868\u300C${table}\u300D\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002` : `\u786E\u5B9A\u6E05\u7A7A\u8868\u300C${table}\u300D\u7684\u5168\u90E8\u6570\u636E\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002`,
+      confirmText: drop ? "\u5220\u9664" : "\u6E05\u7A7A",
+      onConfirm: async () => {
+        const conn = activeConnection();
+        if (!conn) {
+          throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+        }
+        await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
+          method: "POST",
+          body: { connectionId: conn.id, table, schema }
+        });
+        if (drop) {
+          state.columns.delete(`${schema}\0${table}`);
+          state.tableExpanded.delete(`${schema}\0${table}`);
+          if (state.selectedTable?.table === table && state.selectedTable?.schema === schema) {
+            state.selectedTable = null;
+          }
+        }
+        closeModal();
+        await loadTables(schema);
+        toast(drop ? `\u5DF2\u5220\u9664\u8868 ${table}` : `\u5DF2\u6E05\u7A7A\u8868 ${table}`, "ok");
+      }
+    });
+  }
+  function createTableColumnRow(values = {}) {
+    const types2 = COMMON_COLUMN_TYPES[String(activeConnection()?.type || "").toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
+    return `
+    <div class="ct-col" data-col-row>
+      <input class="text-input" data-col="name" value="${esc(values.name || "")}" placeholder="\u5217\u540D" autocomplete="off" spellcheck="false">
+      <input class="text-input mono" data-col="type" list="ctTypeList" value="${esc(values.type || "")}" placeholder="\u7C7B\u578B" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="\u53EF\u7A7A"><input type="checkbox" data-col="nullable" ${values.nullable === false ? "" : "checked"}>\u7A7A</label>
+      <input class="text-input" data-col="default" value="${esc(values.defaultValue || "")}" placeholder="\u9ED8\u8BA4\u503C" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="\u4E3B\u952E"><input type="checkbox" data-col="pk" ${values.isPrimaryKey ? "checked" : ""}>\u4E3B\u952E</label>
+      <label class="ct-check" title="\u81EA\u589E"><input type="checkbox" data-col="auto" ${values.isAutoIncrement ? "checked" : ""}>\u81EA\u589E</label>
+      <input class="text-input" data-col="comment" value="${esc(values.comment || "")}" placeholder="\u6CE8\u91CA" autocomplete="off" spellcheck="false">
+      <button class="ibtn" type="button" data-ct-remove title="\u5220\u9664\u8BE5\u5217">${icon("trash")}</button>
+    </div>`;
+  }
+  function openCreateTable() {
+    const conn = activeConnection();
+    if (!conn) {
+      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      return;
+    }
+    if (!supportsRelationalTableAdmin(conn)) {
+      toast(`${conn.type} \u6682\u4E0D\u652F\u6301\u9875\u9762\u5EFA\u8868`, "err");
+      return;
+    }
+    const types2 = COMMON_COLUMN_TYPES[String(conn.type).toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
+    const schemas = state.schemas.map((item) => item.name || item).filter(Boolean);
+    const schema = schemas.includes(state.currentDatabase) ? state.currentDatabase : schemas[0] || "";
+    dom.modal.classList.add("wide");
+    dom.modal.innerHTML = `
+    <div class="modal-head">\u65B0\u5EFA\u8868
+      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <div class="ct-head">
+        <label class="ct-field"><span class="field-label">\u8868\u540D</span>
+          <input class="text-input" id="ctTableName" type="text" autocomplete="off" spellcheck="false" placeholder="table_name">
+        </label>
+        ${schemas.length ? `<label class="ct-field"><span class="field-label">Schema</span>
+          <select class="text-input" id="ctSchema">${schemas.map((name2) => `<option value="${esc(name2)}" ${name2 === schema ? "selected" : ""}>${esc(name2)}</option>`).join("")}</select>
+        </label>` : ""}
+        <label class="ct-field"><span class="field-label">\u8868\u6CE8\u91CA</span>
+          <input class="text-input" id="ctComment" type="text" autocomplete="off" spellcheck="false" placeholder="\u53EF\u9009\uFF0C\u4EC5 MySQL \u751F\u6548">
+        </label>
+      </div>
+      <datalist id="ctTypeList">${types2.map((type) => `<option value="${esc(type)}"></option>`).join("")}</datalist>
+      <div class="ct-cols-head"><span>\u5217\u5B9A\u4E49</span><button class="btn ghost sm" type="button" id="ctAddColumn">${icon("plus")}\u6DFB\u52A0\u5217</button></div>
+      <div class="ct-cols" id="ctColumns">
+        ${createTableColumnRow({ name: "id", type: types2[0] || "INT", nullable: false, isPrimaryKey: true, isAutoIncrement: true })}
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
+      <button class="btn primary" type="button" id="ctSubmit">\u521B\u5EFA</button>
+    </div>`;
+    dom.modalScrim.hidden = false;
+    dom.modal.querySelector("#ctAddColumn").addEventListener("click", () => {
+      dom.modal.querySelector("#ctColumns").insertAdjacentHTML("beforeend", createTableColumnRow({ type: types2[0] || "" }));
+    });
+    dom.modal.querySelector("#ctColumns").addEventListener("click", (event) => {
+      if (!event.target.closest("[data-ct-remove]")) {
+        return;
+      }
+      const row = event.target.closest("[data-col-row]");
+      const rows = dom.modal.querySelectorAll("[data-col-row]");
+      if (rows.length <= 1) {
+        toast("\u81F3\u5C11\u4FDD\u7559\u4E00\u5217", "err");
+        return;
+      }
+      row?.remove();
+    });
+    dom.modal.querySelector("#ctSubmit").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const table = dom.modal.querySelector("#ctTableName").value.trim();
+      if (!table) {
+        toast("\u8868\u540D\u4E0D\u80FD\u4E3A\u7A7A", "err");
+        return;
+      }
+      const columns = [...dom.modal.querySelectorAll("[data-col-row]")].map((row) => {
+        const field = (name2) => row.querySelector(`[data-col="${name2}"]`);
+        return {
+          name: field("name").value.trim(),
+          type: field("type").value.trim(),
+          nullable: field("nullable").checked,
+          defaultValue: field("default").value.trim(),
+          isPrimaryKey: field("pk").checked,
+          isAutoIncrement: field("auto").checked,
+          comment: field("comment").value.trim()
+        };
+      }).filter((column) => column.name || column.type);
+      if (!columns.length) {
+        toast("\u81F3\u5C11\u586B\u5199\u4E00\u5217", "err");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const body = {
+          connectionId: conn.id,
+          table,
+          schema: dom.modal.querySelector("#ctSchema")?.value || void 0,
+          comment: dom.modal.querySelector("#ctComment").value.trim() || void 0,
+          columns
+        };
+        const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/create`, { method: "POST", body });
+        closeModal();
+        await loadTables(body.schema || state.currentDatabase || "");
+        toast(`\u5DF2\u521B\u5EFA\u8868 ${table}`, "ok");
+        console.info("[sqlens] created table", data.sql);
+      } catch (error) {
+        toast(error.message || String(error), "err");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    dom.modal.querySelector("#ctTableName").focus();
+  }
+  function openCreateDatabase() {
+    const conn = activeConnection();
+    if (!conn) {
+      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      return;
+    }
+    if (isFileConnection(conn) || !CREATE_DATABASE_TYPES.has(String(conn.type).toLowerCase())) {
+      toast(`${conn.type} \u4E0D\u652F\u6301\u5728\u9875\u9762\u65B0\u5EFA\u6570\u636E\u5E93`, "err");
+      return;
+    }
+    openPrompt({
+      title: "\u65B0\u5EFA\u6570\u636E\u5E93",
+      label: "\u6570\u636E\u5E93\u540D\u79F0",
+      placeholder: "\u4F8B\u5982\uFF1Aorders",
+      confirmText: "\u521B\u5EFA",
+      onConfirm: async (database) => {
+        await api(`/connections/${encodeURIComponent(conn.id)}/databases`, {
+          method: "POST",
+          body: { connectionId: conn.id, database }
+        });
+        const data = await api(`/connections/${encodeURIComponent(conn.id)}/databases`);
+        state.databases = (data.databases || []).map((item) => typeof item === "string" ? item : item?.name).filter(Boolean);
+        closeModal();
+        renderRail();
+        toast(`\u5DF2\u521B\u5EFA\u6570\u636E\u5E93 ${database}`, "ok");
+      }
+    });
+  }
+  function resetRedisState() {
+    state.redis.groups = [];
+    state.redis.keys.clear();
+    state.redis.hasMore.clear();
+    state.redis.expanded.clear();
+    state.redis.loading.clear();
+    state.redis.page.clear();
+    state.redis.loaded = false;
+  }
+  async function loadRedisGroups() {
+    const conn = activeConnection();
+    if (!conn) {
+      return;
+    }
+    resetRedisState();
+    try {
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables`);
+      state.redis.groups = data.tables || [];
+    } catch (error) {
+      state.redis.groups = [];
+      throw error;
+    } finally {
+      state.redis.loaded = true;
+      renderRail();
+    }
+  }
+  async function loadRedisKeys(group, page) {
+    const conn = activeConnection();
+    if (!conn) {
+      return;
+    }
+    state.redis.loading.add(group);
+    renderRail();
+    try {
+      const query = new URLSearchParams({ group, page: String(page) });
+      if (state.filter) {
+        query.set("filter", `*${state.filter}*`);
+      }
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
+      const rows = data.result?.rows || [];
+      const items = rows.map((row) => ({ key: String(row[0] ?? ""), type: String(row[1] ?? "") }));
+      const current = page > 0 ? state.redis.keys.get(group) || [] : [];
+      const merged = page > 0 ? [...current, ...items] : items;
+      state.redis.keys.set(group, merged);
+      state.redis.hasMore.set(group, Boolean(data.hasMore));
+      state.redis.page.set(group, page);
+    } finally {
+      state.redis.loading.delete(group);
+      renderRail();
+    }
+  }
+  async function toggleRedisGroup(group) {
+    if (state.redis.expanded.has(group)) {
+      state.redis.expanded.delete(group);
+      renderRail();
+      return;
+    }
+    state.redis.expanded.add(group);
+    renderRail();
+    if (!state.redis.keys.has(group)) {
+      await loadRedisKeys(group, 0).catch((error) => toast(error.message, "err"));
+    }
+  }
+  async function refreshRedisFilter() {
+    const conn = activeConnection();
+    if (!conn || !isRedisConnection(conn) || !state.redis.groups.length) {
+      return;
+    }
+    console.debug("[sqlens] redis filter changed, rescanning groups", state.filter);
+    const groups = state.redis.groups.filter((group) => state.filter || state.redis.expanded.has(group.name));
+    await Promise.all(
+      groups.map((group) => loadRedisKeys(group.name, 0).catch((error) => toast(error.message, "err")))
+    );
+  }
+  async function openRedisKey(group, key, type) {
+    const conn = activeConnection();
+    if (!conn) {
+      return;
+    }
+    const query = new URLSearchParams({ key, type: type || "string", page: "0" });
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
+    state.selectedTable = { schema: group, table: key };
+    showResult(data.result, `KEY ${key} (${type || "string"})`);
+    renderRail();
   }
   function saveDraftNow() {
     if (!editor) {
@@ -27288,6 +28520,22 @@ ${match.trim().toUpperCase()} `);
         toast(error.message || String(error), "err");
         return;
       }
+    }
+    if (state.settings?.safeMode !== false && !options.confirmed && isWriteSql(sql2, conn.type)) {
+      openConfirm({
+        title: "\u786E\u8BA4\u6267\u884C\u5199\u8BED\u53E5",
+        message: `\u5F53\u524D\u8FDE\u63A5\u4E3A\u300C${conn.name}\u300D\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F1A\u4FEE\u6539\u6570\u636E\u6216\u7ED3\u6784\uFF1A
+${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
+        confirmText: "\u6267\u884C",
+        onConfirm: async () => {
+          closeModal();
+          await runQuery(sql2, { ...options, confirmed: true });
+        }
+      });
+      return;
+    }
+    if (state.settings?.autoSaveQueries) {
+      await autoSaveQuery(conn, sql2).catch((error) => toast(`\u81EA\u52A8\u6536\u85CF\u5931\u8D25\uFF1A${error.message || error}`, "err"));
     }
     await saveDraftNow();
     state.query.running = true;
@@ -27355,6 +28603,85 @@ ${match.trim().toUpperCase()} `);
       renderConsole();
       updateContext();
     }
+  }
+  function isWriteSql(sql2, type) {
+    const text = String(sql2 || "");
+    if (String(type || "").toLowerCase() === "redis") {
+      return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).some((line) => /^(set|mset|hset|hmset|lpush|rpush|sadd|zadd|xadd|del|unlink|expire|rename|flushdb|flushall|eval|script)\b/i.test(line));
+    }
+    const stripped = stripSqlComments(text);
+    return /(^|;)\s*(insert|update|delete|create|alter|drop|truncate|replace|merge|grant|revoke|rename|call|exec|execute)\b/i.test(stripped);
+  }
+  function stripSqlComments(sql2) {
+    let output = "";
+    let quote = "";
+    for (let index = 0; index < sql2.length; index += 1) {
+      const char = sql2[index];
+      const next = sql2[index + 1];
+      if (quote) {
+        output += char;
+        if (char === "\\" && quote !== "`") {
+          output += next || "";
+          index += 1;
+          continue;
+        }
+        if (char === quote) {
+          if (next === quote) {
+            output += next;
+            index += 1;
+            continue;
+          }
+          quote = "";
+        }
+        continue;
+      }
+      if (char === "'" || char === '"' || char === "`") {
+        quote = char;
+        output += char;
+        continue;
+      }
+      if (char === "-" && next === "-") {
+        while (index < sql2.length && sql2[index] !== "\n") {
+          index += 1;
+        }
+        output += "\n";
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        index += 2;
+        while (index < sql2.length && !(sql2[index] === "*" && sql2[index + 1] === "/")) {
+          index += 1;
+        }
+        index += 1;
+        output += " ";
+        continue;
+      }
+      output += char;
+    }
+    return output;
+  }
+  async function autoSaveQuery(conn, sql2) {
+    const normalized = String(sql2 || "").trim();
+    if (!normalized) {
+      return;
+    }
+    await loadSavedQueries();
+    const group = state.savedQueries.find((item) => item.connectionId === conn.id);
+    if (group?.queries?.some((query) => String(query.sql || "").trim() === normalized)) {
+      return;
+    }
+    await api("/saved-queries", {
+      method: "POST",
+      body: {
+        connectionId: conn.id,
+        connectionName: conn.name,
+        name: defaultQueryName(normalized),
+        sql: normalized
+      }
+    });
+    state.sectionCollapsed.delete("saved");
+    state.savedGroupCollapsed.delete(conn.id);
+    await loadSavedQueries();
   }
   async function cancelQuery() {
     const conn = activeConnection();
@@ -28118,6 +29445,16 @@ ${match.trim().toUpperCase()} `);
     <span class="result-count" id="resultCount">${state.resultView.filter ? `\u5339\u914D ${fmtNumber(total)} \u884C` : `\u5171 ${fmtNumber(total)} \u884C`}</span>
     ${time}${warning}${affected}${messageText}`;
   }
+  function showResult(result, sql2) {
+    state.query.result = result;
+    state.query.error = "";
+    state.query.sql = sql2 || "";
+    state.query.resultIndex = 0;
+    resetResultView();
+    state.consoleTab = "result";
+    setConsoleTab("result");
+    dom.consoleMeta.textContent = `${fmtNumber(result?.rows?.length || 0)} \u884C`;
+  }
   function renderResult() {
     if (state.query.error) {
       dom.consoleBody.innerHTML = `
@@ -28746,13 +30083,22 @@ ${match.trim().toUpperCase()} `);
       <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">\u8FD9\u4E9B\u9009\u9879\u53EA\u5F71\u54CD AI \u5DE5\u5177\u8C03\u7528\uFF1B\u9875\u9762\u91CC\u624B\u52A8\u6267\u884C\u7684 SQL \u4E0D\u53D7\u53EA\u8BFB\u9650\u5236\u3002\u5199\u64CD\u4F5C\u9ED8\u8BA4\u5173\u95ED\u3002</p>
+      <p class="modal-note">AI \u5DE5\u5177\u9ED8\u8BA4\u53EA\u8BFB\uFF1B\u9875\u9762\u624B\u52A8\u6267\u884C\u4ECD\u53D7\u5B89\u5168\u6A21\u5F0F\u7EA6\u675F\u3002\u5199\u8BED\u53E5\u9ED8\u8BA4\u5173\u95ED\uFF0C\u9884\u89C8\u7C7B\u53C2\u6570\u4FDD\u5B58\u540E\u7ACB\u5373\u4F5C\u7528\u4E8E\u5DF2\u6253\u5F00\u7684\u8FDE\u63A5\u3002</p>
       ${switchField("readOnly", "AI \u53EA\u8BFB", "\u5DE5\u5177\u53EA\u5141\u8BB8\u6267\u884C SELECT \u7B49\u53EA\u8BFB\u8BED\u53E5\u3002", settings.readOnly)}
       ${switchField("allowWrite", "\u5141\u8BB8\u5199\u8BED\u53E5", "\u5141\u8BB8\u5DE5\u5177\u6267\u884C INSERT\u3001UPDATE\u3001DELETE\uFF1BUPDATE/DELETE \u5FC5\u987B\u5E26 WHERE\u3002", settings.allowWrite)}
       ${switchField("allowDdl", "\u5141\u8BB8 DDL", "\u5141\u8BB8\u5DE5\u5177\u6267\u884C CREATE\u3001ALTER\u3001DROP \u7B49\u7ED3\u6784\u53D8\u66F4\u3002", settings.allowDdl)}
       ${switchField("maskSensitiveColumns", "\u63A9\u7801\u654F\u611F\u5217", "\u5DE5\u5177\u7ED3\u679C\u4E2D\u7684\u5BC6\u7801\u3001token \u7B49\u5217\u81EA\u52A8\u66FF\u6362\u4E3A\u63A9\u7801\u3002", settings.maskSensitiveColumns)}
+      ${switchField("safeMode", "\u9875\u9762\u5B89\u5168\u6A21\u5F0F", "\u9875\u9762\u6267\u884C\u5199\u8BED\u53E5\u6216\u7ED3\u6784\u53D8\u66F4\u524D\u8981\u6C42\u4E8C\u6B21\u786E\u8BA4\u3002", settings.safeMode)}
+      ${switchField("autoSaveQueries", "\u81EA\u52A8\u6536\u85CF SQL", "\u6BCF\u6B21\u8FD0\u884C\u524D\u628A\u5F53\u524D SQL \u5199\u5165\u6536\u85CF\u76EE\u5F55\uFF1B\u540C\u4E00\u8FDE\u63A5\u4E0B\u76F8\u540C SQL \u4E0D\u91CD\u590D\u4FDD\u5B58\u3002", settings.autoSaveQueries)}
+      ${switchField("autoUppercaseKeywords", "\u81EA\u52A8\u5927\u5199\u5173\u952E\u5B57", "\u8F93\u5165\u7A7A\u683C\u3001\u62EC\u53F7\u6216\u9017\u53F7\u540E\uFF0C\u628A\u521A\u8F93\u5165\u7684 SQL \u5173\u952E\u5B57\u8F6C\u4E3A\u5927\u5199\u3002", settings.autoUppercaseKeywords)}
       ${numberField("maxRows", "\u9ED8\u8BA4\u884C\u6570\u4E0A\u9650", "\u5DE5\u5177\u4E0E\u67E5\u8BE2\u7684\u9ED8\u8BA4\u6700\u5927\u8FD4\u56DE\u884C\u6570\u3002", settings.maxRows, 1)}
       ${numberField("timeoutMs", "\u67E5\u8BE2\u8D85\u65F6\uFF08\u6BEB\u79D2\uFF09", "\u8D85\u8FC7\u8BE5\u65F6\u95F4\u540E\u53D6\u6D88\u67E5\u8BE2\uFF0C\u6700\u5C0F 1000\u3002", settings.timeoutMs, 1e3)}
+      ${numberField("defaultRowsPerPage", "\u7ED3\u679C\u6BCF\u9875\u884C\u6570", "\u7ED3\u679C\u8868\u683C\u9ED8\u8BA4\u6BCF\u9875\u5C55\u793A\u7684\u884C\u6570\uFF0C\u6700\u5C0F 10\u3002", settings.defaultRowsPerPage, 10)}
+      ${numberField("redisScanCount", "Redis \u626B\u63CF\u6279\u91CF", "Redis \u6D4F\u89C8\u952E\u65F6\u6BCF\u6279 SCAN \u7684\u6570\u91CF\u3002", settings.redisScanCount, 1)}
+      ${numberField("redisMaxValuePreview", "Redis \u503C\u9884\u89C8\u5B57\u8282", "Redis \u5B57\u7B26\u4E32\u503C\u5728\u7ED3\u679C\u4E2D\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002", settings.redisMaxValuePreview, 0)}
+      ${numberField("clickhouseStringMaxBytes", "ClickHouse \u5B57\u7B26\u4E32\u9884\u89C8", "ClickHouse \u5B57\u7B26\u4E32\u5217\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002", settings.clickhouseStringMaxBytes, 0)}
+      ${arrayField("mcpAllowedConnections", "AI \u53EF\u7528\u8FDE\u63A5", "\u6309\u8FDE\u63A5 id \u6216\u540D\u79F0\u9650\u5236 AI \u8BBF\u95EE\uFF1B\u7559\u7A7A\u8868\u793A\u5141\u8BB8\u5168\u90E8\u8FDE\u63A5\u3002", settings.mcpAllowedConnections, "\u4F8B\u5982 prod-mysql, \u6D4B\u8BD5\u5E93")}
+      ${arrayField("mcpBlockedTables", "AI \u7981\u6B62\u8868", "\u6309\u88F8\u8868\u540D\u6216 schema.table \u62E6\u622A AI \u67E5\u8BE2\uFF1B\u7559\u7A7A\u8868\u793A\u4E0D\u9650\u5236\u3002", settings.mcpBlockedTables, "\u4F8B\u5982 users, public.orders")}
       <div class="path-list">
         <div>\u8FDE\u63A5\u6587\u4EF6\uFF1A<b>~/.config/sqlens/connections.json</b></div>
         <div>\u63D2\u4EF6\u8BBE\u7F6E\uFF1A<b>~/.config/magpie/sqlens-page/</b></div>
@@ -28785,25 +30131,67 @@ ${match.trim().toUpperCase()} `);
       <input class="num-input" type="number" data-key="${key}" min="${min}" value="${esc(value)}">
     </div>`;
   }
+  function arrayField(key, label, desc, values, placeholder) {
+    return `
+    <div class="field">
+      <div class="field-main">
+        <div class="field-label">${esc(label)}</div>
+        <div class="field-desc">${esc(desc)}</div>
+      </div>
+      <textarea class="array-input" data-key="${key}" data-type="array" rows="2" placeholder="${esc(placeholder)}" spellcheck="false">${esc((values || []).join(", "))}</textarea>
+    </div>`;
+  }
+  function parseArrayInput(value) {
+    const seen = /* @__PURE__ */ new Set();
+    return String(value || "").split(/[,，\n]/).map((item) => item.trim()).filter((item) => {
+      if (!item || seen.has(item)) {
+        return false;
+      }
+      seen.add(item);
+      return true;
+    });
+  }
   async function saveSettings() {
     const next = {};
     for (const input of dom.modal.querySelectorAll("[data-key]")) {
       const key = input.dataset.key;
-      next[key] = input.type === "checkbox" ? input.checked : Number(input.value);
+      if (input.type === "checkbox") {
+        next[key] = input.checked;
+      } else if (input.dataset.type === "array") {
+        next[key] = parseArrayInput(input.value);
+      } else {
+        next[key] = Number(input.value);
+      }
     }
     try {
       const data = await api("/settings", { method: "PUT", body: next });
-      state.settings = data.settings;
+      applySettings(data.settings);
       closeModal();
       toast("\u8BBE\u7F6E\u5DF2\u4FDD\u5B58", "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
     }
   }
+  function applySettings(settings) {
+    state.settings = settings || state.settings;
+    editor?.setAutoUppercase(Boolean(state.settings?.autoUppercaseKeywords));
+    const pageSize = Number(state.settings?.defaultRowsPerPage);
+    if (Number.isFinite(pageSize) && pageSize >= 10) {
+      state.resultView.pageSize = pageSize;
+      if (state.query.result) {
+        renderResultTable();
+      }
+    }
+  }
   function closeModal() {
     dom.modalScrim.hidden = true;
     dom.modal.innerHTML = "";
-    dom.modal.classList.remove("conn-modal", "import-modal");
+    dom.modal.classList.remove("conn-modal", "import-modal", "wide");
+  }
+  function insertCode(code) {
+    editor.insert(code);
+    editor.focus();
+    toast("\u5DF2\u63D2\u5165\u7F16\u8F91\u5668");
   }
   async function previewTable(schema, table) {
     const qualified = qualifiedTable(table, schema);
@@ -29143,6 +30531,37 @@ ${match.trim().toUpperCase()} `);
         void toggleTable(target.dataset.schema, target.dataset.table);
         return;
       }
+      if (action === "table-menu") {
+        event.stopPropagation();
+        openTableMenu(target);
+        return;
+      }
+      if (action === "toggle-redis-group") {
+        void toggleRedisGroup(target.dataset.group);
+        return;
+      }
+      if (action === "redis-key") {
+        void openRedisKey(target.dataset.group, target.dataset.key, target.dataset.type);
+        return;
+      }
+      if (action === "redis-more") {
+        const group = target.dataset.group;
+        const page = state.redis.page.get(group) || 0;
+        void loadRedisKeys(group, page + 1).catch((error) => toast(error.message, "err"));
+        return;
+      }
+      if (action === "refresh-redis") {
+        void loadRedisGroups().then(() => toast("Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
+        return;
+      }
+      if (action === "create-table") {
+        openCreateTable();
+        return;
+      }
+      if (action === "create-database") {
+        openCreateDatabase();
+        return;
+      }
       if (action === "insert-table") {
         editor.insert(qualifiedTable(target.dataset.table, target.dataset.schema));
         editor.focus();
@@ -29177,6 +30596,7 @@ ${match.trim().toUpperCase()} `);
     dom.railFilter.addEventListener("input", debounce(() => {
       state.filter = dom.railFilter.value.trim().toLowerCase();
       renderRail();
+      void refreshRedisFilter();
     }, 120));
     $("btnRefreshConnections").addEventListener("click", () => {
       void loadConnections().then(() => toast("\u8FDE\u63A5\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
@@ -29538,6 +30958,24 @@ ${match.trim().toUpperCase()} `);
       }
     });
   }
+  function wireTableMenu() {
+    document.addEventListener("click", (event) => {
+      if (!state.tableMenu) {
+        return;
+      }
+      if (event.target.closest?.(".tree-menu")) {
+        return;
+      }
+      closeTableMenu();
+    });
+    dom.railScroll.addEventListener("scroll", closeTableMenu, { passive: true });
+    window.addEventListener("resize", closeTableMenu);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeTableMenu();
+      }
+    });
+  }
   function initEditor() {
     editor = createEditor({
       parent: dom.editorHost,
@@ -29576,6 +31014,7 @@ ${match.trim().toUpperCase()} `);
     });
     initEditor();
     wireRail();
+    wireTableMenu();
     wireWorkbench();
     wireModal();
     wireSplitters();

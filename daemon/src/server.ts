@@ -8,6 +8,7 @@ import { SavedQueryService, type SavedQuery } from './services/savedQueries';
 import { HistoryService } from './services/history';
 import { GridService } from './services/grid';
 import { ConnectionTransferService } from './services/connectionTransfer';
+import { TableAdminService } from './services/tableAdmin';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
 import { loadSharedConnections, saveSharedConnections } from './core/connection/SharedConnectionFile';
@@ -16,16 +17,17 @@ const HOST = '127.0.0.1';
 const MAX_BODY = 1.5 * 1024 * 1024;
 
 const token = process.env.SQLENS_DAEMON_TOKEN || randomBytes(24).toString('hex');
-const connections = new ConnectionService();
+const settings = new SettingsService();
+const connections = new ConnectionService(settings);
 const connectionAdmin = new ConnectionAdminService(
   undefined,
   async id => connections.disconnect(id),
 );
 const queries = new QueryService(connections);
-const settings = new SettingsService();
 const savedQueries = new SavedQueryService();
 const history = new HistoryService();
 const grid = new GridService(connections);
+const tableAdmin = new TableAdminService(connections);
 const connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections,
@@ -244,6 +246,142 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
   }
 
+  const tableRef = (id: string, body: Record<string, unknown>) => ({
+    connectionId: typeof body.connectionId === 'string' ? body.connectionId : id,
+    table: String(body.table ?? ''),
+    schema: typeof body.schema === 'string' && body.schema ? body.schema : undefined,
+  });
+
+  const tableDdlMatch = /^\/connections\/([^/]+)\/tables\/ddl$/.exec(path);
+  if (method === 'GET' && tableDdlMatch) {
+    const id = decodeURIComponent(tableDdlMatch[1]);
+    const table = url.searchParams.get('table');
+    if (!table) { throw new Error('table is required'); }
+    // DDL 只读，直接复用表运维服务；Redis、Mongo 等无 DDL 概念时由服务端拒绝。
+    sendJson(res, 200, await tableAdmin.ddl({
+      connectionId: id,
+      table,
+      schema: url.searchParams.get('schema') || undefined,
+    }));
+    return;
+  }
+
+  const tableStructureMatch = /^\/connections\/([^/]+)\/tables\/structure$/.exec(path);
+  if (method === 'GET' && tableStructureMatch) {
+    const id = decodeURIComponent(tableStructureMatch[1]);
+    const table = url.searchParams.get('table');
+    if (!table) { throw new Error('table is required'); }
+    const schema = url.searchParams.get('schema') || undefined;
+    const entry = connections.getDriver(id);
+    // 结构与 DDL 合并返回，页面打开一次弹窗即可展示完整信息。
+    const [columns, indexes, foreignKeys] = await Promise.all([
+      entry.driver.getColumns(table, schema),
+      entry.driver.getIndexes(table, schema).catch(() => []),
+      entry.driver.getForeignKeys(table, schema).catch(() => []),
+    ]);
+    const ddl = await tableAdmin
+      .ddl({ connectionId: id, table, schema })
+      .then(result => result.ddl)
+      .catch(() => '');
+    sendJson(res, 200, { table, schema, columns, indexes, foreignKeys, ddl });
+    return;
+  }
+
+  const tableExportMatch = /^\/connections\/([^/]+)\/tables\/export$/.exec(path);
+  if (method === 'GET' && tableExportMatch) {
+    const id = decodeURIComponent(tableExportMatch[1]);
+    const table = url.searchParams.get('table');
+    if (!table) { throw new Error('table is required'); }
+    // 整表导出不追加 LIMIT，由页面负责序列化与下载。
+    sendJson(res, 200, await tableAdmin.exportTable({
+      connectionId: id,
+      table,
+      schema: url.searchParams.get('schema') || undefined,
+    }));
+    return;
+  }
+
+  const tableActionMatch = /^\/connections\/([^/]+)\/tables\/(truncate|drop|rename|copy|create|test-data|import)$/.exec(path);
+  if (method === 'POST' && tableActionMatch) {
+    const id = decodeURIComponent(tableActionMatch[1]);
+    const action = tableActionMatch[2];
+    const body = await readJson(req);
+    if (action === 'create') {
+      sendJson(res, 200, await tableAdmin.createTable({
+        connectionId: id,
+        table: String(body.table ?? ''),
+        schema: typeof body.schema === 'string' && body.schema ? body.schema : undefined,
+        comment: typeof body.comment === 'string' && body.comment ? body.comment : undefined,
+        columns: Array.isArray(body.columns) ? body.columns as never : [],
+      }));
+      return;
+    }
+    if (action === 'test-data') {
+      sendJson(res, 200, await tableAdmin.generateTestData({
+        ...tableRef(id, body),
+        rowCount: Number(body.rowCount),
+      }));
+      return;
+    }
+    if (action === 'import') {
+      sendJson(res, 200, await tableAdmin.importData({
+        ...tableRef(id, body),
+        rows: Array.isArray(body.rows) ? body.rows as Record<string, unknown>[] : [],
+      }));
+      return;
+    }
+    if (action === 'rename' || action === 'copy') {
+      sendJson(res, 200, await tableAdmin[action]({
+        ...tableRef(id, body),
+        newName: String(body.newName ?? ''),
+      }));
+      return;
+    }
+    sendJson(res, 200, await tableAdmin[action](tableRef(id, body)));
+    return;
+  }
+
+  const createDatabaseMatch = /^\/connections\/([^/]+)\/databases$/.exec(path);
+  if (method === 'POST' && createDatabaseMatch) {
+    const id = decodeURIComponent(createDatabaseMatch[1]);
+    const body = await readJson(req);
+    sendJson(res, 200, await tableAdmin.createDatabase({
+      connectionId: id,
+      database: String(body.database ?? ''),
+    }));
+    return;
+  }
+
+  const redisKeysMatch = /^\/connections\/([^/]+)\/keys$/.exec(path);
+  if (method === 'GET' && redisKeysMatch) {
+    const id = decodeURIComponent(redisKeysMatch[1]);
+    const entry = connections.getDriver(id);
+    if (entry.driver.driverType !== 'redis') {
+      throw new Error('Key 浏览仅支持 Redis 连接');
+    }
+    const redis = entry.driver as unknown as {
+      getKeyList(group: string, page?: number, pageSize?: number, filter?: string): Promise<{
+        result: { columns: unknown[]; rows: unknown[][] };
+        hasMore: boolean;
+      }>;
+      getEntryList(type: string, key: string, page?: number, pageSize?: number): Promise<{
+        result: { columns: unknown[]; rows: unknown[][] };
+        hasMore: boolean;
+      }>;
+    };
+    const key = url.searchParams.get('key');
+    if (key) {
+      const type = url.searchParams.get('type') || 'string';
+      const page = Math.max(0, Number(url.searchParams.get('page') || 0));
+      sendJson(res, 200, await redis.getEntryList(type, key, page, 100));
+      return;
+    }
+    const group = url.searchParams.get('group') || 'Strings';
+    const page = Math.max(0, Number(url.searchParams.get('page') || 0));
+    sendJson(res, 200, await redis.getKeyList(group, page, 100, url.searchParams.get('filter') || undefined));
+    return;
+  }
+
   const connectMatch = /^\/connections\/([^/]+)\/(connect|disconnect|activate|databases|database|schemas|tables|columns)$/.exec(path);
   if (connectMatch) {
     const id = decodeURIComponent(connectMatch[1]);
@@ -374,7 +512,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (method === 'PUT' && path === '/settings') {
     const body = await readJson(req);
-    sendJson(res, 200, { settings: settings.save(body) });
+    const next = settings.save(body);
+    // 已打开的 Redis、ClickHouse 连接需要立即应用新的预览参数。
+    connections.applySettings();
+    sendJson(res, 200, { settings: next });
     return;
   }
 

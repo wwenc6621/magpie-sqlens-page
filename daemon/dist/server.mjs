@@ -1650,6 +1650,14 @@ var ClickHouseDriver = class extends BaseDriver {
   lastQueryId;
   /** Sorting key per `db.table`, captured by getPrimaryKey for stable paging. */
   sortKeyCache = /* @__PURE__ */ new Map();
+  /** 页面设置中的字符串预览上限；未设置时沿用 sqlens 配置。 */
+  stringMaxBytes;
+  /** 设置字符串预览的最大字节数，供页面设置即时覆盖。 */
+  setStringMaxBytes(bytes) {
+    if (Number.isFinite(bytes) && bytes >= 0) {
+      this.stringMaxBytes = bytes;
+    }
+  }
   async connect(config) {
     this.client = createClient(this.buildClientConfig(config));
     try {
@@ -2011,7 +2019,7 @@ var ClickHouseDriver = class extends BaseDriver {
         rawType
       };
     });
-    const maxBytes = driverSetting("clickhouse.stringMaxBytes", 512);
+    const maxBytes = this.stringMaxBytes ?? driverSetting("clickhouse.stringMaxBytes", 512);
     const stringCols = columns.map((c, i) => ({ c, i })).filter(({ c }) => /^(Nullable\()?(LowCardinality\()?(Fixed)?String/.test(c.rawType)).map(({ i }) => i);
     const cappedRows = stringCols.length === 0 ? dataRows : dataRows.map((row) => {
       const copy = [...row];
@@ -5056,9 +5064,16 @@ var RedisDriver = class extends BaseDriver {
       this.overrideScanCount = n;
     }
   }
+  /** 设置值预览的最大字节数；页面设置保存后立即生效。 */
+  setMaxValuePreview(n) {
+    if (Number.isFinite(n) && n >= 0) {
+      this.overrideMaxValuePreview = n;
+    }
+  }
   overrideScanCount;
+  overrideMaxValuePreview;
   previewBytes() {
-    return vscode_Setting("redis.maxValuePreview", 512);
+    return this.overrideMaxValuePreview ?? vscode_Setting("redis.maxValuePreview", 512);
   }
   truncate(v) {
     const max = this.previewBytes();
@@ -5679,10 +5694,46 @@ var SSHTunnelManager = class {
 
 // daemon/src/services/connections.ts
 var ConnectionService = class {
+  /**
+   * 注入设置服务。
+   *
+   * 连接建立后把 Redis、ClickHouse 的预览参数写入驱动，保存设置时
+   * 再由 applySettings 同步到已打开的连接。
+   */
+  constructor(settings2) {
+    this.settings = settings2;
+  }
   active = /* @__PURE__ */ new Map();
   tunnels = new SSHTunnelManager();
   activeId;
   logger = Logger.getInstance();
+  /**
+   * 把当前设置应用到已打开的驱动。
+   *
+   * 驱动不支持对应参数时跳过，避免不同驱动之间互相影响。
+   */
+  applySettings() {
+    const current = this.settings?.get();
+    if (!current) {
+      return;
+    }
+    for (const entry of this.active.values()) {
+      this.applyDriverSettings(entry.driver, current);
+    }
+  }
+  /** 按驱动类型写入 Redis 与 ClickHouse 的预览参数。 */
+  applyDriverSettings(driver, settings2) {
+    if (driver.driverType === "redis") {
+      const redis = driver;
+      redis.setScanCount?.(settings2.redisScanCount);
+      redis.setMaxValuePreview?.(settings2.redisMaxValuePreview);
+      return;
+    }
+    if (driver.driverType === "clickhouse") {
+      const clickhouse = driver;
+      clickhouse.setStringMaxBytes?.(settings2.clickhouseStringMaxBytes);
+    }
+  }
   /** 读取配置文件中的全部连接，并标记连接状态。 */
   list() {
     const configs = loadSharedConnections();
@@ -5714,6 +5765,9 @@ var ConnectionService = class {
       throw new Error(`Connection not found: ${id}`);
     }
     const driver = DriverFactory.createDriver(config.type);
+    if (this.settings) {
+      this.applyDriverSettings(driver, this.settings.get());
+    }
     const runtimeConfig = {
       ...config,
       // 历史配置可能缺少 ssl、ssh 或 options，连接前统一补齐，避免展开 undefined。
@@ -6646,7 +6700,16 @@ var DEFAULTS = {
   allowDdl: false,
   maxRows: 1e3,
   timeoutMs: 6e4,
-  maskSensitiveColumns: true
+  maskSensitiveColumns: true,
+  safeMode: true,
+  autoSaveQueries: false,
+  autoUppercaseKeywords: false,
+  defaultRowsPerPage: 100,
+  mcpAllowedConnections: [],
+  mcpBlockedTables: [],
+  redisScanCount: 100,
+  redisMaxValuePreview: 512,
+  clickhouseStringMaxBytes: 512
 };
 var SettingsService = class {
   filePath;
@@ -6666,6 +6729,12 @@ var SettingsService = class {
       const raw = JSON.parse(readFileSync3(this.filePath, "utf8"));
       for (const key of Object.keys(DEFAULTS)) {
         const value = raw[key];
+        if (Array.isArray(DEFAULTS[key])) {
+          if (Array.isArray(value)) {
+            merged[key] = value.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+          }
+          continue;
+        }
         if (typeof value === typeof DEFAULTS[key]) {
           merged[key] = value;
         }
@@ -6684,6 +6753,12 @@ var SettingsService = class {
     const next = this.get();
     for (const key of Object.keys(DEFAULTS)) {
       const value = patch[key];
+      if (Array.isArray(DEFAULTS[key])) {
+        if (Array.isArray(value)) {
+          next[key] = value.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+        }
+        continue;
+      }
       if (value !== void 0 && typeof value === typeof DEFAULTS[key]) {
         next[key] = value;
       }
@@ -6693,6 +6768,18 @@ var SettingsService = class {
     }
     if (!Number.isFinite(next.timeoutMs) || next.timeoutMs < 1e3) {
       next.timeoutMs = DEFAULTS.timeoutMs;
+    }
+    if (!Number.isFinite(next.defaultRowsPerPage) || next.defaultRowsPerPage < 10) {
+      next.defaultRowsPerPage = DEFAULTS.defaultRowsPerPage;
+    }
+    if (!Number.isFinite(next.redisScanCount) || next.redisScanCount < 1) {
+      next.redisScanCount = DEFAULTS.redisScanCount;
+    }
+    if (!Number.isFinite(next.redisMaxValuePreview) || next.redisMaxValuePreview < 0) {
+      next.redisMaxValuePreview = DEFAULTS.redisMaxValuePreview;
+    }
+    if (!Number.isFinite(next.clickhouseStringMaxBytes) || next.clickhouseStringMaxBytes < 0) {
+      next.clickhouseStringMaxBytes = DEFAULTS.clickhouseStringMaxBytes;
     }
     mkdirSync2(dirname2(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.tmp`;
@@ -9064,6 +9151,471 @@ var ConnectionTransferService = class {
   }
 };
 
+// daemon/src/services/tableAdmin.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+var RELATIONAL_DRIVERS = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql", "sqlite", "mssql"]);
+var TABLE_DATA_DRIVERS = /* @__PURE__ */ new Set([...RELATIONAL_DRIVERS, "clickhouse"]);
+var CREATE_DATABASE_DRIVERS = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql"]);
+var TableAdminService = class {
+  constructor(connections2) {
+    this.connections = connections2;
+  }
+  logger = Logger.getInstance();
+  /**
+   * 读取表的建表语句。
+   *
+   * MySQL 使用 SHOW CREATE TABLE，SQLite 读取 sqlite_master，其余驱动按
+   * 列元数据拼装，保证只读连接也能看到结构。
+   */
+  async ddl(request) {
+    const { driver, table, schema } = this.prepare(request, TABLE_DATA_DRIVERS);
+    let ddl = "";
+    if (driver.driverType === "mysql" || driver.driverType === "mariadb") {
+      const result = await driver.query(`SHOW CREATE TABLE ${this.qualified(driver, table, schema)}`);
+      ddl = String(result.rows[0]?.[1] ?? "");
+    } else if (driver.driverType === "sqlite") {
+      const result = await driver.query(
+        `SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${driver.escapeValue(table)}`
+      );
+      ddl = String(result.rows[0]?.[0] ?? "");
+    } else if (driver.driverType === "clickhouse") {
+      const result = await driver.query(`SHOW CREATE TABLE ${this.qualified(driver, table, schema)}`);
+      ddl = String(result.rows[0]?.[0] ?? "");
+    } else if (driver.driverType === "mssql") {
+      ddl = await this.mssqlDdl(driver, table, schema);
+    } else {
+      const columns = await driver.getColumns(table, schema);
+      ddl = this.buildCreateTableSql(driver, table, schema, columns.map((column) => ({
+        name: column.name,
+        type: column.type,
+        nullable: column.nullable,
+        defaultValue: column.defaultValue === null || column.defaultValue === void 0 ? void 0 : String(column.defaultValue),
+        isPrimaryKey: column.isPrimaryKey
+      })));
+    }
+    if (!ddl) {
+      throw new Error(`\u65E0\u6CD5\u8BFB\u53D6 ${table} \u7684\u5EFA\u8868\u8BED\u53E5`);
+    }
+    this.logger.logInfo(`[table-admin] DDL read: ${driver.driverType} ${this.displayName(table, schema)}`);
+    return { table, schema, ddl: ddl.trim().endsWith(";") ? ddl.trim() : `${ddl.trim()};` };
+  }
+  /**
+   * 清空表数据。
+   *
+   * SQLite 没有 TRUNCATE，改用 DELETE 并重置自增序列；其余 SQL 驱动使用
+   * TRUNCATE TABLE。视图与外部表直接拒绝。
+   */
+  async truncate(request) {
+    const { driver, table, schema } = this.prepare(request, RELATIONAL_DRIVERS);
+    await this.assertWritableTable(driver, table, schema);
+    if (driver.driverType === "sqlite") {
+      const sql2 = `DELETE FROM ${this.qualified(driver, table, schema)}`;
+      await driver.query(sql2);
+      await driver.query(`DELETE FROM sqlite_sequence WHERE name = ${driver.escapeValue(table)}`).catch(() => void 0);
+      this.logger.logInfo(`[table-admin] truncated (sqlite): ${this.displayName(table, schema)}`);
+      return { ok: true, sql: sql2 };
+    }
+    const sql = `TRUNCATE TABLE ${this.qualified(driver, table, schema)}`;
+    await driver.query(sql);
+    this.logger.logInfo(`[table-admin] truncated: ${this.displayName(table, schema)}`);
+    return { ok: true, sql };
+  }
+  /**
+   * 删除表。
+   *
+   * 该操作不可恢复，页面必须先二次确认；服务端只校验对象类型。
+   */
+  async drop(request) {
+    const { driver, table, schema } = this.prepare(request, RELATIONAL_DRIVERS);
+    await this.assertWritableTable(driver, table, schema);
+    const sql = `DROP TABLE ${this.qualified(driver, table, schema)}`;
+    await driver.query(sql);
+    this.logger.logInfo(`[table-admin] dropped: ${this.displayName(table, schema)}`);
+    return { ok: true, sql };
+  }
+  /**
+   * 重命名表。
+   *
+   * MySQL 使用 RENAME TABLE 并同时限定两端 schema；MSSQL 使用 sp_rename；
+   * 其余驱动使用 ALTER TABLE ... RENAME TO。新表名只允许字母、数字、
+   * 下划线与 $。
+   */
+  async rename(request) {
+    const { driver, table, schema } = this.prepare(request, RELATIONAL_DRIVERS);
+    await this.assertWritableTable(driver, table, schema);
+    const newName = this.validateName(request.newName, table);
+    let sql;
+    if (driver.driverType === "mysql" || driver.driverType === "mariadb") {
+      sql = `RENAME TABLE ${this.qualified(driver, table, schema)} TO ${this.qualified(driver, newName, schema)}`;
+    } else if (driver.driverType === "mssql") {
+      const schemaName = schema || "dbo";
+      sql = `EXEC sp_rename ${driver.escapeValue(`${schemaName}.${table}`)}, ${driver.escapeValue(newName)}`;
+    } else {
+      sql = `ALTER TABLE ${this.qualified(driver, table, schema)} RENAME TO ${driver.escapeIdentifier(newName)}`;
+    }
+    await driver.query(sql);
+    this.logger.logInfo(`[table-admin] renamed: ${this.displayName(table, schema)} -> ${newName}`);
+    return { ok: true, name: newName, sql };
+  }
+  /**
+   * 复制表结构与数据。
+   *
+   * MySQL 分两步执行 CREATE TABLE LIKE 与 INSERT SELECT；PostgreSQL、
+   * SQLite 使用 CREATE TABLE AS SELECT；MSSQL 使用 SELECT INTO。
+   */
+  async copy(request) {
+    const { driver, table, schema } = this.prepare(request, RELATIONAL_DRIVERS);
+    await this.assertWritableTable(driver, table, schema);
+    const newName = this.validateName(request.newName, table);
+    const source = this.qualified(driver, table, schema);
+    const target = this.qualified(driver, newName, schema);
+    let statements;
+    if (driver.driverType === "mysql" || driver.driverType === "mariadb") {
+      statements = [`CREATE TABLE ${target} LIKE ${source}`, `INSERT INTO ${target} SELECT * FROM ${source}`];
+    } else if (driver.driverType === "postgresql" || driver.driverType === "sqlite") {
+      statements = [`CREATE TABLE ${target} AS SELECT * FROM ${source}`];
+    } else if (driver.driverType === "mssql") {
+      statements = [`SELECT * INTO ${target} FROM ${source}`];
+    } else {
+      throw new Error(`\u590D\u5236\u8868\u6682\u4E0D\u652F\u6301 ${driver.driverType} \u9A71\u52A8`);
+    }
+    for (const statement of statements) {
+      await driver.query(statement);
+    }
+    this.logger.logInfo(`[table-admin] copied: ${this.displayName(table, schema)} -> ${newName}`);
+    return { ok: true, name: newName, sql: statements };
+  }
+  /**
+   * 创建表。
+   *
+   * 列定义由页面表单提交，服务端只负责标识符转义与语句拼装；
+   * 空列、重复列名和非法列名直接拒绝。
+   */
+  async createTable(request) {
+    const entry = this.connections.getDriver(request.connectionId);
+    const driver = entry.driver;
+    if (!RELATIONAL_DRIVERS.has(driver.driverType)) {
+      throw new Error(`\u5EFA\u8868\u6682\u4E0D\u652F\u6301 ${driver.driverType} \u9A71\u52A8`);
+    }
+    const table = this.validateName(request.table, "");
+    const columns = (Array.isArray(request.columns) ? request.columns : []).map((column) => ({
+      ...column,
+      name: String(column?.name ?? "").trim()
+    }));
+    if (!columns.length) {
+      throw new Error("\u81F3\u5C11\u9700\u8981\u4E00\u5217");
+    }
+    const seen = /* @__PURE__ */ new Set();
+    let autoIncrementCount = 0;
+    let sqliteAutoIncrementColumn = "";
+    for (const column of columns) {
+      const name = this.validateName(column?.name, "");
+      if (seen.has(name.toLowerCase())) {
+        throw new Error(`\u5217\u540D\u91CD\u590D\uFF1A${name}`);
+      }
+      seen.add(name.toLowerCase());
+      if (!String(column?.type || "").trim()) {
+        throw new Error(`\u5217 ${name} \u7F3A\u5C11\u7C7B\u578B`);
+      }
+      if (column.isAutoIncrement) {
+        autoIncrementCount += 1;
+        if (autoIncrementCount > 1) {
+          throw new Error("\u4E00\u5F20\u8868\u6700\u591A\u53EA\u80FD\u6709\u4E00\u4E2A\u81EA\u589E\u5217");
+        }
+        if (driver.driverType === "sqlite") {
+          if (String(column.type).trim().toUpperCase() !== "INTEGER") {
+            throw new Error("SQLite \u81EA\u589E\u5217\u7684\u7C7B\u578B\u5FC5\u987B\u662F INTEGER");
+          }
+          if (!column.isPrimaryKey) {
+            throw new Error("SQLite \u81EA\u589E\u5217\u5FC5\u987B\u540C\u65F6\u8BBE\u4E3A\u4E3B\u952E");
+          }
+          sqliteAutoIncrementColumn = name;
+        } else if ((driver.driverType === "mysql" || driver.driverType === "mariadb") && !column.isPrimaryKey) {
+          throw new Error("MySQL \u81EA\u589E\u5217\u5FC5\u987B\u540C\u65F6\u8BBE\u4E3A\u4E3B\u952E");
+        }
+      }
+    }
+    if (sqliteAutoIncrementColumn) {
+      const extraPrimaryKey = columns.find((column) => column.isPrimaryKey && column.name !== sqliteAutoIncrementColumn);
+      if (extraPrimaryKey) {
+        throw new Error("SQLite \u5B58\u5728\u81EA\u589E\u4E3B\u952E\u65F6\uFF0C\u5176\u4ED6\u5217\u4E0D\u80FD\u518D\u8BBE\u4E3A\u4E3B\u952E");
+      }
+    }
+    const sql = this.buildCreateTableSql(
+      driver,
+      table,
+      request.schema,
+      columns,
+      request.comment
+    );
+    await driver.query(sql);
+    this.logger.logInfo(`[table-admin] created table: ${this.displayName(table, request.schema)}`);
+    return { ok: true, sql };
+  }
+  /**
+   * 创建数据库。
+   *
+   * MySQL、MariaDB、PostgreSQL 使用 CREATE DATABASE；SQLite 为文件型
+   * 连接，ClickHouse 与 MSSQL 未提供页面建库能力，直接返回明确错误。
+   */
+  async createDatabase(request) {
+    const entry = this.connections.getDriver(request.connectionId);
+    const driver = entry.driver;
+    const database = this.validateName(request.database, "");
+    if (driver.driverType === "sqlite") {
+      throw new Error("SQLite \u4E3A\u6587\u4EF6\u578B\u6570\u636E\u5E93\uFF0C\u8BF7\u5728\u8FDE\u63A5\u7BA1\u7406\u4E2D\u65B0\u5EFA\u8FDE\u63A5");
+    }
+    if (!CREATE_DATABASE_DRIVERS.has(driver.driverType)) {
+      throw new Error(`\u5EFA\u5E93\u6682\u4E0D\u652F\u6301 ${driver.driverType} \u9A71\u52A8`);
+    }
+    const sql = `CREATE DATABASE ${driver.escapeIdentifier(database)}`;
+    await driver.query(sql);
+    this.logger.logInfo(`[table-admin] created database: ${database}`);
+    return { ok: true, sql };
+  }
+  /**
+   * 生成测试数据 INSERT 语句。
+   *
+   * 只生成文本、不执行，交由页面放入编辑器由用户复核后运行；
+   * 自增列与生成列跳过。
+   */
+  async generateTestData(request) {
+    const { driver, table, schema } = this.prepare(request, RELATIONAL_DRIVERS);
+    const rowCount = Number(request.rowCount);
+    if (!Number.isInteger(rowCount) || rowCount < 1 || rowCount > 1e3) {
+      throw new Error("\u751F\u6210\u884C\u6570\u9700\u5728 1 \u5230 1000 \u4E4B\u95F4");
+    }
+    const columns = await driver.getColumns(table, schema);
+    const writable = columns.filter((column) => !column.isAutoIncrement);
+    if (!writable.length) {
+      throw new Error("\u8BE5\u8868\u6CA1\u6709\u53EF\u5199\u5165\u7684\u5217");
+    }
+    const target = this.qualified(driver, table, schema);
+    const columnList = writable.map((column) => driver.escapeIdentifier(column.name)).join(", ");
+    const statements = [];
+    for (let row = 0; row < rowCount; row += 1) {
+      const values = writable.map((column) => driver.escapeValue(this.sampleValue(column, row)));
+      statements.push(`INSERT INTO ${target} (${columnList}) VALUES (${values.join(", ")});`);
+    }
+    this.logger.logInfo(`[table-admin] generated test data: ${this.displayName(table, schema)} x ${rowCount}`);
+    return { sql: statements.join("\n"), statements: statements.length };
+  }
+  /**
+   * 导入数据。
+   *
+   * 页面按批提交已经解析好的行对象；SQLite 逐行写入并用事务保证批次
+   * 原子性，其余驱动使用多行 INSERT。列名取自首批数据的键。
+   */
+  async importData(request) {
+    const { driver, table, schema } = this.prepare(request, TABLE_DATA_DRIVERS);
+    await this.assertWritableTable(driver, table, schema);
+    const rows = Array.isArray(request.rows) ? request.rows : [];
+    if (!rows.length) {
+      throw new Error("\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u884C");
+    }
+    if (rows.length > 500) {
+      throw new Error("\u5355\u6B21\u5BFC\u5165\u4E0D\u80FD\u8D85\u8FC7 500 \u884C");
+    }
+    const headers = Object.keys(rows[0] || {}).filter((name) => name.trim());
+    if (!headers.length) {
+      throw new Error("\u5BFC\u5165\u6570\u636E\u7F3A\u5C11\u5217\u540D");
+    }
+    const target = this.qualified(driver, table, schema);
+    const columnList = headers.map((name) => driver.escapeIdentifier(name)).join(", ");
+    let inserted = 0;
+    const errors = [];
+    if (driver.driverType === "sqlite") {
+      try {
+        await driver.query("BEGIN TRANSACTION");
+        for (const row of rows) {
+          const values = headers.map((name) => driver.escapeValue(row[name] ?? null));
+          await driver.query(`INSERT INTO ${target} (${columnList}) VALUES (${values.join(", ")})`);
+          inserted += 1;
+        }
+        await driver.query("COMMIT");
+      } catch (error) {
+        await driver.query("ROLLBACK").catch(() => void 0);
+        errors.push(`\u672C\u6279\u5199\u5165\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+        inserted = 0;
+      }
+    } else {
+      try {
+        const values = rows.map((row) => `(${headers.map((name) => driver.escapeValue(row[name] ?? null)).join(", ")})`);
+        await driver.query(`INSERT INTO ${target} (${columnList}) VALUES ${values.join(", ")}`);
+        inserted = rows.length;
+      } catch (error) {
+        errors.push(`\u672C\u6279\u5199\u5165\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    this.logger.logInfo(`[table-admin] imported: ${this.displayName(table, schema)} ${inserted}/${rows.length}`);
+    return { inserted, errors };
+  }
+  /**
+   * 读取整表数据用于导出。
+   *
+   * 与页面预览不同，这里不追加 LIMIT，返回全部行；调用方负责序列化。
+   */
+  async exportTable(request) {
+    const { driver, table, schema } = this.prepare(request, TABLE_DATA_DRIVERS);
+    const result = await driver.query(`SELECT * FROM ${this.qualified(driver, table, schema)}`);
+    this.logger.logInfo(`[table-admin] exported: ${this.displayName(table, schema)} ${result.rows.length} rows`);
+    return {
+      columns: result.columns.map((column) => column.name),
+      rows: result.rows
+    };
+  }
+  /** 校验请求并返回驱动与表名。 */
+  prepare(request, allowed) {
+    const table = String(request.table ?? "").trim();
+    if (!table) {
+      throw new Error("table is required");
+    }
+    const entry = this.connections.getDriver(request.connectionId);
+    if (!allowed.has(entry.driver.driverType)) {
+      throw new Error(`\u8868\u8FD0\u7EF4\u6682\u4E0D\u652F\u6301 ${entry.driver.driverType} \u9A71\u52A8`);
+    }
+    return { driver: entry.driver, table, schema: request.schema || void 0 };
+  }
+  /**
+   * 校验目标是否为可写的物理表。
+   *
+   * 视图、物化视图与外部表不参与清空、删除与重命名，避免误操作。
+   */
+  async assertWritableTable(driver, table, schema) {
+    let tables = [];
+    try {
+      tables = await driver.getTables(schema);
+    } catch {
+      return;
+    }
+    const hit = tables.find((item) => item.name === table);
+    if (hit && hit.type !== "table") {
+      throw new Error(`${table} \u4E0D\u662F\u666E\u901A\u8868\uFF0C\u65E0\u6CD5\u6267\u884C\u8BE5\u64CD\u4F5C`);
+    }
+  }
+  /** 拼装 CREATE TABLE 语句，供建表与 DDL 回退共用。 */
+  buildCreateTableSql(driver, table, schema, columns, comment) {
+    const lines = columns.map((column) => {
+      if (driver.driverType === "sqlite" && column.isAutoIncrement) {
+        return `  ${driver.escapeIdentifier(column.name)} INTEGER PRIMARY KEY AUTOINCREMENT`;
+      }
+      const parts = [driver.escapeIdentifier(column.name), String(column.type).trim()];
+      if (column.isAutoIncrement) {
+        parts.push(this.autoIncrementClause(driver));
+      }
+      if (column.nullable === false) {
+        parts.push("NOT NULL");
+      }
+      if (column.defaultValue !== void 0 && String(column.defaultValue).trim() !== "") {
+        parts.push(`DEFAULT ${String(column.defaultValue).trim()}`);
+      }
+      return `  ${parts.join(" ")}`;
+    });
+    const inlinePrimaryKey = driver.driverType === "sqlite" && columns.some((column) => column.isAutoIncrement);
+    const primaryKey = inlinePrimaryKey ? [] : columns.filter((column) => column.isPrimaryKey).map((column) => driver.escapeIdentifier(column.name));
+    if (primaryKey.length) {
+      lines.push(`  PRIMARY KEY (${primaryKey.join(", ")})`);
+    }
+    const suffix = comment && (driver.driverType === "mysql" || driver.driverType === "mariadb") ? ` COMMENT=${driver.escapeValue(comment)}` : "";
+    return `CREATE TABLE ${this.qualified(driver, table, schema)} (
+${lines.join(",\n")}
+)${suffix}`;
+  }
+  /** 返回各驱动的自增列写法。 */
+  autoIncrementClause(driver) {
+    switch (driver.driverType) {
+      case "mysql":
+      case "mariadb":
+        return "AUTO_INCREMENT";
+      case "postgresql":
+        return "GENERATED BY DEFAULT AS IDENTITY";
+      case "mssql":
+        return "IDENTITY(1,1)";
+      case "clickhouse":
+        return "";
+      default:
+        return "AUTOINCREMENT";
+    }
+  }
+  /** 从 MSSQL 系统表读取列定义并拼装建表语句。 */
+  async mssqlDdl(driver, table, schema) {
+    const schemaName = schema || "dbo";
+    const result = await driver.query(`
+      SELECT c.name, t.name AS type_name, c.max_length, c.precision, c.scale,
+             c.is_nullable, c.is_identity, dc.definition
+      FROM sys.columns c
+      JOIN sys.types t ON t.user_type_id = c.user_type_id
+      JOIN sys.tables tb ON tb.object_id = c.object_id
+      JOIN sys.schemas s ON s.schema_id = tb.schema_id
+      LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
+      WHERE tb.name = ${driver.escapeValue(table)} AND s.name = ${driver.escapeValue(schemaName)}
+      ORDER BY c.column_id
+    `);
+    if (!result.rows.length) {
+      return "";
+    }
+    const columns = result.rows.map((row) => ({
+      name: String(row[0]),
+      type: String(row[1]),
+      nullable: Boolean(row[5]),
+      isAutoIncrement: Boolean(row[6]),
+      defaultValue: row[7] === null || row[7] === void 0 ? void 0 : String(row[7])
+    }));
+    return this.buildCreateTableSql(driver, table, schemaName, columns);
+  }
+  /** 校验标识符：只允许字母、数字、下划线与 $。 */
+  validateName(value, current) {
+    const name = String(value ?? "").trim();
+    if (!name) {
+      throw new Error("\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A");
+    }
+    if (name === current) {
+      throw new Error("\u8BF7\u8F93\u5165\u4E0D\u540C\u7684\u540D\u79F0");
+    }
+    if (!/^[\w$]+$/.test(name)) {
+      throw new Error("\u540D\u79F0\u53EA\u80FD\u5305\u542B\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u4E0E $");
+    }
+    return name;
+  }
+  /** 生成 schema.table 形式的完整表名。 */
+  qualified(driver, table, schema) {
+    return schema ? `${driver.escapeIdentifier(schema)}.${driver.escapeIdentifier(table)}` : driver.escapeIdentifier(table);
+  }
+  /** 日志中使用的可读名称。 */
+  displayName(table, schema) {
+    return schema ? `${schema}.${table}` : table;
+  }
+  /** 按列类型生成一行测试值。 */
+  sampleValue(column, row) {
+    const type = String(column.normalizedType);
+    switch (type) {
+      case "integer":
+        return 1e3 + row;
+      case "float":
+      case "decimal":
+        return Number((10 + row * 1.5).toFixed(2));
+      case "boolean":
+        return row % 2 === 0;
+      case "date":
+        return new Date(Date.now() + row * 864e5).toISOString().slice(0, 10);
+      case "datetime":
+      case "timestamp":
+        return new Date(Date.now() + row * 36e5).toISOString().replace("T", " ").slice(0, 19);
+      case "uuid":
+        return randomUUID3();
+      case "json":
+      case "array":
+        return "{}";
+      case "enum":
+        return column.enumValues?.length ? column.enumValues[row % column.enumValues.length] : `value_${row + 1}`;
+      case "binary":
+        return null;
+      default:
+        return `${column.name}_${row + 1}`;
+    }
+  }
+};
+
 // daemon/src/tools.ts
 var SQL_DRIVER_TYPES = /* @__PURE__ */ new Set([
   "mysql",
@@ -9100,11 +9652,100 @@ function normalizeSchema(ctx, connectionId, schema) {
   }
   return value;
 }
+function isConnectionAllowed(ctx, connectionId) {
+  const allowed = ctx.settings.get().mcpAllowedConnections || [];
+  if (!allowed.length) {
+    return true;
+  }
+  const entry = ctx.connections.list().find((item) => item.id === connectionId);
+  const names = new Set(
+    allowed.map((item) => String(item).trim().toLowerCase()).filter(Boolean)
+  );
+  if (connectionId && names.has(connectionId.toLowerCase())) {
+    return true;
+  }
+  return Boolean(entry && names.has(entry.name.toLowerCase()));
+}
+function effectiveConnectionId(ctx, connectionId) {
+  if (connectionId) {
+    return connectionId;
+  }
+  return ctx.connections.getActiveId?.();
+}
+function assertConnectionAllowed(ctx, connectionId) {
+  const target = effectiveConnectionId(ctx, connectionId);
+  if (isConnectionAllowed(ctx, target)) {
+    return;
+  }
+  const name = target ? resolveConnectionName(ctx, target) : void 0;
+  const label = name ? `${name} (${target})` : target || "active connection";
+  throw new Error(`Connection ${label} is not allowed by mcpAllowedConnections`);
+}
+function normalizeTableName(value) {
+  return String(value ?? "").trim().replace(/^[`"\[]|[`"\]]$/g, "").toLowerCase();
+}
+function isTableBlocked(ctx, table, schema) {
+  const blocked = ctx.settings.get().mcpBlockedTables || [];
+  if (!blocked.length) {
+    return false;
+  }
+  const tableName = normalizeTableName(table);
+  if (!tableName) {
+    return false;
+  }
+  const schemaName = normalizeTableName(schema);
+  const qualified = schemaName ? `${schemaName}.${tableName}` : tableName;
+  return blocked.some((item) => {
+    const value = normalizeTableName(item);
+    if (!value) {
+      return false;
+    }
+    if (!value.includes(".")) {
+      return value === tableName;
+    }
+    return schemaName ? value === qualified : value.endsWith(`.${tableName}`);
+  });
+}
+function assertTableAllowed(ctx, table, schema) {
+  if (!isTableBlocked(ctx, table, schema)) {
+    return;
+  }
+  throw new Error(`Table ${String(table)} is not allowed by mcpBlockedTables`);
+}
+function referencedTables(sql) {
+  const pattern = /\b(?:from|join|update|into)\s+([`"[]?[\w$.#-]+[`"\]]?(?:\s*\.\s*[`"[]?[\w$.#-]+[`"\]]?)?)/gi;
+  const names = /* @__PURE__ */ new Set();
+  let match;
+  while ((match = pattern.exec(sql)) !== null) {
+    const value = match[1].replace(/\s+/g, "");
+    if (value) {
+      names.add(value);
+    }
+  }
+  return [...names];
+}
+function assertSqlTablesAllowed(ctx, sql) {
+  for (const name of referencedTables(sql)) {
+    const parts = name.split(".");
+    const table = parts.pop();
+    const schema = parts.length ? parts[parts.length - 1] : void 0;
+    assertTableAllowed(ctx, table, schema);
+  }
+}
 async function executeTool(name, args, ctx) {
   const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
+  if (name !== "list_connections") {
+    assertConnectionAllowed(ctx, connectionId);
+  }
   switch (name) {
-    case "list_connections":
-      return { connections: ctx.connections.list() };
+    case "list_connections": {
+      const settings2 = ctx.settings.get();
+      const connections2 = ctx.connections.list().filter((item) => isConnectionAllowed(ctx, item.id));
+      if (settings2.mcpAllowedConnections?.length && !connections2.length) {
+        logger.logInfo("MCP list_connections: no connection matches mcpAllowedConnections");
+      }
+      return { connections: connections2 };
+    }
     case "list_databases":
       return { databases: await ctx.connections.listDatabases(connectionId) };
     case "use_database": {
@@ -9129,19 +9770,20 @@ async function executeTool(name, args, ctx) {
           typeof args.database === "string" ? args.database : void 0
         )
       };
-    case "list_tables":
+    case "list_tables": {
+      const schema = normalizeSchema(ctx, connectionId, args.schema);
+      const tables = await ctx.connections.listTables(connectionId, schema);
       return {
-        tables: await ctx.connections.listTables(
-          connectionId,
-          normalizeSchema(ctx, connectionId, args.schema)
-        )
+        tables: tables.filter((table) => !isTableBlocked(ctx, table.name, table.schema || schema))
       };
+    }
     case "describe_table": {
       const table = String(args.table ?? "");
       if (!table) {
         throw new Error("table is required");
       }
       const schema = normalizeSchema(ctx, connectionId, args.schema);
+      assertTableAllowed(ctx, table, schema);
       const entry = ctx.connections.getDriver(connectionId);
       const [columns, primaryKey, indexes] = await Promise.all([
         entry.driver.getColumns(table, schema),
@@ -9202,6 +9844,9 @@ async function executeTool(name, args, ctx) {
       const tables = await entry.driver.getTables(schema);
       const hits = [];
       for (const table of tables) {
+        if (isTableBlocked(ctx, table.name, table.schema || schema)) {
+          continue;
+        }
         if (table.name.toLowerCase().includes(keyword)) {
           hits.push({ table: table.name, columns: [] });
           continue;
@@ -9220,6 +9865,7 @@ async function executeTool(name, args, ctx) {
         throw new Error("table is required");
       }
       const schema = normalizeSchema(ctx, connectionId, args.schema);
+      assertTableAllowed(ctx, table, schema);
       const entry = ctx.connections.getDriver(connectionId);
       const driverType = entry.driver.driverType;
       let rowCount;
@@ -9240,6 +9886,7 @@ async function executeTool(name, args, ctx) {
       return { table, rowCount, indexCount: indexes.length, indexes };
     }
     case "run_query":
+      assertSqlTablesAllowed(ctx, String(args.sql ?? ""));
       return ctx.queries.run(connectionId, String(args.sql ?? ""), {
         maxRows: typeof args.maxRows === "number" ? args.maxRows : ctx.settings.get().maxRows,
         timeoutMs: ctx.settings.get().timeoutMs,
@@ -9247,6 +9894,7 @@ async function executeTool(name, args, ctx) {
       });
     case "write_query": {
       const settings2 = ctx.settings.get();
+      assertSqlTablesAllowed(ctx, String(args.sql ?? ""));
       return ctx.queries.run(connectionId, String(args.sql ?? ""), {
         maxRows: settings2.maxRows,
         timeoutMs: settings2.timeoutMs,
@@ -9266,16 +9914,17 @@ async function executeTool(name, args, ctx) {
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
 var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes3(24).toString("hex");
-var connections = new ConnectionService();
+var settings = new SettingsService();
+var connections = new ConnectionService(settings);
 var connectionAdmin = new ConnectionAdminService(
   void 0,
   async (id) => connections.disconnect(id)
 );
 var queries = new QueryService(connections);
-var settings = new SettingsService();
 var savedQueries = new SavedQueryService();
 var history = new HistoryService();
 var grid = new GridService(connections);
+var tableAdmin = new TableAdminService(connections);
 var connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections
@@ -9456,6 +10105,126 @@ async function handle(req, res) {
       return;
     }
   }
+  const tableRef = (id, body) => ({
+    connectionId: typeof body.connectionId === "string" ? body.connectionId : id,
+    table: String(body.table ?? ""),
+    schema: typeof body.schema === "string" && body.schema ? body.schema : void 0
+  });
+  const tableDdlMatch = /^\/connections\/([^/]+)\/tables\/ddl$/.exec(path5);
+  if (method === "GET" && tableDdlMatch) {
+    const id = decodeURIComponent(tableDdlMatch[1]);
+    const table = url.searchParams.get("table");
+    if (!table) {
+      throw new Error("table is required");
+    }
+    sendJson(res, 200, await tableAdmin.ddl({
+      connectionId: id,
+      table,
+      schema: url.searchParams.get("schema") || void 0
+    }));
+    return;
+  }
+  const tableStructureMatch = /^\/connections\/([^/]+)\/tables\/structure$/.exec(path5);
+  if (method === "GET" && tableStructureMatch) {
+    const id = decodeURIComponent(tableStructureMatch[1]);
+    const table = url.searchParams.get("table");
+    if (!table) {
+      throw new Error("table is required");
+    }
+    const schema = url.searchParams.get("schema") || void 0;
+    const entry = connections.getDriver(id);
+    const [columns, indexes, foreignKeys] = await Promise.all([
+      entry.driver.getColumns(table, schema),
+      entry.driver.getIndexes(table, schema).catch(() => []),
+      entry.driver.getForeignKeys(table, schema).catch(() => [])
+    ]);
+    const ddl = await tableAdmin.ddl({ connectionId: id, table, schema }).then((result) => result.ddl).catch(() => "");
+    sendJson(res, 200, { table, schema, columns, indexes, foreignKeys, ddl });
+    return;
+  }
+  const tableExportMatch = /^\/connections\/([^/]+)\/tables\/export$/.exec(path5);
+  if (method === "GET" && tableExportMatch) {
+    const id = decodeURIComponent(tableExportMatch[1]);
+    const table = url.searchParams.get("table");
+    if (!table) {
+      throw new Error("table is required");
+    }
+    sendJson(res, 200, await tableAdmin.exportTable({
+      connectionId: id,
+      table,
+      schema: url.searchParams.get("schema") || void 0
+    }));
+    return;
+  }
+  const tableActionMatch = /^\/connections\/([^/]+)\/tables\/(truncate|drop|rename|copy|create|test-data|import)$/.exec(path5);
+  if (method === "POST" && tableActionMatch) {
+    const id = decodeURIComponent(tableActionMatch[1]);
+    const action = tableActionMatch[2];
+    const body = await readJson(req);
+    if (action === "create") {
+      sendJson(res, 200, await tableAdmin.createTable({
+        connectionId: id,
+        table: String(body.table ?? ""),
+        schema: typeof body.schema === "string" && body.schema ? body.schema : void 0,
+        comment: typeof body.comment === "string" && body.comment ? body.comment : void 0,
+        columns: Array.isArray(body.columns) ? body.columns : []
+      }));
+      return;
+    }
+    if (action === "test-data") {
+      sendJson(res, 200, await tableAdmin.generateTestData({
+        ...tableRef(id, body),
+        rowCount: Number(body.rowCount)
+      }));
+      return;
+    }
+    if (action === "import") {
+      sendJson(res, 200, await tableAdmin.importData({
+        ...tableRef(id, body),
+        rows: Array.isArray(body.rows) ? body.rows : []
+      }));
+      return;
+    }
+    if (action === "rename" || action === "copy") {
+      sendJson(res, 200, await tableAdmin[action]({
+        ...tableRef(id, body),
+        newName: String(body.newName ?? "")
+      }));
+      return;
+    }
+    sendJson(res, 200, await tableAdmin[action](tableRef(id, body)));
+    return;
+  }
+  const createDatabaseMatch = /^\/connections\/([^/]+)\/databases$/.exec(path5);
+  if (method === "POST" && createDatabaseMatch) {
+    const id = decodeURIComponent(createDatabaseMatch[1]);
+    const body = await readJson(req);
+    sendJson(res, 200, await tableAdmin.createDatabase({
+      connectionId: id,
+      database: String(body.database ?? "")
+    }));
+    return;
+  }
+  const redisKeysMatch = /^\/connections\/([^/]+)\/keys$/.exec(path5);
+  if (method === "GET" && redisKeysMatch) {
+    const id = decodeURIComponent(redisKeysMatch[1]);
+    const entry = connections.getDriver(id);
+    if (entry.driver.driverType !== "redis") {
+      throw new Error("Key \u6D4F\u89C8\u4EC5\u652F\u6301 Redis \u8FDE\u63A5");
+    }
+    const redis = entry.driver;
+    const key = url.searchParams.get("key");
+    if (key) {
+      const type = url.searchParams.get("type") || "string";
+      const page2 = Math.max(0, Number(url.searchParams.get("page") || 0));
+      sendJson(res, 200, await redis.getEntryList(type, key, page2, 100));
+      return;
+    }
+    const group = url.searchParams.get("group") || "Strings";
+    const page = Math.max(0, Number(url.searchParams.get("page") || 0));
+    sendJson(res, 200, await redis.getKeyList(group, page, 100, url.searchParams.get("filter") || void 0));
+    return;
+  }
   const connectMatch = /^\/connections\/([^/]+)\/(connect|disconnect|activate|databases|database|schemas|tables|columns)$/.exec(path5);
   if (connectMatch) {
     const id = decodeURIComponent(connectMatch[1]);
@@ -9578,7 +10347,9 @@ async function handle(req, res) {
   }
   if (method === "PUT" && path5 === "/settings") {
     const body = await readJson(req);
-    sendJson(res, 200, { settings: settings.save(body) });
+    const next = settings.save(body);
+    connections.applySettings();
+    sendJson(res, 200, { settings: next });
     return;
   }
   if (method === "GET" && path5 === "/logs/stream") {

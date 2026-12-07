@@ -41,6 +41,13 @@ export class ClickHouseDriver extends BaseDriver {
   private lastQueryId?: string;
   /** Sorting key per `db.table`, captured by getPrimaryKey for stable paging. */
   private sortKeyCache = new Map<string, string[]>();
+  /** 页面设置中的字符串预览上限；未设置时沿用 sqlens 配置。 */
+  private stringMaxBytes?: number;
+
+  /** 设置字符串预览的最大字节数，供页面设置即时覆盖。 */
+  setStringMaxBytes(bytes: number): void {
+    if (Number.isFinite(bytes) && bytes >= 0) { this.stringMaxBytes = bytes; }
+  }
 
   async connect(config: ConnectionConfig): Promise<void> {
     this.client = createClient(this.buildClientConfig(config));
@@ -460,7 +467,7 @@ export class ClickHouseDriver extends BaseDriver {
 
     // Long String values are truncated for the grid (full value via export /
     // Quick View); the cap is `sqlens.clickhouse.stringMaxBytes`.
-    const maxBytes = driverSetting('clickhouse.stringMaxBytes', 512);
+    const maxBytes = this.stringMaxBytes ?? driverSetting('clickhouse.stringMaxBytes', 512);
     const stringCols = columns
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => /^(Nullable\()?(LowCardinality\()?(Fixed)?String/.test(c.rawType))

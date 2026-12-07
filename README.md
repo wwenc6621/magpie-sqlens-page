@@ -6,9 +6,22 @@
 
 - 布局为双栏结构：左侧连接与 Schema，右侧上方 SQL 编辑器、下方 SQL 控制台。
 - 左侧提供「收藏 SQL」分区，读写 sqlens VS Code 扩展共用的 `saved-queries` 目录；支持打开、重命名与删除。
+- 表节点提供右键菜单：关系型驱动支持查看结构与 DDL、复制建表语句、生成测试数据、导出与导入数据、重命名、复制、清空与删除；ClickHouse 支持复制建表语句、导出与导入数据。
+- 支持在页面内新建表；MySQL、MariaDB 与 PostgreSQL 支持新建数据库，列类型与常见约束由表单生成。
+- Redis 连接按键类型分组浏览，支持分组展开、按键名筛选、分页加载更多与单键条目查看。
 - 复用 sqlens 的连接文件与驱动实现，已覆盖 MySQL/MariaDB、PostgreSQL、SQLite、Redis、MongoDB、MSSQL、ClickHouse、Elasticsearch，并支持 SSH 隧道。
 - 插件加载时 `server()` 立即返回 `tool` 钩子，magpie 会把这些工具自动注册到 Library 的 MCP 页签，无需手写 `mcp.json`；页面服务与 Node daemon 在后台按需启动，不占用插件加载窗口。
 - AI 默认只读；写操作、DDL、危险语句分别受设置与安全策略约束。
+
+## 页面能力
+
+- 连接管理：新增、编辑、复制连接 URI、导入与导出连接、分组折叠、连接与断开。
+- 结构浏览：数据库与 schema 切换、表与视图展开、列名与表名插入编辑器、预览前 100 行。
+- 表运维：关系型驱动支持查看结构、查看 DDL、复制建表语句、生成测试数据、导出与导入数据、重命名、复制、清空、删除；ClickHouse 支持复制建表语句与数据导入导出。
+- 建库建表：MySQL、MariaDB 与 PostgreSQL 支持新建数据库；新建表时可定义列名、类型、长度、是否为空、默认值、主键与注释。
+- SQL 控制台：执行、解释、取消、格式化、收藏与历史记录；结果支持表格与 JSON 视图、列筛选、多列排序、分页、单元格编辑与批量保存。
+- Redis 浏览：按 String、Hash、List、Set、ZSet、Stream 等类型分组，支持筛选、分页加载更多与单键条目查看。
+- 设置：安全模式、自动收藏 SQL、自动大写关键字、结果每页行数、Redis 扫描批量与值预览、ClickHouse 字符串预览、AI 可用连接与禁用表。
 
 ## 安装与运行
 
@@ -46,10 +59,13 @@ npm run dev
 | --- | --- |
 | `list_connections` | 列出连接，不返回凭据 |
 | `list_databases` | 列出连接上的数据库 |
+| `use_database` | 切换连接的当前数据库 |
 | `list_schemas` | 列出逻辑 schema |
 | `list_tables` | 列出 schema 下的表与视图 |
 | `describe_table` | 返回列、主键与索引 |
+| `explain_query` | 按驱动类型返回执行计划 |
 | `search_schema` | 按关键词搜索表名与列名 |
+| `table_stats` | 返回表的行数与索引信息 |
 | `run_query` | 执行单条只读 SQL |
 | `write_query` | 执行单条写语句，受设置控制 |
 
@@ -60,9 +76,30 @@ npm run dev
 - `readOnly: true`：AI 工具默认只执行查询。
 - `allowWrite: false`：写语句默认关闭。
 - `allowDdl: false`：建表、改表等 DDL 默认关闭。
+- `safeMode: true`：页面执行写语句或结构变更前要求二次确认。
 - `UPDATE` / `DELETE` 必须带 `WHERE`。
 - `DROP`、`TRUNCATE`、`INTO OUTFILE`、`LOAD_FILE` 等危险语句始终拒绝。
 - 查询结果按 `maxRows` 截断，默认 1000 行；超时默认 60 秒。
+- `mcpAllowedConnections` 留空表示 AI 可访问全部连接；填写后按连接 id 或名称限制范围。
+- `mcpBlockedTables` 按表名阻止 AI 读取，支持 `schema.table` 形式。
+
+## 设置项
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `readOnly` | `true` | AI 工具只执行查询 |
+| `allowWrite` | `false` | 允许 AI 执行写语句 |
+| `allowDdl` | `false` | 允许 AI 执行 DDL |
+| `safeMode` | `true` | 页面写操作与结构变更前二次确认 |
+| `autoSaveQueries` | `false` | 运行前自动收藏 SQL，相同内容不重复保存 |
+| `autoUppercaseKeywords` | `false` | 输入过程中自动大写 SQL 关键字 |
+| `maxRows` | `1000` | 查询结果行数上限 |
+| `defaultRowsPerPage` | `100` | 结果表格每页行数，最小 10 |
+| `redisScanCount` | `100` | Redis 浏览键时每批 `SCAN` 数量 |
+| `redisMaxValuePreview` | `512` | Redis 字符串值预览字节数 |
+| `clickhouseStringMaxBytes` | `512` | ClickHouse 字符串列预览字节数 |
+| `mcpAllowedConnections` | `[]` | AI 可用连接，按 id 或名称匹配；留空表示全部 |
+| `mcpBlockedTables` | `[]` | AI 禁用表，支持 `schema.table` |
 
 ## 与旧 sqlens MCP 的取舍
 
@@ -75,6 +112,9 @@ npm run dev
 - SQLite 使用 `sql.js`（WASM），适合查询与小规模写入；超大文件不适合常驻内存。
 - 文件型连接（SQLite）不支持切换数据库。
 - MySQL 与 ClickHouse 没有独立 schema 层，`list_schemas` 返回空数组，表列表直接使用数据库名。
+- 暂未实现 ER 图与结果图表、仪表盘。
+- 整表导出支持 CSV、JSON 与 SQL；页面按整表读取后生成文件，超大表受浏览器内存限制。
+- 数据导入支持 CSV 与 JSON，按每批 100 行提交；单批上限 500 行。
 - 页面服务只监听 `127.0.0.1`；magpie 远程访问时需要端口转发或使用桌面窗口。
 
 ## 开发

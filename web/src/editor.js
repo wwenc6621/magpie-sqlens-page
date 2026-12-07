@@ -22,6 +22,81 @@ const DIALECTS = {
   sqlite: SQLite,
 };
 
+/** SQL 关键字集合，用于输入时自动转大写。 */
+const SQL_KEYWORDS = new Set([
+  "select", "from", "where", "and", "or", "not", "null", "is", "in", "like",
+  "between", "exists", "as", "on", "join", "left", "right", "inner", "outer",
+  "full", "cross", "group", "by", "order", "having", "limit", "offset", "union",
+  "all", "distinct", "insert", "into", "values", "update", "set", "delete",
+  "create", "table", "view", "index", "drop", "alter", "truncate", "replace",
+  "merge", "case", "when", "then", "else", "end", "asc", "desc", "with",
+  "primary", "key", "foreign", "references", "default", "unique", "check",
+  "constraint", "add", "column", "if", "begin", "commit", "rollback", "grant",
+  "revoke", "explain", "analyze", "using", "natural", "lateral", "over",
+  "partition", "window", "fetch", "next", "rows", "only", "returning",
+]);
+
+/**
+ * 判断某个位置是否位于字符串或注释内部。
+ *
+ * 关键字大写只处理真实 SQL 文本，避免改动字符串常量与注释内容。
+ */
+function insideLiteral(text, position) {
+  let quote = "";
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = 0; index < position; index += 1) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (lineComment) {
+      if (char === "\n") { lineComment = false; }
+      continue;
+    }
+    if (blockComment) {
+      if (char === "*" && next === "/") { blockComment = false; index += 1; }
+      continue;
+    }
+    if (quote) {
+      if (char === "\\" && quote !== "]") { index += 1; continue; }
+      if (quote === "]" && char === "]") {
+        if (next === "]") { index += 1; continue; }
+        quote = "";
+        continue;
+      }
+      if (quote !== "]" && char === quote) {
+        if (next === quote) { index += 1; continue; }
+        quote = "";
+      }
+      continue;
+    }
+    if (char === "-" && next === "-") { lineComment = true; index += 1; continue; }
+    if (char === "/" && next === "*") { blockComment = true; index += 1; continue; }
+    if (char === "'" || char === '"' || char === "`") { quote = char; continue; }
+    if (char === "[") { quote = "]"; }
+  }
+  return Boolean(quote || lineComment || blockComment);
+}
+
+/**
+ * 把光标前刚输入完成的关键字转成大写。
+ *
+ * 仅在输入空格、制表符、换行、括号或逗号后触发，按单词边界回看，
+ * 命中关键字且不在字符串或注释内时替换，保持其它字符不变。
+ */
+function uppercaseBeforeCursor(state) {
+  const cursor = state.selection.main.head;
+  const text = state.doc.toString();
+  if (insideLiteral(text, cursor)) { return null; }
+  const match = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(text.slice(0, cursor));
+  if (!match) { return null; }
+  const word = match[1];
+  if (!SQL_KEYWORDS.has(word.toLowerCase())) { return null; }
+  const upper = word.toUpperCase();
+  if (upper === word) { return null; }
+  const from = cursor - word.length;
+  return { from, to: cursor, insert: upper };
+}
+
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--accent)", fontWeight: "600" },
   { tag: [tags.string, tags.special(tags.string)], color: "var(--green)" },
@@ -113,6 +188,26 @@ function formatSql(input) {
 export function createEditor(options) {
   const dialect = new Compartment();
   let changeTimer = 0;
+  let uppercaseEnabled = false;
+
+  /**
+   * 输入触发的大写转换。
+   *
+   * 只处理刚输入的空格、换行、括号或逗号，避免每次按键都扫描全文；
+   * 转换结果作为独立事务提交，保留撤销栈。
+   */
+  const uppercaseFilter = EditorState.transactionFilter.of(tr => {
+    if (!uppercaseEnabled || !tr.docChanged || !tr.isUserEvent("input.type")) {
+      return tr;
+    }
+    const inserted = tr.changes.iterChanges((_fromA, _toA, _fromB, toB, text) => text.toString());
+    const last = inserted[inserted.length - 1] || "";
+    if (!/[\s(),;]$/.test(last)) { return tr; }
+    const next = tr.state;
+    const change = uppercaseBeforeCursor(next);
+    if (!change) { return tr; }
+    return [tr, { changes: change, sequential: true }];
+  });
 
   const updateListener = EditorView.updateListener.of(update => {
     if (update.docChanged) {
@@ -153,6 +248,7 @@ export function createEditor(options) {
         dialect.of(sql({ dialect: StandardSQL })),
         baseTheme,
         syntaxHighlighting(highlight),
+        uppercaseFilter,
         updateListener,
         runKey,
         EditorView.lineWrapping,
@@ -196,6 +292,11 @@ export function createEditor(options) {
     view.dispatch({ effects: dialect.reconfigure(sql({ dialect: selected })) });
   }
 
+  /** 开关输入时自动大写 SQL 关键字。 */
+  function setAutoUppercase(enabled) {
+    uppercaseEnabled = Boolean(enabled);
+  }
+
   /** 整理当前 SQL 的缩进与关键字。 */
   function format() {
     const next = formatSql(getValue());
@@ -225,6 +326,7 @@ export function createEditor(options) {
     setValue,
     insert,
     setDialect,
+    setAutoUppercase,
     format,
     getSelection,
     getStatementAtCursor,

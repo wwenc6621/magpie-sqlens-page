@@ -528,10 +528,16 @@ export class RedisDriver extends BaseDriver {
     if (n > 0) { this.overrideScanCount = n; }
   }
 
+  /** 设置值预览的最大字节数；页面设置保存后立即生效。 */
+  setMaxValuePreview(n: number): void {
+    if (Number.isFinite(n) && n >= 0) { this.overrideMaxValuePreview = n; }
+  }
+
   private overrideScanCount?: number;
+  private overrideMaxValuePreview?: number;
 
   private previewBytes(): number {
-    return vscode_Setting('redis.maxValuePreview', 512);
+    return this.overrideMaxValuePreview ?? vscode_Setting('redis.maxValuePreview', 512);
   }
 
   private truncate(v: string): string {

@@ -24,6 +24,8 @@ function createContext(options = {}) {
     maxRows: 100,
     timeoutMs: 5_000,
     maskSensitiveColumns: true,
+    mcpAllowedConnections: [],
+    mcpBlockedTables: [],
     ...(options.settings || {}),
   };
   const calls = {
@@ -75,6 +77,7 @@ function createContext(options = {}) {
   };
   const connections = {
     list: () => [{ id: "c1", name: "demo", type: "sqlite", database }],
+    getActiveId: () => "c1",
     listDatabases: async id => {
       calls.databases.push(id);
       return [{ name: "demo.db" }];
@@ -378,4 +381,37 @@ test("createTools 将 HTTP 错误转换为异常", async () => {
   } finally {
     await endpoint.close();
   }
+});
+
+/** MCP 白名单应同时过滤连接列表与拒绝越权连接。 */
+test("mcpAllowedConnections 过滤连接并拒绝越权访问", async () => {
+  const { executeTool } = await importTs("daemon/src/tools.ts");
+  const { ctx } = createContext({ settings: { mcpAllowedConnections: ["demo"] } });
+
+  const listed = await executeTool("list_connections", {}, ctx);
+  assert.deepEqual(listed.connections.map(item => item.id), ["c1"]);
+
+  await assert.rejects(
+    () => executeTool("list_tables", { connectionId: "other" }, ctx),
+    /not allowed by mcpAllowedConnections/,
+  );
+});
+
+/** 表黑名单应从结构列表隐藏，并阻止查询显式引用。 */
+test("mcpBlockedTables 过滤表并阻止查询访问", async () => {
+  const { executeTool } = await importTs("daemon/src/tools.ts");
+  const { ctx, calls } = createContext({ settings: { mcpBlockedTables: ["main.users"] } });
+
+  const listed = await executeTool("list_tables", { connectionId: "c1" }, ctx);
+  assert.deepEqual(listed.tables, []);
+
+  await assert.rejects(
+    () => executeTool("describe_table", { connectionId: "c1", table: "users" }, ctx),
+    /not allowed by mcpBlockedTables/,
+  );
+  await assert.rejects(
+    () => executeTool("run_query", { connectionId: "c1", sql: "select * from main.users" }, ctx),
+    /not allowed by mcpBlockedTables/,
+  );
+  assert.equal(calls.run, null);
 });

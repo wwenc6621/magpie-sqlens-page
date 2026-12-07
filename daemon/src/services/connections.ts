@@ -4,6 +4,7 @@ import type { DatabaseDriver } from '../core/drivers';
 import { loadSharedConnections } from '../core/connection/SharedConnectionFile';
 import { SSHTunnelManager, type TunnelInfo } from '../core/connection/SSHTunnelManager';
 import { Logger } from '../core/utils/Logger';
+import type { SettingsService } from './settings';
 
 interface ActiveConnection {
   config: ConnectionConfig;
@@ -36,6 +37,48 @@ export class ConnectionService {
   private tunnels = new SSHTunnelManager();
   private activeId?: string;
   private logger = Logger.getInstance();
+
+  /**
+   * 注入设置服务。
+   *
+   * 连接建立后把 Redis、ClickHouse 的预览参数写入驱动，保存设置时
+   * 再由 applySettings 同步到已打开的连接。
+   */
+  constructor(private readonly settings?: SettingsService) {}
+
+  /**
+   * 把当前设置应用到已打开的驱动。
+   *
+   * 驱动不支持对应参数时跳过，避免不同驱动之间互相影响。
+   */
+  applySettings(): void {
+    const current = this.settings?.get();
+    if (!current) { return; }
+    for (const entry of this.active.values()) {
+      this.applyDriverSettings(entry.driver, current);
+    }
+  }
+
+  /** 按驱动类型写入 Redis 与 ClickHouse 的预览参数。 */
+  private applyDriverSettings(driver: DatabaseDriver, settings: {
+    redisScanCount: number;
+    redisMaxValuePreview: number;
+    clickhouseStringMaxBytes: number;
+  }): void {
+    if (driver.driverType === 'redis') {
+      const redis = driver as unknown as {
+        setScanCount?(value: number): void;
+        setMaxValuePreview?(value: number): void;
+      };
+      redis.setScanCount?.(settings.redisScanCount);
+      redis.setMaxValuePreview?.(settings.redisMaxValuePreview);
+      return;
+    }
+    if (driver.driverType === 'clickhouse') {
+      const clickhouse = driver as unknown as { setStringMaxBytes?(value: number): void };
+      clickhouse.setStringMaxBytes?.(settings.clickhouseStringMaxBytes);
+    }
+  }
 
   /** 读取配置文件中的全部连接，并标记连接状态。 */
   list(): PublicConnection[] {
@@ -73,6 +116,9 @@ export class ConnectionService {
     }
 
     const driver = DriverFactory.createDriver(config.type);
+    if (this.settings) {
+      this.applyDriverSettings(driver, this.settings.get());
+    }
     const runtimeConfig: ConnectionConfig = {
       ...config,
       // 历史配置可能缺少 ssl、ssh 或 options，连接前统一补齐，避免展开 undefined。

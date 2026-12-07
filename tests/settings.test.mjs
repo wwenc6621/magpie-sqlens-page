@@ -31,6 +31,15 @@ test("缺失设置文件时返回安全默认值", async () => {
     maxRows: 1000,
     timeoutMs: 60_000,
     maskSensitiveColumns: true,
+    safeMode: true,
+    autoSaveQueries: false,
+    autoUppercaseKeywords: false,
+    defaultRowsPerPage: 100,
+    mcpAllowedConnections: [],
+    mcpBlockedTables: [],
+    redisScanCount: 100,
+    redisMaxValuePreview: 512,
+    clickhouseStringMaxBytes: 512,
   });
 });
 
@@ -80,4 +89,32 @@ test("配置文件损坏时回退默认值", async () => {
   const saved = settings.save({ maxRows: 200 });
   assert.equal(saved.maxRows, 200);
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), saved);
+});
+
+/** 数组字段应接受字符串数组，并去除空白与空项。 */
+test("数组字段规范化并忽略非字符串项", async () => {
+  const { settings } = await createSettings();
+  const saved = settings.save({
+    mcpAllowedConnections: [" local ", "", 42, "prod"],
+    mcpBlockedTables: "users",
+  });
+
+  assert.deepEqual(saved.mcpAllowedConnections, ["local", "prod"]);
+  assert.deepEqual(saved.mcpBlockedTables, []);
+});
+
+/** 新增数值项低于下限时应回退默认值。 */
+test("新增数值项下限保护", async () => {
+  const { settings } = await createSettings();
+  const saved = settings.save({
+    defaultRowsPerPage: 1,
+    redisScanCount: 0,
+    redisMaxValuePreview: -1,
+    clickhouseStringMaxBytes: -5,
+  });
+
+  assert.equal(saved.defaultRowsPerPage, 100);
+  assert.equal(saved.redisScanCount, 100);
+  assert.equal(saved.redisMaxValuePreview, 512);
+  assert.equal(saved.clickhouseStringMaxBytes, 512);
 });

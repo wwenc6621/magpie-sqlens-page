@@ -15,6 +15,24 @@ export interface SqlensSettings {
   timeoutMs: number;
   /** 工具结果中的敏感列掩码。 */
   maskSensitiveColumns: boolean;
+  /** 执行写语句前是否要求页面二次确认。 */
+  safeMode: boolean;
+  /** 运行前是否自动保存当前 SQL 到收藏目录。 */
+  autoSaveQueries: boolean;
+  /** 输入时是否自动把 SQL 关键字转为大写。 */
+  autoUppercaseKeywords: boolean;
+  /** 结果表默认每页行数。 */
+  defaultRowsPerPage: number;
+  /** AI 允许使用的连接 id 或名称；为空表示全部允许。 */
+  mcpAllowedConnections: string[];
+  /** AI 禁止访问的表名；按名称匹配。 */
+  mcpBlockedTables: string[];
+  /** Redis SCAN 单批扫描数量。 */
+  redisScanCount: number;
+  /** Redis 值预览的最大字节数。 */
+  redisMaxValuePreview: number;
+  /** ClickHouse 字符串预览的最大字节数。 */
+  clickhouseStringMaxBytes: number;
 }
 
 const DEFAULTS: SqlensSettings = {
@@ -24,6 +42,15 @@ const DEFAULTS: SqlensSettings = {
   maxRows: 1000,
   timeoutMs: 60_000,
   maskSensitiveColumns: true,
+  safeMode: true,
+  autoSaveQueries: false,
+  autoUppercaseKeywords: false,
+  defaultRowsPerPage: 100,
+  mcpAllowedConnections: [],
+  mcpBlockedTables: [],
+  redisScanCount: 100,
+  redisMaxValuePreview: 512,
+  clickhouseStringMaxBytes: 512,
 };
 
 /**
@@ -53,6 +80,15 @@ export class SettingsService {
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Record<string, unknown>;
       for (const key of Object.keys(DEFAULTS) as (keyof SqlensSettings)[]) {
         const value = raw[key];
+        if (Array.isArray(DEFAULTS[key])) {
+          if (Array.isArray(value)) {
+            (merged as Record<string, unknown>)[key] = value
+              .filter(item => typeof item === 'string')
+              .map(item => item.trim())
+              .filter(Boolean);
+          }
+          continue;
+        }
         if (typeof value === typeof DEFAULTS[key]) {
           (merged as Record<string, unknown>)[key] = value;
         }
@@ -73,6 +109,15 @@ export class SettingsService {
     const next = this.get();
     for (const key of Object.keys(DEFAULTS) as (keyof SqlensSettings)[]) {
       const value = patch[key];
+      if (Array.isArray(DEFAULTS[key])) {
+        if (Array.isArray(value)) {
+          (next as unknown as Record<string, unknown>)[key] = value
+            .filter(item => typeof item === 'string')
+            .map(item => item.trim())
+            .filter(Boolean);
+        }
+        continue;
+      }
       if (value !== undefined && typeof value === typeof DEFAULTS[key]) {
         (next as unknown as Record<string, unknown>)[key] = value;
       }
@@ -82,6 +127,18 @@ export class SettingsService {
     }
     if (!Number.isFinite(next.timeoutMs) || next.timeoutMs < 1000) {
       next.timeoutMs = DEFAULTS.timeoutMs;
+    }
+    if (!Number.isFinite(next.defaultRowsPerPage) || next.defaultRowsPerPage < 10) {
+      next.defaultRowsPerPage = DEFAULTS.defaultRowsPerPage;
+    }
+    if (!Number.isFinite(next.redisScanCount) || next.redisScanCount < 1) {
+      next.redisScanCount = DEFAULTS.redisScanCount;
+    }
+    if (!Number.isFinite(next.redisMaxValuePreview) || next.redisMaxValuePreview < 0) {
+      next.redisMaxValuePreview = DEFAULTS.redisMaxValuePreview;
+    }
+    if (!Number.isFinite(next.clickhouseStringMaxBytes) || next.clickhouseStringMaxBytes < 0) {
+      next.clickhouseStringMaxBytes = DEFAULTS.clickhouseStringMaxBytes;
     }
     mkdirSync(dirname(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.tmp`;
