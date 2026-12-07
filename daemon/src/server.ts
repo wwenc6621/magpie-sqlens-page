@@ -7,8 +7,10 @@ import { SettingsService } from './services/settings';
 import { SavedQueryService, type SavedQuery } from './services/savedQueries';
 import { HistoryService } from './services/history';
 import { GridService } from './services/grid';
+import { ConnectionTransferService } from './services/connectionTransfer';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
+import { loadSharedConnections, saveSharedConnections } from './core/connection/SharedConnectionFile';
 
 const HOST = '127.0.0.1';
 const MAX_BODY = 1.5 * 1024 * 1024;
@@ -24,6 +26,10 @@ const settings = new SettingsService();
 const savedQueries = new SavedQueryService();
 const history = new HistoryService();
 const grid = new GridService(connections);
+const connectionTransfer = new ConnectionTransferService({
+  load: loadSharedConnections,
+  save: saveSharedConnections,
+});
 const logger = Logger.getInstance();
 
 /** 读取并解析 JSON 请求体，超过上限时拒绝。 */
@@ -104,6 +110,39 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
+  if (method === 'GET' && path === '/connections/export') {
+    const ids = (url.searchParams.get('ids') || '')
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean);
+    const includePasswords = url.searchParams.get('includePasswords') === 'true';
+    sendJson(res, 200, connectionTransfer.exportConnections(ids, includePasswords));
+    return;
+  }
+
+  if (method === 'POST' && path === '/connections/import/preview') {
+    const body = await readJson(req);
+    sendJson(res, 200, connectionTransfer.previewImport(String(body.text ?? '')));
+    return;
+  }
+
+  if (method === 'POST' && path === '/connections/import') {
+    const body = await readJson(req);
+    const picks = Array.isArray(body.picks)
+      ? body.picks
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map(item => ({
+          index: Number(item.index),
+          name: typeof item.name === 'string' ? item.name : undefined,
+          group: typeof item.group === 'string' ? item.group : undefined,
+        }))
+        .filter(item => Number.isInteger(item.index) && item.index >= 0)
+      : [];
+    const count = connectionTransfer.commitImport(String(body.text ?? ''), picks);
+    sendJson(res, 200, { count });
+    return;
+  }
+
   const connectionIdMatch = /^\/connections\/([^/]+)$/.exec(path);
   if (connectionIdMatch) {
     const id = decodeURIComponent(connectionIdMatch[1]);
@@ -122,6 +161,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       sendJson(res, 200, { ok: true });
       return;
     }
+  }
+
+  const connectionUriMatch = /^\/connections\/([^/]+)\/uri$/.exec(path);
+  if (method === 'GET' && connectionUriMatch) {
+    const id = decodeURIComponent(connectionUriMatch[1]);
+    const uri = connectionTransfer.connectionUri(
+      id,
+      url.searchParams.get('includePassword') === 'true',
+      url.searchParams.get('includeSsh') === 'true',
+    );
+    sendJson(res, 200, { uri });
+    return;
   }
 
   if (method === 'GET' && path === '/saved-queries') {

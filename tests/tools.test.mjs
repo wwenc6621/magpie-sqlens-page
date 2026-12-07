@@ -34,12 +34,15 @@ function createContext(options = {}) {
     primaryKeys: [],
     indexes: [],
     run: null,
+    useDatabase: [],
+    queries: [],
+    explained: [],
   };
   const driver = {
     driverType,
     getTables: async schema => {
       calls.tables.push(schema);
-      return [{ name: "users" }, { name: "orders" }];
+      return [{ name: "users", rowCount: 42 }, { name: "orders" }];
     },
     getColumns: async (table, schema) => {
       calls.columns.push([table, schema]);
@@ -54,6 +57,20 @@ function createContext(options = {}) {
     getIndexes: async (table, schema) => {
       calls.indexes.push([table, schema]);
       return [{ name: "idx_users_id" }];
+    },
+    getCurrentDatabase: async () => database,
+    escapeIdentifier: name => `"${name}"`,
+    query: async sql => {
+      calls.queries.push(sql);
+      return { columns: [{ name: "count" }], rows: [[7]] };
+    },
+    explainQuery: async sql => {
+      calls.explained.push(sql);
+      return { columns: [{ name: "plan" }], rows: [["SCAN users"]] };
+    },
+    explainSearch: async (index, body) => {
+      calls.explained.push([index, body]);
+      return { columns: [{ name: "profile" }], rows: [["{}"]] };
     },
   };
   const connections = {
@@ -70,6 +87,10 @@ function createContext(options = {}) {
       calls.tables.push([id, schema]);
       return [{ name: "users", schema: schema || "main" }];
     },
+    useDatabase: async (id, databaseName) => {
+      calls.useDatabase.push([id, databaseName]);
+      return { connectionId: "c1", database: databaseName };
+    },
     getDriver: () => ({
       id: "c1",
       config: { id: "c1", database },
@@ -85,7 +106,7 @@ function createContext(options = {}) {
   return { ctx: { connections, queries, settings: { get: () => settings } }, calls, settings };
 }
 
-/** 工具定义应包含 8 个唯一名称，并说明 schema 与数据库的区别。 */
+/** 工具定义应包含 11 个唯一名称，并说明 schema 与数据库的区别。 */
 test("工具定义完整且参数语义明确", async () => {
   const { toolDefinitions } = await importTs("daemon/src/tools.ts");
   const daemonTools = toolDefinitions();
@@ -93,10 +114,13 @@ test("工具定义完整且参数语义明确", async () => {
   assert.deepEqual(names, [
     "list_connections",
     "list_databases",
+    "use_database",
     "list_schemas",
     "list_tables",
     "describe_table",
+    "explain_query",
     "search_schema",
+    "table_stats",
     "run_query",
     "write_query",
   ]);
@@ -110,6 +134,89 @@ test("工具定义完整且参数语义明确", async () => {
 
   const daemonListTables = daemonTools.find(tool => tool.name === "list_tables");
   assert.match(daemonListTables.parameters.properties.schema.description, /not the database file name/);
+});
+
+/** use_database 应切换连接上的当前库，并返回连接名称。 */
+test("use_database 切换当前数据库", async () => {
+  const { executeTool } = await importTs("daemon/src/tools.ts");
+  const { ctx, calls } = createContext();
+
+  const result = await executeTool("use_database", { connectionId: "c1", database: "analytics" }, ctx);
+  assert.deepEqual(calls.useDatabase[0], ["c1", "analytics"]);
+  assert.deepEqual(result, {
+    connectionId: "c1",
+    connectionName: "demo",
+    database: "/tmp/demo.db",
+  });
+
+  await assert.rejects(
+    () => executeTool("use_database", { connectionId: "c1", database: " " }, ctx),
+    /database is required/,
+  );
+});
+
+/** explain_query 应按驱动类型选择 EXPLAIN 语法，并拒绝写语句。 */
+test("explain_query 按驱动类型生成执行计划", async () => {
+  const { executeTool } = await importTs("daemon/src/tools.ts");
+
+  const sqlite = createContext({ driverType: "sqlite" });
+  await executeTool("explain_query", { connectionId: "c1", sql: "select * from users" }, sqlite.ctx);
+  assert.equal(sqlite.calls.queries[0], "EXPLAIN QUERY PLAN select * from users");
+
+  const mysql = createContext({ driverType: "mysql" });
+  await executeTool("explain_query", { connectionId: "c1", sql: "select * from users" }, mysql.ctx);
+  assert.equal(mysql.calls.queries[0], "EXPLAIN select * from users");
+
+  const mssql = createContext({ driverType: "mssql" });
+  const plan = await executeTool("explain_query", { connectionId: "c1", sql: "select * from users" }, mssql.ctx);
+  assert.equal(mssql.calls.explained[0], "select * from users");
+  assert.equal(plan.plan, "SCAN users");
+
+  const mongo = createContext({ driverType: "mongodb" });
+  const mongoPlan = await executeTool(
+    "explain_query",
+    { connectionId: "c1", sql: 'db.users.find({})' },
+    mongo.ctx,
+  );
+  assert.equal(mongoPlan.plan, "SCAN users");
+  assert.match(mongoPlan.note, /aggregate/);
+
+  const es = createContext({ driverType: "elasticsearch" });
+  const esPlan = await executeTool(
+    "explain_query",
+    { connectionId: "c1", sql: 'GET /users/_search\n{"query":{"match_all":{}}}' },
+    es.ctx,
+  );
+  assert.deepEqual(es.calls.explained[0][0], "users");
+  assert.deepEqual(esPlan.columns, ["profile"]);
+
+  await assert.rejects(
+    () => executeTool("explain_query", { connectionId: "c1", sql: "delete from users" }, sqlite.ctx),
+    /Read-only mode/,
+  );
+});
+
+/** table_stats 优先使用表元数据，缺失时回退到 COUNT(*)。 */
+test("table_stats 返回行数与索引信息", async () => {
+  const { executeTool } = await importTs("daemon/src/tools.ts");
+  const { ctx, calls } = createContext();
+
+  const known = await executeTool("table_stats", { connectionId: "c1", table: "users" }, ctx);
+  assert.equal(known.rowCount, 42);
+  assert.equal(known.indexCount, 1);
+  assert.equal(calls.queries.length, 0);
+
+  const fallback = await executeTool("table_stats", { connectionId: "c1", table: "orders" }, ctx);
+  assert.equal(fallback.rowCount, 7);
+  assert.equal(calls.queries[0], 'SELECT COUNT(*) FROM "orders"');
+
+  const schemaScoped = await executeTool(
+    "table_stats",
+    { connectionId: "c1", table: "orders", schema: "sales" },
+    ctx,
+  );
+  assert.equal(schemaScoped.rowCount, 7);
+  assert.equal(calls.queries[1], 'SELECT COUNT(*) FROM "sales"."orders"');
 });
 
 /** list_* 工具应把连接、库名与 schema 原样传给服务层。 */
@@ -248,7 +355,7 @@ test("createTools 转发请求并携带页面令牌", async () => {
   });
   try {
     const tools = createTools({ port: endpoint.port, token: "page-token" });
-    assert.equal(Object.keys(tools).length, 8);
+    assert.equal(Object.keys(tools).length, 11);
     const result = await tools.list_tables.execute({ schema: "main" }, {});
     assert.deepEqual(result, { ok: true });
     assert.equal(captured.url, "/api/tool/list_tables");

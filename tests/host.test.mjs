@@ -73,7 +73,7 @@ test("startHost 立即返回，页面目录不产生文件", async () => {
     const elapsed = Date.now() - started;
     assert.ok(elapsed < 500, `startHost 不应阻塞，实际 ${elapsed}ms`);
     assert.equal(typeof host.tools, "object");
-    assert.equal(Object.keys(host.tools).length, 8);
+    assert.equal(Object.keys(host.tools).length, 11);
 
     const port = await host.ready;
     assert.ok(Number.isInteger(port) && port > 0);

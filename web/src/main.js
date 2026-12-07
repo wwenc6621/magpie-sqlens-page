@@ -64,6 +64,9 @@ const PATHS = {
   history: '<path d="M4 10a6 6 0 1 0 1.8-4.3"/><path d="M4 4.5V9h4.5"/><path d="M10 7v3.4l2.4 1.5"/>',
   more: '<circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/>',
   file: '<path d="M6 3.5h5.2L14.5 7v9.5H6z"/><path d="M11.2 3.5V7h3.3"/>',
+  upload: '<path d="M10 13.5v-9M6.2 8L10 4.2 13.8 8"/><path d="M4 16.5h12"/>',
+  folder: '<path d="M3.5 6.2h5l1.5 1.8h6.5v7.3H3.5z"/>',
+  link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>',
 };
 
 /** 生成内联图标；filled 为 true 时使用填充。 */
@@ -111,6 +114,9 @@ function debounce(fn, delay) {
 
 /* ── 全局状态 ─────────────────────────────────────────────── */
 
+/** 空分组持久化键，与 VS Code 扩展的 globalState 键名保持一致。 */
+const CONNECTION_GROUPS_KEY = "sqlens.connectionGroups";
+
 const state = {
   connections: [],
   activeId: "",
@@ -126,6 +132,7 @@ const state = {
   savedLoading: false,
   groupCollapsed: new Set(),
   knownGroups: new Set(),
+  declaredGroups: new Set(loadDeclaredGroups()),
   lastActiveGroup: "",
   sectionCollapsed: new Set(),
   schemaLoading: new Set(),
@@ -251,6 +258,33 @@ function connectionGroupName(item) {
 }
 
 /**
+ * 读取页面声明的分组名称。
+ *
+ * 空分组没有连接可供聚合，只能单独保存；读取失败时返回空数组，
+ * 不影响连接列表正常渲染。
+ */
+function loadDeclaredGroups() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CONNECTION_GROUPS_KEY) || "[]");
+    if (!Array.isArray(parsed)) { return []; }
+    return parsed
+      .filter(name => typeof name === "string" && name.trim())
+      .map(name => name.trim());
+  } catch {
+    return [];
+  }
+}
+
+/** 保存页面声明的分组名称。 */
+function saveDeclaredGroups(groups) {
+  try {
+    localStorage.setItem(CONNECTION_GROUPS_KEY, JSON.stringify([...groups]));
+  } catch {
+    // 存储不可用时分组只在本次会话内有效。
+  }
+}
+
+/**
  * 同步连接分组折叠状态。
  *
  * 首次加载时只展开当前活动连接所在分组，其余分组默认折叠；后续刷新
@@ -260,8 +294,11 @@ function syncConnectionGroups() {
   const active = activeConnection();
   const activeGroup = active ? connectionGroupName(active) : "";
   let firstLoad = state.knownGroups.size === 0;
+  const groups = new Set(state.declaredGroups);
   for (const item of state.connections) {
-    const group = connectionGroupName(item);
+    groups.add(connectionGroupName(item));
+  }
+  for (const group of groups) {
     if (state.knownGroups.has(group)) { continue; }
     state.knownGroups.add(group);
     if (firstLoad && group !== activeGroup) {
@@ -294,13 +331,20 @@ function renderConnectionsSection(conn) {
   const filtered = state.connections.filter(item =>
     matchesFilter(`${item.name} ${item.type} ${connectionGroupName(item)}`));
   const groups = new Map();
+  for (const group of state.declaredGroups) {
+    groups.set(group, []);
+  }
   for (const item of filtered) {
     const name = connectionGroupName(item);
     if (!groups.has(name)) { groups.set(name, []); }
     groups.get(name).push(item);
   }
 
-  const rows = [...groups.entries()].map(([group, items]) => {
+  // 有筛选时隐藏未命中的空分组，避免结果里混入无关目录。
+  const entries = [...groups.entries()].filter(([group, items]) =>
+    items.length > 0 || !state.filter || group.toLowerCase().includes(state.filter));
+
+  const rows = entries.map(([group, items]) => {
     const collapsed = state.groupCollapsed.has(group);
     const groupRows = items.map(item => {
       const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
@@ -313,6 +357,9 @@ function renderConnectionsSection(conn) {
           <span class="row-actions">
             <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="编辑连接">
               ${icon("edit")}
+            </button>
+            <button class="ibtn" type="button" data-action="copy-connection-uri" data-id="${esc(item.id)}" title="复制连接 URI">
+              ${icon("link")}
             </button>
             <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="删除连接">
               ${icon("trash")}
@@ -345,6 +392,9 @@ function renderConnectionsSection(conn) {
           <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>连接<span class="sec-count">${state.connections.length}</span>
         </button>
         <div class="sec-actions">
+          <button class="ibtn" type="button" data-action="import-connections" title="导入连接">${icon("upload")}</button>
+          <button class="ibtn" type="button" data-action="export-connections" title="导出连接">${icon("download")}</button>
+          <button class="ibtn" type="button" data-action="add-group" title="新建分组">${icon("folder")}</button>
           <button class="ibtn" type="button" data-action="add-connection" title="新增连接">${icon("plus")}</button>
           <button class="ibtn" type="button" data-action="refresh-connections" title="刷新连接">${icon("refresh")}</button>
         </div>
@@ -889,6 +939,392 @@ function deleteConnection(id) {
   });
 }
 
+/**
+ * 新建连接分组。
+ *
+ * 空分组没有连接可供聚合，需单独写入页面存储；名称与已有分组重复时
+ * 直接展开该分组，不重复创建。
+ */
+function createConnectionGroup() {
+  openPrompt({
+    title: "新建分组",
+    label: "分组名称",
+    placeholder: "例如：生产环境",
+    confirmText: "创建",
+    onConfirm: async name => {
+      if (state.declaredGroups.has(name)) {
+        toast("分组已存在", "err");
+        return;
+      }
+      const groups = new Set(state.declaredGroups);
+      groups.add(name);
+      state.declaredGroups = groups;
+      saveDeclaredGroups(groups);
+      state.knownGroups.add(name);
+      state.groupCollapsed.delete(name);
+      closeModal();
+      renderRail();
+      toast(`已创建分组「${name}」`, "ok");
+    },
+  });
+}
+
+/** 生成导入预览条目中的一行。 */
+function importPreviewRow(item, selected, edit) {
+  const name = edit?.name ?? item.name;
+  const group = edit?.group ?? item.group ?? "";
+  const address = item.filepath || [item.host, item.port].filter(value => value != null && value !== "").join(":");
+  const detail = [address, item.username, item.database].filter(Boolean).join(" · ");
+  const warnings = item.issues || [];
+  return `
+    <div class="imp-row ${selected ? "on" : ""}" data-index="${item.index}">
+      <label class="imp-check">
+        <input type="checkbox" data-imp-select="${item.index}" ${selected ? "checked" : ""}>
+      </label>
+      <div class="imp-main">
+        <div class="imp-head">
+          <span class="imp-type">${esc(item.type)}</span>
+          <span class="imp-name">${esc(name)}</span>
+          ${item.hasPassword ? '<span class="imp-badge">含密码</span>' : ""}
+          ${warnings.length ? `<span class="imp-warn" title="${esc(warnings.join("\n"))}">⚠ ${warnings.length}</span>` : ""}
+        </div>
+        ${detail ? `<div class="imp-detail">${esc(detail)}</div>` : ""}
+        ${selected ? `
+          <div class="imp-edit">
+            <label class="imp-field">
+              <span class="field-label">名称</span>
+              <input class="text-input" type="text" data-imp-name="${item.index}" value="${esc(name)}" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="imp-field">
+              <span class="field-label">分组</span>
+              <input class="text-input" type="text" data-imp-group="${item.index}" value="${esc(group)}" placeholder="未分组" autocomplete="off" spellcheck="false">
+            </label>
+          </div>` : ""}
+        ${selected && warnings.length ? `<div class="imp-issues">${esc(warnings.join(" · "))}</div>` : ""}
+      </div>
+    </div>`;
+}
+
+/**
+ * 打开连接导入弹窗。
+ *
+ * 支持粘贴文本或选择本地文件；解析后展示脱敏预览，允许逐条勾选、
+ * 修改名称与分组，确认后由 daemon 统一写入共享连接文件。
+ */
+function openImportConnections() {
+  let step = "source";
+  let text = "";
+  let preview = null;
+  let selected = new Set();
+  let edits = {};
+  let defaultGroup = "";
+  let busy = false;
+
+  /** 按当前步骤重绘弹窗内容。 */
+  const render = () => {
+    dom.modal.classList.add("import-modal");
+    if (step === "preview" && preview) {
+      const warningCount = preview.items.reduce((sum, item) => sum + (item.issues?.length || 0), 0);
+      const rows = preview.items.map(item =>
+        importPreviewRow(item, selected.has(item.index), edits[item.index])).join("");
+      dom.modal.innerHTML = `
+        <div class="modal-head">导入连接
+          <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+        </div>
+        <div class="modal-body">
+          <div class="imp-meta">
+            <span>来源：${esc(preview.formatLabel || preview.format)} · 共 ${preview.items.length} 条</span>
+            ${warningCount ? `<span class="imp-warn">⚠ ${warningCount} 条警告</span>` : ""}
+          </div>
+          <div class="imp-list">${rows || '<div class="sec-empty">没有可导入的连接</div>'}</div>
+          ${preview.droppedIssues?.length ? `
+            <div class="imp-dropped">
+              <div class="imp-dropped-title">已忽略 ${preview.droppedIssues.length} 条记录</div>
+              ${preview.droppedIssues.map(issue => `<div>${esc(issue)}</div>`).join("")}
+            </div>` : ""}
+        </div>
+        <div class="modal-foot">
+          <span class="imp-summary">已选 ${selected.size} / ${preview.items.length}</span>
+          <button class="btn ghost" type="button" id="impBack">上一步</button>
+          <button class="btn primary" type="button" id="impCommit" ${selected.size ? "" : "disabled"}>导入 ${selected.size} 条</button>
+        </div>`;
+      dom.modal.querySelector("#impBack").addEventListener("click", () => {
+        step = "source";
+        render();
+      });
+      dom.modal.querySelector("#impCommit").addEventListener("click", () => { void commit(); });
+      for (const input of dom.modal.querySelectorAll("[data-imp-select]")) {
+        input.addEventListener("change", event => {
+          const index = Number(event.target.dataset.impSelect);
+          if (event.target.checked) { selected.add(index); } else { selected.delete(index); }
+          render();
+        });
+      }
+      for (const input of dom.modal.querySelectorAll("[data-imp-name], [data-imp-group]")) {
+        input.addEventListener("input", event => {
+          const isName = event.target.dataset.impName !== undefined;
+          const index = Number(isName ? event.target.dataset.impName : event.target.dataset.impGroup);
+          if (!Number.isInteger(index) || index < 0) { return; }
+          const item = preview.items.find(entry => entry.index === index);
+          const current = edits[index] || { name: item?.name ?? "", group: item?.group ?? "" };
+          edits[index] = isName
+            ? { ...current, name: event.target.value }
+            : { ...current, group: event.target.value };
+        });
+      }
+      return;
+    }
+
+    dom.modal.innerHTML = `
+      <div class="modal-head">导入连接
+        <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">支持 sqlens JSON、连接 URI、CSV / TSV、.env、Spring 配置以及 DBeaver、DataGrip、Navicat、TablePlus 导出文件。</p>
+        <label class="imp-file">
+          <input type="file" id="impFile" accept=".json,.csv,.tsv,.txt,.env,.ncx,.yml,.yaml,.properties">
+          <span class="btn sm">${icon("upload")}选择文件</span>
+          <span class="imp-file-name">${text ? "已读取内容，可在下方核对" : "未选择文件"}</span>
+        </label>
+        <label class="prompt-field">
+          <span class="field-label">或粘贴连接内容</span>
+          <textarea class="text-input imp-textarea" id="impText" rows="8" spellcheck="false" placeholder="示例：mysql://user@host:3306/db&#10;或 DATABASE_URL=postgres://host/db">${esc(text)}</textarea>
+        </label>
+        <label class="prompt-field">
+          <span class="field-label">默认分组（可选）</span>
+          <input class="text-input" type="text" id="impGroup" value="${esc(defaultGroup)}" placeholder="留空则沿用文件中的分组" autocomplete="off" spellcheck="false">
+        </label>
+        ${preview?.error ? `<div class="imp-error">${esc(preview.error)}</div>` : ""}
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-close>取消</button>
+        <button class="btn primary" type="button" id="impPreview" ${text.trim() ? "" : "disabled"}>预览</button>
+      </div>`;
+
+    const fileInput = dom.modal.querySelector("#impFile");
+    const textarea = dom.modal.querySelector("#impText");
+    const groupInput = dom.modal.querySelector("#impGroup");
+    const previewButton = dom.modal.querySelector("#impPreview");
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      if (!file) { return; }
+      try {
+        text = await file.text();
+        defaultGroup = defaultGroup || groupFromFilename(file.name);
+        render();
+        toast(`已读取 ${file.name}`, "ok");
+      } catch (error) {
+        toast(error.message || String(error), "err");
+      }
+    });
+    textarea.addEventListener("input", () => {
+      text = textarea.value;
+      previewButton.disabled = !text.trim();
+    });
+    groupInput.addEventListener("input", () => { defaultGroup = groupInput.value; });
+    previewButton.addEventListener("click", () => { void parse(); });
+  };
+
+  /** 读取文件名推导默认分组，失败时返回空字符串。 */
+  const groupFromFilename = name => {
+    const base = String(name || "").replace(/\.[^.]+$/, "").trim();
+    return base && !/^(connections?|export|data)$/i.test(base) ? base : "";
+  };
+
+  /** 调用预览接口，成功后进入预览步骤。 */
+  const parse = async () => {
+    if (busy) { return; }
+    if (!text.trim()) {
+      toast("请先粘贴连接内容或选择文件", "err");
+      return;
+    }
+    busy = true;
+    try {
+      const result = await api("/connections/import/preview", { method: "POST", body: { text } });
+      preview = result;
+      if (result.error) {
+        toast(result.error, "err");
+        render();
+        return;
+      }
+      selected = new Set((result.items || []).map(item => item.index));
+      edits = {};
+      for (const item of result.items || []) {
+        if (defaultGroup) {
+          edits[item.index] = { name: item.name, group: defaultGroup };
+        }
+      }
+      step = "preview";
+      render();
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    } finally {
+      busy = false;
+    }
+  };
+
+  /** 提交勾选条目；成功后刷新连接列表并提示数量。 */
+  const commit = async () => {
+    if (busy || !preview) { return; }
+    const picks = [...selected]
+      .sort((left, right) => left - right)
+      .map(index => {
+        const item = preview.items.find(entry => entry.index === index);
+        const edit = edits[index] || {};
+        return {
+          index,
+          name: String(edit.name ?? item?.name ?? "").trim() || undefined,
+          group: String(edit.group ?? item?.group ?? defaultGroup ?? "").trim() || undefined,
+        };
+      });
+    if (!picks.length) {
+      toast("请至少选择一条连接", "err");
+      return;
+    }
+    busy = true;
+    const button = dom.modal.querySelector("#impCommit");
+    if (button) { button.disabled = true; }
+    try {
+      const result = await api("/connections/import", { method: "POST", body: { text, picks } });
+      closeModal();
+      await loadConnections();
+      toast(`已导入 ${result?.count ?? picks.length} 条连接`, "ok");
+    } catch (error) {
+      toast(error.message || String(error), "err");
+      if (button) { button.disabled = false; }
+    } finally {
+      busy = false;
+    }
+  };
+
+  render();
+  dom.modalScrim.hidden = false;
+}
+
+/**
+ * 打开连接导出弹窗。
+ *
+ * 默认导出全部连接且不包含密码；勾选“包含密码”时先要求二次确认，
+ * 避免明文凭据在无提示的情况下落盘。
+ */
+function openExportConnections() {
+  if (!state.connections.length) {
+    toast("还没有可导出的连接", "err");
+    return;
+  }
+  let selected = new Set(state.connections.map(item => item.id));
+  let includePasswords = false;
+  let confirmingSecrets = false;
+  let busy = false;
+
+  /** 按当前勾选状态重绘导出弹窗。 */
+  const render = () => {
+    const rows = state.connections.map(item => `
+      <label class="exp-row">
+        <input type="checkbox" data-exp-id="${esc(item.id)}" ${selected.has(item.id) ? "checked" : ""}>
+        <span class="imp-type">${esc(item.type)}</span>
+        <span class="imp-name">${esc(item.name)}</span>
+        <span class="exp-group">${esc(connectionGroupName(item))}</span>
+      </label>`).join("");
+    dom.modal.classList.add("import-modal");
+    dom.modal.innerHTML = `
+      <div class="modal-head">导出连接
+        <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">导出为 sqlens JSON，可在其他机器或 VS Code 扩展中导入。</p>
+        <div class="exp-list">${rows}</div>
+        <label class="conn-check exp-secret">
+          <input type="checkbox" id="expPasswords" ${includePasswords ? "checked" : ""}>
+          包含密码与 SSH 凭据（明文保存，请谨慎使用）
+        </label>
+        ${confirmingSecrets ? `
+          <div class="imp-error exp-confirm">
+            <div>导出文件会包含数据库密码与 SSH 凭据，任何拿到文件的人都能读取。</div>
+            <div class="exp-confirm-actions">
+              <button class="btn sm ghost" type="button" id="expSecretCancel">取消</button>
+              <button class="btn sm danger" type="button" id="expSecretOk">确认包含明文密码</button>
+            </div>
+          </div>` : ""}
+      </div>
+      <div class="modal-foot">
+        <span class="imp-summary">已选 ${selected.size} / ${state.connections.length}</span>
+        <button class="btn ghost" type="button" data-close>取消</button>
+        <button class="btn primary" type="button" id="expSubmit" ${selected.size && !confirmingSecrets ? "" : "disabled"}>导出</button>
+      </div>`;
+    dom.modal.querySelector("#expPasswords").addEventListener("change", event => {
+      const input = event.target;
+      if (!input.checked) {
+        includePasswords = false;
+        confirmingSecrets = false;
+        render();
+        return;
+      }
+      input.checked = false;
+      confirmingSecrets = true;
+      render();
+    });
+    dom.modal.querySelector("#expSecretCancel")?.addEventListener("click", () => {
+      confirmingSecrets = false;
+      render();
+    });
+    dom.modal.querySelector("#expSecretOk")?.addEventListener("click", () => {
+      includePasswords = true;
+      confirmingSecrets = false;
+      render();
+      toast("已启用明文凭据导出", "err");
+    });
+    for (const input of dom.modal.querySelectorAll("[data-exp-id]")) {
+      input.addEventListener("change", event => {
+        const id = event.target.dataset.expId;
+        if (event.target.checked) { selected.add(id); } else { selected.delete(id); }
+        render();
+      });
+    }
+    dom.modal.querySelector("#expSubmit").addEventListener("click", () => { void submit(); });
+  };
+
+  /** 调用导出接口并触发浏览器下载。 */
+  const submit = async () => {
+    if (busy || !selected.size) { return; }
+    busy = true;
+    const button = dom.modal.querySelector("#expSubmit");
+    button.disabled = true;
+    try {
+      const ids = [...selected].join(",");
+      const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
+      downloadText(result.filename, result.content, "application/json");
+      closeModal();
+      toast(`已导出 ${result.count} 条连接`, "ok");
+    } catch (error) {
+      toast(error.message || String(error), "err");
+      button.disabled = false;
+    } finally {
+      busy = false;
+    }
+  };
+
+  render();
+  dom.modalScrim.hidden = false;
+}
+
+/**
+ * 复制连接 URI。
+ *
+ * 默认不包含密码，复制结果可直接交给其他客户端或文档使用。
+ */
+async function copyConnectionUri(id) {
+  const conn = state.connections.find(item => item.id === id);
+  if (!conn) { return; }
+  try {
+    const data = await api(`/connections/${encodeURIComponent(id)}/uri`);
+    await navigator.clipboard.writeText(data.uri || "");
+    toast(`已复制「${conn.name}」的 URI`, "ok");
+  } catch (error) {
+    toast(error.message || "复制失败，请检查剪贴板权限", "err");
+  }
+}
+
 /** 连接指定连接并加载数据库结构。 */
 async function connectConnection(id, options = {}) {
   const conn = state.connections.find(item => item.id === id);
@@ -1422,11 +1858,360 @@ function gridRows(set) {
       original: [],
       index: rows.length,
       status: "added",
-      changedCols: [],
+      changedCols: added.data
+        .map((cell, index) => (cell === null || cell === undefined ? -1 : index))
+        .filter(index => index >= 0),
       addedKey: added.key,
     });
   }
   return rows;
+}
+
+/**
+ * 按行号查找当前展示行。
+ *
+ * 行号来自 gridRows 的统一模型：原始行使用结果集下标，新增行紧跟在
+ * 原始行之后。复制、行详情与编辑都通过这里取值，避免读到旧数据。
+ */
+function gridRowByIndex(set, index) {
+  if (!set) { return null; }
+  return gridRows(set).find(item => item.index === Number(index)) || null;
+}
+
+/** 判断当前是否已有未保存的网格变更。 */
+function hasGridChanges() {
+  return state.resultView.edits.size > 0 || state.resultView.addedRows.length > 0;
+}
+
+/**
+ * 保存一次编辑快照，供撤销使用。
+ *
+ * 只复制顶层 Map 与数组；单元格数组在修改时整体替换，不做原地写入，
+ * 因此浅拷贝足以还原到操作前的状态。
+ */
+function pushGridUndo() {
+  state.resultView.undoStack.push({
+    edits: new Map(state.resultView.edits),
+    addedRows: state.resultView.addedRows.map(item => ({ key: item.key, data: item.data.slice() })),
+  });
+  if (state.resultView.undoStack.length > 100) { state.resultView.undoStack.shift(); }
+  state.resultView.redoStack = [];
+}
+
+/** 恢复一份编辑快照；快照为空时返回 false。 */
+function restoreGridSnapshot(snapshot) {
+  if (!snapshot) { return false; }
+  state.resultView.edits = new Map(snapshot.edits);
+  state.resultView.addedRows = snapshot.addedRows.map(item => ({ key: item.key, data: item.data.slice() }));
+  state.resultView.editingCell = null;
+  state.resultView.quickRow = null;
+  return true;
+}
+
+/** 撤销上一次网格编辑。 */
+function undoGridEdit() {
+  if (!state.resultView.undoStack.length) { return; }
+  state.resultView.redoStack.push({
+    edits: new Map(state.resultView.edits),
+    addedRows: state.resultView.addedRows.map(item => ({ key: item.key, data: item.data.slice() })),
+  });
+  restoreGridSnapshot(state.resultView.undoStack.pop());
+  renderResultTable();
+}
+
+/** 重做上一次撤销的网格编辑。 */
+function redoGridEdit() {
+  if (!state.resultView.redoStack.length) { return; }
+  state.resultView.undoStack.push({
+    edits: new Map(state.resultView.edits),
+    addedRows: state.resultView.addedRows.map(item => ({ key: item.key, data: item.data.slice() })),
+  });
+  restoreGridSnapshot(state.resultView.redoStack.pop());
+  renderResultTable();
+}
+
+/** 放弃全部未保存的网格编辑。 */
+function discardGridEdits() {
+  if (!hasGridChanges()) { return; }
+  state.resultView.edits = new Map();
+  state.resultView.addedRows = [];
+  state.resultView.undoStack = [];
+  state.resultView.redoStack = [];
+  state.resultView.editingCell = null;
+  state.resultView.quickRow = null;
+  renderResult();
+  toast("已放弃未保存的修改");
+}
+
+/** 按列类型把输入文本转换为可提交的值。 */
+function parseCellInput(text, column) {
+  const raw = String(text ?? "");
+  const type = columnType(column).toLowerCase();
+  const trimmed = raw.trim();
+  if (trimmed.toUpperCase() === "NULL") { return null; }
+  if (/^(bool|bit|boolean)/.test(type)) {
+    if (/^(true|1|t|yes)$/i.test(trimmed)) { return true; }
+    if (/^(false|0|f|no)$/i.test(trimmed)) { return false; }
+    return raw;
+  }
+  if (/^(int|smallint|bigint|tinyint|mediumint|serial|numeric|decimal|real|double|float|money|number)/.test(type)) {
+    const number = Number(trimmed);
+    return trimmed !== "" && Number.isFinite(number) ? number : raw;
+  }
+  if (/(json|jsonb)/.test(type)) {
+    try { return JSON.parse(raw); } catch { return raw; }
+  }
+  return raw;
+}
+
+/**
+ * 判断两个单元格的值是否等价。
+ *
+ * 编辑输入框以文本回显，字符串 "NULL" 与真正的 null 必须区分开，
+ * 因此这里按类型比较，只有对象才退化为 JSON 文本比较。
+ */
+function sameCellValue(left, right) {
+  if (left === right) { return true; }
+  if (left === null || left === undefined || right === null || right === undefined) { return false; }
+  if (typeof left === "object" && typeof right === "object") {
+    try { return JSON.stringify(left) === JSON.stringify(right); } catch { return false; }
+  }
+  return false;
+}
+
+/**
+ * 提交一个单元格的编辑。
+ *
+ * 原始行记录为 modified 并保留原始数据用于生成 WHERE；新增行直接改写
+ * 新增行数据。值与原始值一致时清除该行的修改状态。
+ */
+function commitCellEdit(set, rowIndex, colIndex, value) {
+  const item = gridRowByIndex(set, rowIndex);
+  if (!item) { return; }
+  if (item.status === "added") {
+    const target = state.resultView.addedRows.find(added => added.key === item.addedKey);
+    if (!target) { return; }
+    if (sameCellValue(target.data[colIndex], value)) { return; }
+    pushGridUndo();
+    const data = target.data.slice();
+    data[colIndex] = value;
+    target.data = data;
+    renderResultTable();
+    return;
+  }
+  if (item.status === "deleted") { return; }
+
+  const original = item.original.slice();
+  const previous = rowEditState(rowIndex);
+  const data = (previous ? previous.data : original).slice();
+  if (sameCellValue(data[colIndex], value)) { return; }
+  data[colIndex] = value;
+  const changedCols = data
+    .map((cell, index) => ({ cell, index }))
+    .filter(entry => !sameCellValue(entry.cell, original[entry.index]))
+    .map(entry => entry.index);
+
+  pushGridUndo();
+  if (!changedCols.length) {
+    state.resultView.edits.delete(rowIndex);
+  } else {
+    state.resultView.edits.set(rowIndex, {
+      status: "modified",
+      data,
+      original,
+      changedCols,
+    });
+  }
+  renderResultTable();
+}
+
+/** 在结果末尾追加一行空数据。 */
+function addGridRow(set) {
+  if (!set) { return; }
+  pushGridUndo();
+  addedRowSeq += 1;
+  state.resultView.addedRows.push({
+    key: `new-${addedRowSeq}`,
+    data: set.columns.map(() => null),
+  });
+  state.resultView.page = Math.max(1, Math.ceil(gridRows(set).length / state.resultView.pageSize));
+  renderResultTable();
+  toast("已新增一行，双击单元格填写数据", "ok");
+}
+
+/**
+ * 进入单元格编辑态。
+ *
+ * 仅在编辑模式下允许，双击单元格或编辑模式下单击单元格都会走到这里。
+ * 同时同步选中状态，便于删除行等操作定位到当前行。
+ */
+function beginCellEdit(rowIndex, colIndex) {
+  if (!state.resultView.editMode) { return; }
+  state.resultView.selected = { row: Number(rowIndex), col: Number(colIndex) };
+  state.resultView.editingCell = { row: Number(rowIndex), col: Number(colIndex) };
+  renderResultTable();
+}
+
+/** 退出单元格编辑态并重绘表格，用于取消编辑或提交完成后的收尾。 */
+function endCellEdit() {
+  state.resultView.editingCell = null;
+  renderResultTable();
+}
+
+/**
+ * 提交当前编辑框的值，并按需把焦点移动到相邻单元格。
+ *
+ * 提交前先清空 editingCell，避免重绘引发的 blur 再次提交同一单元格。
+ */
+function commitEditingCell(set, input, move) {
+  const cell = state.resultView.editingCell;
+  if (!set || !cell || !input) { return; }
+  const rowIndex = Number(input.dataset.row);
+  const colIndex = Number(input.dataset.col);
+  const column = set.columns[colIndex];
+  const value = parseCellInput(input.value, column);
+  state.resultView.editingCell = null;
+  commitCellEdit(set, rowIndex, colIndex, value);
+  if (move) { moveCellEdit(set, rowIndex, colIndex, move); }
+}
+
+/**
+ * 把编辑焦点移动到相邻单元格。
+ *
+ * 列方向在当前可见列之间循环；到达行尾时切换到当前页的下一行，
+ * 到达行首时切换到上一行。
+ */
+function moveCellEdit(set, rowIndex, colIndex, direction) {
+  const columns = visibleColumnIndexes(set);
+  if (!columns.length) { return; }
+  const rows = filteredResultRows(set);
+  const pages = Math.max(1, Math.ceil(rows.length / state.resultView.pageSize));
+  const start = (Math.min(state.resultView.page, pages) - 1) * state.resultView.pageSize;
+  const pageRows = rows.slice(start, start + state.resultView.pageSize);
+  let rowPosition = pageRows.findIndex(item => item.index === Number(rowIndex));
+  if (rowPosition < 0) { rowPosition = 0; }
+  let colPosition = columns.indexOf(Number(colIndex));
+  if (colPosition < 0) { colPosition = 0; }
+
+  let nextCol = colPosition + direction;
+  let nextRow = rowPosition;
+  if (nextCol >= columns.length) { nextCol = 0; nextRow += 1; }
+  if (nextCol < 0) { nextCol = columns.length - 1; nextRow -= 1; }
+  if (nextRow < 0 || nextRow >= pageRows.length) {
+    state.resultView.editingCell = null;
+    renderResultTable();
+    return;
+  }
+
+  state.resultView.selected = { row: pageRows[nextRow].index, col: columns[nextCol] };
+  state.resultView.editingCell = { row: pageRows[nextRow].index, col: columns[nextCol] };
+  renderResultTable();
+}
+
+/** 标记选中行或新增行待删除；再次点击可取消删除标记。 */
+function toggleDeleteGridRow(set, rowIndex) {
+  const item = gridRowByIndex(set, rowIndex);
+  if (!item) { return; }
+  pushGridUndo();
+  if (item.status === "added") {
+    state.resultView.addedRows = state.resultView.addedRows.filter(added => added.key !== item.addedKey);
+  } else if (item.status === "deleted") {
+    state.resultView.edits.delete(item.index);
+  } else {
+    state.resultView.edits.set(item.index, {
+      status: "deleted",
+      data: item.row.slice(),
+      original: item.original.slice(),
+      changedCols: [],
+    });
+  }
+  state.resultView.quickRow = null;
+  renderResultTable();
+}
+
+/** 组装网格保存请求中的行变更。 */
+function gridChanges(set) {
+  const rows = [];
+  for (const edit of state.resultView.edits.values()) {
+    rows.push({
+      status: edit.status,
+      data: edit.data,
+      original: edit.original,
+      changedCols: edit.changedCols || [],
+    });
+  }
+  for (const added of state.resultView.addedRows) {
+    rows.push({ status: "added", data: added.data, original: [], changedCols: [] });
+  }
+  return rows;
+}
+
+/** 构造网格编辑请求体，连接与目标表从当前上下文推导。 */
+function gridRequest(set) {
+  const conn = activeConnection();
+  return {
+    connectionId: conn?.id,
+    table: state.selectedTable?.table,
+    schema: state.selectedTable?.schema,
+    querySql: state.query.sql,
+    columns: set.columns,
+    rows: gridChanges(set),
+  };
+}
+
+/** 预览待保存的变更 SQL，并在弹窗中展示与复制。 */
+async function previewGridChanges() {
+  const set = activeResultSet();
+  if (!set || !hasGridChanges()) { toast("没有需要保存的变更", "err"); return; }
+  try {
+    const data = await api("/grid/preview", { method: "POST", body: gridRequest(set) });
+    const sql = String(data?.sql || "");
+    dom.modal.innerHTML = `
+      <div class="modal-head">变更预览
+        <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      </div>
+      <div class="modal-body"><pre class="sql-preview">${esc(sql || "-- 没有可执行的语句")}</pre></div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-close>关闭</button>
+        <button class="btn" type="button" id="copyPreviewSql">复制 SQL</button>
+      </div>`;
+    dom.modalScrim.hidden = false;
+    dom.modal.querySelector("#copyPreviewSql")?.addEventListener("click", () => {
+      navigator.clipboard.writeText(sql)
+        .then(() => toast("已复制预览 SQL", "ok"))
+        .catch(() => toast("复制失败", "err"));
+    });
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  }
+}
+
+/** 保存网格变更，成功后重新执行原查询刷新结果。 */
+async function saveGridChanges() {
+  const set = activeResultSet();
+  if (!set || !hasGridChanges() || gridSaving) { return; }
+  gridSaving = true;
+  const sql = state.query.sql;
+  try {
+    const data = await api("/grid/apply", { method: "POST", body: gridRequest(set) });
+    const applied = Number(data?.applied) || 0;
+    state.resultView.edits = new Map();
+    state.resultView.addedRows = [];
+    state.resultView.undoStack = [];
+    state.resultView.redoStack = [];
+    state.resultView.editingCell = null;
+    state.resultView.quickRow = null;
+    toast(`已保存 ${fmtNumber(applied)} 处变更`, "ok");
+    if (sql) {
+      await runQuery(sql, { keepEditor: true });
+    } else {
+      renderResult();
+    }
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  } finally {
+    gridSaving = false;
+  }
 }
 
 /** 返回经过关键字筛选、列筛选与多列排序后的行，保留原始行号。 */
@@ -1597,6 +2382,31 @@ function rowRecord(row, set, columns) {
   return record;
 }
 
+/**
+ * 渲染结果编辑工具栏。
+ *
+ * 仅在结果集可编辑且处于表格视图时出现；所有按钮都通过 data-action
+ * 交由结果容器统一处理。
+ */
+function renderGridEditBar(set) {
+  if (!resultEditable(set) || state.resultView.view !== "table") { return ""; }
+  const dirty = hasGridChanges();
+  const selected = state.resultView.selected;
+  return `
+    <div class="grid-edit-bar ${state.resultView.editMode ? "on" : ""}">
+      <button class="result-tool ${state.resultView.editMode ? "on" : ""}" type="button" data-action="toggle-grid-edit" title="开启后可双击单元格编辑">${icon("edit")}编辑模式</button>
+      ${state.resultView.editMode ? `
+        <button class="result-tool" type="button" data-action="add-grid-row" title="在结果末尾新增一行">${icon("plus")}新增行</button>
+        <button class="result-tool" type="button" data-action="delete-grid-row" ${selected ? "" : "disabled"} title="标记选中行待删除">${icon("trash")}删除行</button>
+        <button class="result-tool" type="button" data-action="undo-grid" ${state.resultView.undoStack.length ? "" : "disabled"} title="撤销">撤销</button>
+        <button class="result-tool" type="button" data-action="redo-grid" ${state.resultView.redoStack.length ? "" : "disabled"} title="重做">重做</button>
+        <button class="result-tool" type="button" data-action="preview-grid" ${dirty ? "" : "disabled"} title="预览将要执行的 SQL">预览 SQL</button>
+        <button class="result-tool primary" type="button" data-action="save-grid" ${dirty ? "" : "disabled"} title="保存全部变更">${icon("download")}保存${dirty ? ` (${gridChanges(set).length})` : ""}</button>
+        <button class="result-tool" type="button" data-action="discard-grid" ${dirty ? "" : "disabled"} title="放弃全部未保存修改">放弃</button>
+      ` : ""}
+    </div>`;
+}
+
 /** 渲染结果状态条，集中展示耗时、影响行数与服务端消息。 */
 function renderResultStatus(result, total) {
   const affected = Number(result.affectedRows) > 0
@@ -1674,6 +2484,7 @@ function renderResult() {
           ${state.resultView.menu === "export" ? renderResultMenu(active, "export") : ""}
         </div>
         ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">清空列筛选</button>` : ""}
+        <div class="grid-edit-slot" id="gridEditSlot">${renderGridEditBar(active)}</div>
         <span class="pane-spacer"></span>
         ${renderResultStatus(result, total)}
       </div>`
@@ -1737,19 +2548,25 @@ function renderResultFilterRow(set, columns) {
 /** 渲染表格视图主体。 */
 function renderResultGrid(set, columns, pageRows) {
   const header = renderResultHeader(set, columns);
+  const editing = state.resultView.editMode ? state.resultView.editingCell : null;
   const body = pageRows.map(item => `
-    <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""}">
-      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="打开行详情">${item.index + 1}</td>
+    <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""} ${item.status === "added" ? "row-added" : ""} ${item.status === "modified" ? "row-modified" : ""} ${item.status === "deleted" ? "row-deleted" : ""}">
+      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="${item.status === "added" ? "新增行" : "打开行详情"}">${item.status === "added" ? "+" : item.index + 1}</td>
       ${columns.map(col => {
         const cell = item.row[col];
         const selected = state.resultView.selected?.row === item.index && state.resultView.selected?.col === col;
+        const isEditing = editing && editing.row === item.index && editing.col === col;
+        const dirty = item.status === "added" || (item.changedCols || []).includes(col);
+        if (isEditing) {
+          return `<td class="cell-editing ${dirty ? "cell-dirty" : ""}" data-row="${item.index}" data-col="${col}"><input class="cell-input" type="text" data-action="cell-input" data-row="${item.index}" data-col="${col}" value="${esc(cellText(cell) === "NULL" ? "" : cellText(cell))}" placeholder="NULL" spellcheck="false" autocomplete="off"></td>`;
+        }
         let cls = "";
         let content = esc(cellText(cell));
         if (cell === null || cell === undefined) { cls = "cell-null"; content = "NULL"; }
         else if (typeof cell === "number") { cls = "cell-num"; }
         else if (typeof cell === "boolean") { cls = "cell-bool"; }
         else if (typeof cell === "object") { cls = "cell-json"; }
-        return `<td class="${cls} ${selected ? "sel" : ""}" data-action="select-cell" data-row="${item.index}" data-col="${col}" title="${esc(cellText(cell))}">${content}</td>`;
+        return `<td class="${cls} ${selected ? "sel" : ""} ${dirty ? "cell-dirty" : ""}" data-action="select-cell" data-row="${item.index}" data-col="${col}" title="${esc(cellText(cell))}">${content}</td>`;
       }).join("")}
     </tr>`).join("");
 
@@ -1790,14 +2607,15 @@ function renderQuickView(set) {
   const host = document.getElementById("quickView");
   if (!host) { return; }
   const rowIndex = state.resultView.quickRow;
-  if (rowIndex === null || rowIndex === undefined || !set.rows[rowIndex]) {
+  const item = rowIndex === null || rowIndex === undefined ? null : gridRowByIndex(set, rowIndex);
+  if (!item) {
     host.hidden = true;
     host.innerHTML = "";
     document.querySelector(".result-body")?.classList.remove("with-quick");
     return;
   }
   document.querySelector(".result-body")?.classList.add("with-quick");
-  const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
+  const row = item.row;
   const keyword = state.resultView.quickFilter.trim().toLowerCase();
   const fields = set.columns
     .map((column, index) => ({ column, index, value: row[index] }))
@@ -1806,7 +2624,7 @@ function renderQuickView(set) {
   host.hidden = false;
   host.innerHTML = `
     <div class="quick-head">
-      <b>行 ${rowIndex + 1}</b>
+      <b>${item.status === "added" ? "新增行" : `行 ${rowIndex + 1}`}</b>
       <span class="pane-spacer"></span>
       <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="复制整行 JSON">${icon("copy")}</button>
       <button class="ibtn sm" type="button" data-action="close-quick" title="关闭行详情">${icon("close")}</button>
@@ -1874,6 +2692,18 @@ function renderResultTable() {
     count.textContent = state.resultView.filter
       ? `匹配 ${fmtNumber(total)} 行`
       : `共 ${fmtNumber(total)} 行`;
+  }
+
+  // 编辑状态变化会改变工具栏按钮的可用性，重绘表格后同步刷新。
+  const editSlot = document.getElementById("gridEditSlot");
+  if (editSlot) { editSlot.innerHTML = renderGridEditBar(set); }
+
+  if (state.resultView.editMode && state.resultView.editingCell) {
+    const input = document.querySelector("input[data-action='cell-input']");
+    if (input && document.activeElement !== input) {
+      input.focus();
+      input.select();
+    }
   }
 }
 
@@ -2336,7 +3166,7 @@ async function saveSettings() {
 function closeModal() {
   dom.modalScrim.hidden = true;
   dom.modal.innerHTML = "";
-  dom.modal.classList.remove("conn-modal");
+  dom.modal.classList.remove("conn-modal", "import-modal");
 }
 
 /* ── 编辑器 ───────────────────────────────────────────────── */
@@ -2641,6 +3471,10 @@ function wireRail() {
     if (action === "add-connection") { void openConnectionForm({ mode: "create" }); return; }
     if (action === "edit-connection") { void openConnectionForm({ mode: "edit", id: target.dataset.id }); return; }
     if (action === "delete-connection") { deleteConnection(target.dataset.id); return; }
+    if (action === "import-connections") { openImportConnections(); return; }
+    if (action === "export-connections") { openExportConnections(); return; }
+    if (action === "add-group") { createConnectionGroup(); return; }
+    if (action === "copy-connection-uri") { void copyConnectionUri(target.dataset.id); return; }
     if (action === "refresh-saved-queries") { void loadSavedQueries().then(() => toast("收藏已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
     if (action === "open-saved-query") { void openSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "rename-saved-query") { renameSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
@@ -2776,6 +3610,54 @@ function wireWorkbench() {
       };
       dom.consoleBody.querySelectorAll("td.sel").forEach(cell => cell.classList.remove("sel"));
       target.classList.add("sel");
+      if (state.resultView.editMode) {
+        state.resultView.editingCell = {
+          row: Number(target.dataset.row),
+          col: Number(target.dataset.col),
+        };
+        renderResultTable();
+      }
+      return;
+    }
+    if (action === "toggle-grid-edit") {
+      state.resultView.editMode = !state.resultView.editMode;
+      state.resultView.editingCell = null;
+      if (!state.resultView.editMode && hasGridChanges()) {
+        toast("已退出编辑模式，未保存的修改仍保留", "ok");
+      }
+      renderResultTable();
+      return;
+    }
+    if (action === "add-grid-row") {
+      const set = activeResultSet();
+      if (set) { addGridRow(set); }
+      return;
+    }
+    if (action === "delete-grid-row") {
+      const set = activeResultSet();
+      const selected = state.resultView.selected;
+      if (!set || !selected) { toast("请先选中一行", "err"); return; }
+      toggleDeleteGridRow(set, selected.row);
+      return;
+    }
+    if (action === "undo-grid") {
+      undoGridEdit();
+      return;
+    }
+    if (action === "redo-grid") {
+      redoGridEdit();
+      return;
+    }
+    if (action === "preview-grid") {
+      void previewGridChanges();
+      return;
+    }
+    if (action === "save-grid") {
+      void saveGridChanges();
+      return;
+    }
+    if (action === "discard-grid") {
+      discardGridEdits();
       return;
     }
     if (action === "row-detail") {
@@ -2792,8 +3674,9 @@ function wireWorkbench() {
     if (action === "copy-row-json") {
       const set = activeResultSet();
       const rowIndex = Number(target.dataset.row);
-      if (!set || !set.rows[rowIndex]) { return; }
-      const record = rowRecord(Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]], set, visibleColumnIndexes(set));
+      const item = set ? gridRowByIndex(set, rowIndex) : null;
+      if (!item) { return; }
+      const record = rowRecord(item.row, set, visibleColumnIndexes(set));
       navigator.clipboard.writeText(JSON.stringify(record, null, 2))
         .then(() => toast("已复制行 JSON", "ok"))
         .catch(() => toast("复制失败", "err"));
@@ -2803,9 +3686,9 @@ function wireWorkbench() {
       const set = activeResultSet();
       const rowIndex = Number(target.dataset.row);
       const columnIndex = Number(target.dataset.col);
-      if (!set || !set.rows[rowIndex]) { return; }
-      const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
-      navigator.clipboard.writeText(outputText(row[columnIndex]))
+      const item = set ? gridRowByIndex(set, rowIndex) : null;
+      if (!item) { return; }
+      navigator.clipboard.writeText(outputText(item.row[columnIndex]))
         .then(() => toast("已复制字段值", "ok"))
         .catch(() => toast("复制失败", "err"));
       return;
@@ -2863,6 +3746,48 @@ function wireWorkbench() {
     }
   });
 
+  // 双击单元格进入编辑，仅在编辑模式开启时生效。
+  dom.consoleBody.addEventListener("dblclick", event => {
+    const cell = event.target.closest?.("td[data-action='select-cell']");
+    if (!cell || !state.resultView.editMode) { return; }
+    event.preventDefault();
+    beginCellEdit(cell.dataset.row, cell.dataset.col);
+  });
+
+  // 单元格编辑框：回车提交、Esc 取消、Tab 提交并跳到相邻单元格。
+  dom.consoleBody.addEventListener("keydown", event => {
+    const input = event.target;
+    if (input?.dataset?.action !== "cell-input") { return; }
+    const set = activeResultSet();
+    if (!set) { return; }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commitEditingCell(set, input, 0);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      endCellEdit();
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      commitEditingCell(set, input, event.shiftKey ? -1 : 1);
+    }
+  });
+
+  // 失焦时提交；先清空 editingCell，避免提交触发的重绘再次进入这里。
+  dom.consoleBody.addEventListener("focusout", event => {
+    const input = event.target;
+    if (input?.dataset?.action !== "cell-input") { return; }
+    const cell = state.resultView.editingCell;
+    if (!cell || cell.row !== Number(input.dataset.row) || cell.col !== Number(input.dataset.col)) { return; }
+    const set = activeResultSet();
+    if (!set) { return; }
+    state.resultView.editingCell = null;
+    commitCellEdit(set, cell.row, cell.col, parseCellInput(input.value, set.columns[cell.col]));
+  });
+
   dom.consoleBody.addEventListener("change", event => {
     if (event.target.id === "resultPageSize") {
       state.resultView.pageSize = Number(event.target.value) || 100;
@@ -2898,8 +3823,9 @@ function wireWorkbench() {
 /** 打开当前结果行详情，按列名展示完整值。 */
 function openRowDetail(rowIndex) {
   const set = activeResultSet();
-  if (!set || !set.rows[rowIndex]) { return; }
-  const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
+  const item = set ? gridRowByIndex(set, rowIndex) : null;
+  if (!item) { return; }
+  const row = item.row;
   const fields = set.columns.map((column, index) => {
     const value = row[index];
     const text = value === null || value === undefined
@@ -2912,7 +3838,7 @@ function openRowDetail(rowIndex) {
       </div>`;
   }).join("");
   dom.modal.innerHTML = `
-    <div class="modal-head">行 ${rowIndex + 1}
+    <div class="modal-head">${item.status === "added" ? "新增行" : `行 ${Number(rowIndex) + 1}`}
       <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
     </div>
     <div class="modal-body"><div class="detail-grid">${fields}</div></div>`;

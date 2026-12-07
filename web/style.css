@@ -1360,6 +1360,254 @@ table.grid {
 }
 .result-time { color: var(--faint); font: 9.5px/1 var(--mono); }
 
+/* ── 结果网格编辑 ─────────────────────────────────────────── */
+
+.grid-edit-slot {
+  display: inline-flex;
+  flex: none;
+}
+.grid-edit-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  padding-left: 4px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line);
+}
+.grid-edit-bar.on { gap: 3px; }
+.result-tool.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.result-tool.primary:hover {
+  background: color-mix(in srgb, var(--accent) 86%, var(--fg));
+  color: var(--accent-fg);
+}
+.result-tool:disabled,
+.result-tool:disabled:hover {
+  background: none;
+  color: var(--faint);
+  cursor: default;
+  opacity: .65;
+}
+
+.grid tbody tr.row-added td { background: var(--green-soft); }
+.grid tbody tr.row-added .rownum { background: var(--green-soft); color: var(--green); font-weight: 600; }
+.grid tbody tr.row-modified td { background: var(--amber-soft); }
+.grid tbody tr.row-modified .rownum { background: var(--amber-soft); color: var(--amber); }
+.grid tbody tr.row-deleted td {
+  background: var(--red-soft);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.grid tbody tr.row-deleted .rownum { background: var(--red-soft); color: var(--red); text-decoration: none; }
+.grid tbody tr.row-added:hover td { background: color-mix(in srgb, var(--green-soft) 78%, var(--accent-soft)); }
+.grid tbody tr.row-modified:hover td { background: color-mix(in srgb, var(--amber-soft) 78%, var(--accent-soft)); }
+.grid tbody tr.row-deleted:hover td { background: color-mix(in srgb, var(--red-soft) 78%, var(--accent-soft)); }
+
+.grid td.cell-dirty { box-shadow: inset 2px 0 0 var(--amber); }
+.grid td.cell-dirty.sel { box-shadow: inset 0 0 0 1.5px var(--accent), inset 3px 0 0 var(--amber); }
+
+.grid td.cell-editing {
+  padding: 0;
+  background: var(--card) !important;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.cell-input {
+  display: block;
+  width: 100%;
+  min-width: 96px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 10.5px/1 var(--mono);
+  outline: none;
+}
+.cell-input::placeholder { color: var(--faint); font-style: italic; }
+
+.sql-preview {
+  margin: 0;
+  max-height: 46vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--code-line);
+  border-radius: 7px;
+  background: var(--code-bg);
+  color: var(--fg-2);
+  font: 10.8px/1.6 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── 连接导入与导出 ───────────────────────────────────────── */
+
+.modal.import-modal { width: 720px; }
+.imp-textarea {
+  height: auto;
+  min-height: 128px;
+  padding: 8px 9px;
+  font: 10.8px/1.6 var(--mono);
+  resize: vertical;
+}
+.imp-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 10px;
+}
+.imp-file input[type="file"] { display: none; }
+.imp-file .btn { cursor: pointer; }
+.imp-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-s);
+}
+.imp-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-s);
+}
+.imp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.imp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.imp-row.on {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: var(--card);
+}
+.imp-check { display: flex; padding-top: 2px; }
+.imp-check input { margin: 0; }
+.imp-main { flex: 1; min-width: 0; }
+.imp-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--fs-m);
+}
+.imp-type {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font: 9.5px/1.5 var(--mono);
+  text-transform: uppercase;
+}
+.imp-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.imp-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 9.5px;
+}
+.imp-warn { flex: none; color: var(--amber); font-size: var(--fs-s); }
+.imp-detail {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font: 10px/1.5 var(--mono);
+}
+.imp-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.imp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.imp-issues {
+  margin-top: 6px;
+  color: var(--amber);
+  font-size: 10px;
+  line-height: 1.6;
+}
+.imp-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--red) 32%, var(--line));
+  border-radius: 6px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: var(--fs-s);
+  line-height: 1.6;
+}
+.imp-dropped {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.65;
+}
+.imp-dropped-title { margin-bottom: 2px; color: var(--fg-2); }
+.imp-summary {
+  margin-right: auto;
+  align-self: center;
+  color: var(--muted);
+  font-size: var(--fs-s);
+}
+.exp-list {
+  max-height: 42vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0;
+}
+.exp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.exp-row:hover { background: var(--surface); }
+.exp-row input { margin: 0; }
+.exp-row .imp-name { flex: 1; }
+.exp-group {
+  flex: none;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 10px;
+}
+.exp-secret { margin-top: 10px; }
+.exp-confirm { display: flex; flex-direction: column; gap: 8px; }
+.exp-confirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
 @media (max-width: 1180px) {
   .quick-view { width: 240px; }
 }

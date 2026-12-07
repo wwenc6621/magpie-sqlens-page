@@ -9,7 +9,7 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
 
 // daemon/src/server.ts
 import http from "node:http";
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes3 } from "node:crypto";
 
 // daemon/src/core/drivers/DatabaseDriver.ts
 var BaseDriver = class {
@@ -6933,7 +6933,2155 @@ var SavedQueryService = class {
   }
 };
 
+// daemon/src/services/history.ts
+import { existsSync as existsSync3, mkdirSync as mkdirSync3, readFileSync as readFileSync4, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import { dirname as dirname3, join as join5 } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
+var MAX_HISTORY_ENTRIES = 500;
+var MAX_HISTORY_SQL_LENGTH = 1e4;
+function defaultHistoryFile() {
+  return join5(
+    process.env.SQLENS_PAGE_CONFIG || join5(process.env.XDG_CONFIG_HOME || join5(homedir5(), ".config"), "magpie", "sqlens-page"),
+    "history.json"
+  );
+}
+function toNumber3(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : 0;
+}
+function toText2(value) {
+  return typeof value === "string" ? value : "";
+}
+function normalizeEntry(raw) {
+  const sql = toText2(raw.sql);
+  return {
+    id: toText2(raw.id) || `h-${Date.now()}-${randomBytes2(4).toString("hex")}`,
+    sql: sql.length > MAX_HISTORY_SQL_LENGTH ? sql.slice(0, MAX_HISTORY_SQL_LENGTH) : sql,
+    at: toNumber3(raw.at) || Date.now(),
+    ms: toNumber3(raw.ms),
+    rows: toNumber3(raw.rows),
+    affectedRows: toNumber3(raw.affectedRows),
+    error: toText2(raw.error),
+    connection: toText2(raw.connection),
+    database: toText2(raw.database)
+  };
+}
+var HistoryService = class {
+  filePath;
+  logger = Logger.getInstance();
+  /**
+   * 创建历史服务实例。
+   *
+   * @param filePath 历史文件路径，测试时可注入临时文件
+   */
+  constructor(filePath = defaultHistoryFile()) {
+    this.filePath = filePath;
+  }
+  /** 返回历史文件路径，便于日志与排查。 */
+  getFilePath() {
+    return this.filePath;
+  }
+  /** 读取全部历史，按时间从新到旧返回。 */
+  list() {
+    if (!existsSync3(this.filePath)) {
+      return [];
+    }
+    try {
+      const raw = JSON.parse(readFileSync4(this.filePath, "utf8"));
+      const items = Array.isArray(raw) ? raw : [];
+      return items.filter((item) => Boolean(item) && typeof item === "object").map((item) => normalizeEntry(item)).sort((left, right) => right.at - left.at).slice(0, MAX_HISTORY_ENTRIES);
+    } catch (error) {
+      this.logger.logError("\u8BFB\u53D6\u6267\u884C\u5386\u53F2\u5931\u8D25", error);
+      return [];
+    }
+  }
+  /**
+   * 追加一条历史。
+   *
+   * 若最新一条记录与本次 SQL 完全相同，则合并为一条并更新耗时与统计，
+   * 避免连续重复执行把历史刷满。
+   */
+  add(input) {
+    const entry = normalizeEntry(input);
+    const current = this.list();
+    const newest = current[0];
+    if (newest && newest.sql === entry.sql) {
+      newest.at = entry.at;
+      newest.ms = entry.ms;
+      newest.rows = entry.rows;
+      newest.affectedRows = entry.affectedRows;
+      newest.error = entry.error;
+      newest.connection = entry.connection;
+      newest.database = entry.database;
+    } else {
+      current.unshift(entry);
+    }
+    const next = current.slice(0, MAX_HISTORY_ENTRIES);
+    this.persist(next);
+    return next;
+  }
+  /** 用给定记录整体覆盖历史文件，并返回归一化后的列表。 */
+  replace(items) {
+    const next = items.filter((item) => Boolean(item) && typeof item === "object").map((item) => normalizeEntry(item)).sort((left, right) => right.at - left.at).slice(0, MAX_HISTORY_ENTRIES);
+    this.persist(next);
+    return next;
+  }
+  /** 删除单条历史，返回删除后的列表。 */
+  remove(id) {
+    const next = this.list().filter((item) => item.id !== id);
+    this.persist(next);
+    return next;
+  }
+  /** 清空全部历史。 */
+  clear() {
+    this.persist([]);
+  }
+  /** 原子写入历史文件，失败时记录日志并抛出，由路由统一转为 500。 */
+  persist(items) {
+    mkdirSync3(dirname3(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.tmp`;
+    try {
+      writeFileSync3(tmp, JSON.stringify(items, null, 2), { mode: 384 });
+      renameSync3(tmp, this.filePath);
+    } catch (error) {
+      this.logger.logError(`\u5199\u5165\u6267\u884C\u5386\u53F2\u5931\u8D25\uFF1A${this.filePath}`, error);
+      throw error;
+    }
+  }
+};
+
+// daemon/src/services/grid.ts
+function extractSingleTableFromQuery(sql) {
+  if (!sql) {
+    return void 0;
+  }
+  const cleaned = sql.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
+  if (/\b(join|union|group\s+by|having|distinct|intersect|except)\b/i.test(cleaned)) {
+    return void 0;
+  }
+  const ident = '(?:`[^`]+`|"[^"]+"|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
+  const match = cleaned.match(new RegExp(`\\bfrom\\s+(${ident}(?:\\s*\\.\\s*${ident})?)`, "i"));
+  if (!match) {
+    return void 0;
+  }
+  return match[1].replace(/[`"[\]]/g, "");
+}
+function resolveGridEditTarget(tableName, schemaName, querySql) {
+  if (tableName) {
+    return { tableName, schemaName };
+  }
+  const parsed = extractSingleTableFromQuery(querySql);
+  if (!parsed) {
+    return { tableName: void 0, schemaName };
+  }
+  if (parsed.includes(".")) {
+    const [schema, table] = parsed.split(".");
+    return { tableName: table, schemaName: schema };
+  }
+  return { tableName: parsed, schemaName };
+}
+var GridService = class {
+  constructor(connections2) {
+    this.connections = connections2;
+  }
+  logger = Logger.getInstance();
+  /**
+   * 生成变更预览 SQL。
+   *
+   * 只做字符串拼接，不执行任何语句；目标表无法确定时直接报错。
+   */
+  preview(request) {
+    const { driver, target, columns, rows } = this.prepare(request);
+    const statements = this.buildStatements(driver, target, columns, rows);
+    const sql = statements.length ? `-- Preview: ${statements.length} changes
+
+${statements.join("\n\n")}
+` : "";
+    return { sql, count: statements.length };
+  }
+  /**
+   * 应用变更。
+   *
+   * 驱动实现 applyRowEdits 时优先使用驱动能力；否则逐条执行生成的 DML。
+   * 返回实际执行的语句数与驱动报告的应用行数。
+   */
+  async apply(request) {
+    const { driver, target, columns, rows } = this.prepare(request);
+    const rowEditor = driver;
+    if (typeof rowEditor.applyRowEdits === "function") {
+      const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
+      const applied = await rowEditor.applyRowEdits(
+        target.tableName,
+        rows,
+        columns.map((column) => column.name),
+        pkColumns,
+        target.schemaName
+      );
+      this.logger.logInfo(`Grid edits applied by driver: ${applied} row(s)`);
+      return { applied, statements: applied, sql: "" };
+    }
+    const statements = this.buildStatements(driver, target, columns, rows);
+    if (!statements.length) {
+      return { applied: 0, statements: 0, sql: "" };
+    }
+    for (const statement of statements) {
+      await driver.query(statement);
+    }
+    this.logger.logInfo(`Grid edits applied: ${statements.length} statement(s)`);
+    return { applied: statements.length, statements: statements.length, sql: statements.join("\n\n") };
+  }
+  /** 校验请求并解析连接、驱动与目标表。 */
+  prepare(request) {
+    const columns = Array.isArray(request.columns) ? request.columns : [];
+    const rows = Array.isArray(request.rows) ? request.rows : [];
+    if (!columns.length) {
+      throw new Error("\u7ED3\u679C\u5217\u4FE1\u606F\u7F3A\u5931\uFF0C\u65E0\u6CD5\u7F16\u8F91");
+    }
+    if (!rows.length) {
+      throw new Error("\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4");
+    }
+    const target = resolveGridEditTarget(request.table, request.schema, request.querySql);
+    if (!target.tableName) {
+      throw new Error("\u4EC5\u652F\u6301\u7B80\u5355\u5355\u8868\u67E5\u8BE2\uFF08\u4E0D\u542B JOIN / UNION / GROUP BY\uFF09\u7684\u7ED3\u679C\u7F16\u8F91");
+    }
+    const { driver } = this.connections.getDriver(request.connectionId);
+    return {
+      driver,
+      target: { ...target, tableName: target.tableName },
+      columns,
+      rows
+    };
+  }
+  /**
+   * 把行变更转换为 DML 语句。
+   *
+   * 修改与删除优先使用主键定位；无主键时退回全部列，并要求原始值
+   * 完整匹配。插入跳过 null 列，让数据库使用默认值。
+   */
+  buildStatements(driver, target, columns, rows) {
+    const tableName = target.tableName;
+    const escapedTable = target.schemaName ? `${driver.escapeIdentifier(target.schemaName)}.${driver.escapeIdentifier(tableName)}` : driver.escapeIdentifier(tableName);
+    const columnNames = columns.map((column) => column.name);
+    const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
+    const identityColumns = columns.filter((column) => column.isAutoIncrement).map((column) => column.name);
+    const whereColumns = pkColumns.length > 0 ? pkColumns : columnNames;
+    const statements = [];
+    for (const row of rows) {
+      if (row.status === "modified") {
+        const sets = (row.changedCols || []).filter((index) => Number.isInteger(index) && index >= 0 && index < columnNames.length).map((index) => `${driver.escapeIdentifier(columnNames[index])} = ${driver.escapeValue(row.data[index])}`).join(", ");
+        if (!sets) {
+          continue;
+        }
+        statements.push(`UPDATE ${escapedTable} SET ${sets} WHERE ${this.buildWhere(driver, whereColumns, columnNames, row.original)}`);
+      } else if (row.status === "added") {
+        const values = columnNames.map((name, index) => ({ name, value: row.data[index] })).filter((item) => item.value !== null && item.value !== void 0);
+        if (!values.length) {
+          continue;
+        }
+        const insert = `INSERT INTO ${escapedTable} (${values.map((item) => driver.escapeIdentifier(item.name)).join(", ")}) VALUES (${values.map((item) => driver.escapeValue(item.value)).join(", ")})`;
+        const writesIdentity = driver.driverType === "mssql" && values.some((item) => identityColumns.includes(item.name));
+        if (writesIdentity) {
+          statements.push(`SET IDENTITY_INSERT ${escapedTable} ON`);
+          statements.push(insert);
+          statements.push(`SET IDENTITY_INSERT ${escapedTable} OFF`);
+        } else {
+          statements.push(insert);
+        }
+      } else if (row.status === "deleted") {
+        statements.push(`DELETE FROM ${escapedTable} WHERE ${this.buildWhere(driver, whereColumns, columnNames, row.original)}`);
+      }
+    }
+    return statements;
+  }
+  /** 按定位列生成 WHERE 子句，null 使用 IS NULL。 */
+  buildWhere(driver, whereColumns, columnNames, original) {
+    return whereColumns.map((column) => {
+      const index = columnNames.indexOf(column);
+      const value = original?.[index];
+      return value === null || value === void 0 ? `${driver.escapeIdentifier(column)} IS NULL` : `${driver.escapeIdentifier(column)} = ${driver.escapeValue(value)}`;
+    }).join(" AND ");
+  }
+};
+
+// daemon/src/services/connectionTransfer.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+
+// daemon/src/core/connection/import/normalizer.ts
+var TYPE_ALIASES = {
+  mysql: "mysql" /* MySQL */,
+  mariadb: "mariadb" /* MariaDB */,
+  postgres: "postgresql" /* PostgreSQL */,
+  postgresql: "postgresql" /* PostgreSQL */,
+  pg: "postgresql" /* PostgreSQL */,
+  sqlite: "sqlite" /* SQLite */,
+  sqlite3: "sqlite" /* SQLite */,
+  redis: "redis" /* Redis */,
+  mongodb: "mongodb" /* MongoDB */,
+  mongo: "mongodb" /* MongoDB */,
+  mssql: "mssql" /* MSSQL */,
+  sqlserver: "mssql" /* MSSQL */,
+  clickhouse: "clickhouse" /* ClickHouse */,
+  elasticsearch: "elasticsearch" /* Elasticsearch */,
+  es: "elasticsearch" /* Elasticsearch */
+};
+var PORT_HINTS = {
+  3306: "mysql" /* MySQL */,
+  5432: "postgresql" /* PostgreSQL */,
+  6379: "redis" /* Redis */,
+  27017: "mongodb" /* MongoDB */,
+  1433: "mssql" /* MSSQL */,
+  8123: "clickhouse" /* ClickHouse */,
+  9200: "elasticsearch" /* Elasticsearch */
+};
+function normalizeType(raw) {
+  return TYPE_ALIASES[String(raw || "").trim().toLowerCase()];
+}
+function inferTypeFromPort(port) {
+  if (port === void 0 || !Number.isFinite(port)) {
+    return void 0;
+  }
+  return PORT_HINTS[port];
+}
+function normalizeConnection(input) {
+  const issues = [...input.extraIssues || []];
+  const { partial, format, line, raw } = input;
+  let type;
+  if (typeof partial.type === "string") {
+    type = normalizeType(partial.type);
+    if (!type) {
+      issues.push({ severity: "error", message: `Unknown database type "${partial.type}"`, line });
+    }
+  }
+  if (!type && partial.port !== void 0) {
+    const inferred = inferTypeFromPort(Number(partial.port));
+    if (inferred) {
+      type = inferred;
+      issues.push({ severity: "warning", message: `Type inferred as "${inferred}" from port ${partial.port}`, line });
+    }
+  }
+  if (!type) {
+    issues.push({ severity: "error", message: 'Missing or unresolvable "type"', line });
+    return { issues };
+  }
+  const base = createDefaultConnectionConfig(type);
+  const draft = {
+    ...base,
+    ...partial,
+    type,
+    id: "",
+    name: partial.name || "",
+    ssl: { ...base.ssl, ...partial.ssl || {} },
+    ssh: { ...base.ssh, ...partial.ssh || {} },
+    options: { ...base.options, ...partial.options || {} },
+    tags: [...partial.tags || []]
+  };
+  if (type === "sqlite" /* SQLite */) {
+    if (!draft.filepath) {
+      issues.push({ severity: "error", message: 'SQLite connection requires a "filepath"', line });
+      return { issues };
+    }
+  } else if (!draft.host) {
+    issues.push({ severity: "error", message: 'Missing "host"', line });
+    return { issues };
+  }
+  if (draft.port !== void 0 && draft.port !== 0) {
+    const port = Number(draft.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      issues.push({ severity: "warning", message: `Invalid port ${draft.port}, reset to default`, line });
+      draft.port = base.port;
+    } else {
+      draft.port = port;
+    }
+  }
+  if (!draft.name) {
+    draft.name = type === "sqlite" /* SQLite */ ? draft.filepath.split("/").pop() || "SQLite" : `${draft.host}${draft.port ? `:${draft.port}` : ""}${draft.database ? `/${draft.database}` : ""} (${type})`;
+  }
+  return {
+    parsed: { draft, source: { format, line, raw }, issues },
+    issues
+  };
+}
+function normalizeBatch(items) {
+  const connections2 = [];
+  const droppedIssues = [];
+  for (const item of items) {
+    const { parsed, issues } = normalizeConnection(item);
+    if (parsed) {
+      connections2.push(parsed);
+    } else {
+      droppedIssues.push(...issues);
+    }
+  }
+  return { connections: connections2, droppedIssues };
+}
+function mapSslMode(raw) {
+  const v = String(raw || "").trim().toLowerCase();
+  switch (v) {
+    case "disable":
+    case "disabled":
+    case "false":
+      return "disabled" /* Disabled */;
+    case "prefer":
+    case "preferred":
+      return "preferred" /* Preferred */;
+    case "require":
+    case "required":
+    case "true":
+    case "yes":
+      return "required" /* Required */;
+    case "verify-ca":
+    case "verify_ca":
+      return "verify-ca" /* VerifyCA */;
+    case "verify-full":
+    case "verify_full":
+      return "verify-full" /* VerifyFull */;
+    default:
+      return void 0;
+  }
+}
+
+// daemon/src/core/connection/import/dbeaverParser.ts
+var PROVIDER_TYPES = {
+  mysql: "mysql" /* MySQL */,
+  mariadb: "mariadb" /* MariaDB */,
+  postgresql: "postgresql" /* PostgreSQL */,
+  postgres: "postgresql" /* PostgreSQL */,
+  sqlite: "sqlite" /* SQLite */,
+  sqlserver: "mssql" /* MSSQL */,
+  mssql: "mssql" /* MSSQL */,
+  mongo: "mongodb" /* MongoDB */,
+  mongodb: "mongodb" /* MongoDB */,
+  redis: "redis" /* Redis */,
+  clickhouse: "clickhouse" /* ClickHouse */,
+  elastic: "elasticsearch" /* Elasticsearch */,
+  elasticsearch: "elasticsearch" /* Elasticsearch */
+};
+function parseJdbcUrl(url) {
+  const m = url.match(/^jdbc:[a-z0-9]+:\/\/([^/:?]+)(?::(\d+))?(?:\/([^?]*))?/i);
+  if (!m) {
+    return {};
+  }
+  return {
+    host: m[1],
+    port: m[2] ? Number(m[2]) : void 0,
+    database: m[3] || void 0
+  };
+}
+var NO_PASSWORD_ISSUE = {
+  severity: "warning",
+  message: "DBeaver stores passwords in an encrypted credentials file \u2014 the password was not imported, fill it in before connecting"
+};
+var DBeaverParser = class {
+  get format() {
+    return "dbeaver";
+  }
+  probe(text) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("{")) {
+      return 0;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === "object" && parsed["data-sources"] && typeof parsed["data-sources"] === "object" ? 1 : 0;
+    } catch {
+      return 0;
+    }
+  }
+  parse(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text.trim());
+    } catch {
+      return [];
+    }
+    const sources = parsed["data-sources"];
+    if (!sources || typeof sources !== "object") {
+      return [];
+    }
+    const items = [];
+    let index = 0;
+    for (const entry of Object.values(sources)) {
+      index++;
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      const type = PROVIDER_TYPES[String(entry.provider || "").toLowerCase()];
+      if (!type) {
+        continue;
+      }
+      const cfg = entry.configuration || {};
+      const partial = {
+        type,
+        name: entry.name,
+        host: cfg.host,
+        port: cfg.port !== void 0 && cfg.port !== "" ? Number(cfg.port) : void 0,
+        username: cfg.user || cfg.userName || void 0,
+        database: cfg.database || void 0
+      };
+      if (type === "sqlite" /* SQLite */) {
+        partial.filepath = cfg.path || cfg.database;
+        delete partial.host;
+        delete partial.port;
+        delete partial.username;
+        delete partial.database;
+      } else if (!partial.host && cfg.url) {
+        Object.assign(partial, parseJdbcUrl(String(cfg.url)));
+      }
+      items.push({
+        partial,
+        format: "dbeaver",
+        line: index,
+        raw: entry.name,
+        extraIssues: [NO_PASSWORD_ISSUE]
+      });
+    }
+    return normalizeBatch(items).connections;
+  }
+};
+
+// daemon/src/core/connection/import/dataGripParser.ts
+var PRODUCT_TYPES = {
+  MYSQL: "mysql" /* MySQL */,
+  MARIADB: "mariadb" /* MariaDB */,
+  POSTGRESQL: "postgresql" /* PostgreSQL */,
+  SQLITE: "sqlite" /* SQLite */,
+  SQLSERVER: "mssql" /* MSSQL */,
+  MONGO: "mongodb" /* MongoDB */,
+  MONGODB: "mongodb" /* MongoDB */,
+  REDIS: "redis" /* Redis */,
+  CLICKHOUSE: "clickhouse" /* ClickHouse */,
+  ELASTICSEARCH: "elasticsearch" /* Elasticsearch */
+};
+var NO_PASSWORD_ISSUE2 = {
+  severity: "warning",
+  message: "DataGrip does not export passwords \u2014 fill it in before connecting"
+};
+var JDBC_URL_RE = /^jdbc:([a-z0-9]+):\/\/([^/?]+)/i;
+var PARAMS_RE = /\?([^#]*)/;
+var DataGripParser = class {
+  get format() {
+    return "datagrip";
+  }
+  probe(text) {
+    return /#DataSourceSettings#/.test(text) && /<data-source\b/.test(text) ? 1 : 0;
+  }
+  parse(text) {
+    const items = [];
+    for (const block of this.extractBlocks(text)) {
+      const parsed = this.parseBlock(block.xml);
+      if (parsed) {
+        items.push(parsed);
+      }
+    }
+    return normalizeBatch(items).connections;
+  }
+  /** One item per <data-source> element (a copied block may hold several). */
+  extractBlocks(text) {
+    const blocks = [];
+    const re = /<data-source\b[^>]*>[\s\S]*?<\/data-source>|<data-source\b[^/>]*\/>/g;
+    for (const m of text.matchAll(re)) {
+      blocks.push({ xml: m[0] });
+    }
+    return blocks;
+  }
+  attr(xml, attr) {
+    const m = xml.match(new RegExp(`${attr}="([^"]*)"`));
+    return m ? m[1] : void 0;
+  }
+  parseBlock(xml) {
+    const product = (this.attr(xml, "product") || this.attr(xml, "dbms") || "").toUpperCase();
+    const type = PRODUCT_TYPES[product];
+    if (!type) {
+      return void 0;
+    }
+    const jdbcUrl = this.decodeEntities(this.attr(xml, "jdbc-url") || this.element(xml, "jdbc-url") || "");
+    const partial = {
+      type,
+      name: this.attr(xml, "name"),
+      username: this.element(xml, "user-name") || void 0
+    };
+    const urlMatch = jdbcUrl.match(JDBC_URL_RE);
+    if (urlMatch) {
+      const authority = urlMatch[2];
+      const pathStart = jdbcUrl.indexOf("/", jdbcUrl.indexOf("//") + 2);
+      const queryStart = jdbcUrl.indexOf("?", pathStart);
+      const db = pathStart >= 0 ? decodeURIComponent(jdbcUrl.slice(pathStart + 1, queryStart >= 0 ? queryStart : void 0)) : "";
+      if (authority.startsWith("[")) {
+        const close = authority.indexOf("]");
+        partial.host = authority.slice(1, close >= 0 ? close : void 0);
+        const tail = close >= 0 ? authority.slice(close + 1) : "";
+        if (tail.startsWith(":")) {
+          partial.port = Number(tail.slice(1));
+        }
+      } else {
+        const colon = authority.lastIndexOf(":");
+        if (colon > 0 && /^\d+$/.test(authority.slice(colon + 1))) {
+          partial.host = authority.slice(0, colon);
+          partial.port = Number(authority.slice(colon + 1));
+        } else {
+          partial.host = authority;
+        }
+      }
+      if (db) {
+        partial.database = db;
+      }
+    } else if (jdbcUrl) {
+      const fallback = parseJdbcUrl(jdbcUrl);
+      Object.assign(partial, fallback.host ? fallback : {});
+      if (type === "sqlite" /* SQLite */ && !partial.filepath) {
+        partial.filepath = jdbcUrl.replace(/^jdbc:sqlite:/i, "");
+      }
+    }
+    const paramsMatch = jdbcUrl.match(PARAMS_RE);
+    const ssl = {};
+    if (paramsMatch) {
+      const options = {};
+      for (const pair of paramsMatch[1].split("&")) {
+        const eq = pair.indexOf("=");
+        const key = eq >= 0 ? pair.slice(0, eq) : pair;
+        const value = eq >= 0 ? pair.slice(eq + 1) : "";
+        const lower = key.toLowerCase();
+        if (lower === "usessl") {
+          if (value === "false") {
+            ssl.mode = "disabled" /* Disabled */;
+          } else if (value === "true" || value === "required") {
+            ssl.mode = "required" /* Required */;
+          }
+          continue;
+        }
+        if (lower === "sslmode") {
+          if (value === "disable" || value === "disabled") {
+            ssl.mode = "disabled" /* Disabled */;
+          } else if (value === "require" || value === "required") {
+            ssl.mode = "required" /* Required */;
+          } else if (value === "verify-ca" || value === "verify-ca-full" || value === "verify-full") {
+            ssl.mode = value === "verify-full" ? "verify-full" /* VerifyFull */ : "verify-ca" /* VerifyCA */;
+          }
+          continue;
+        }
+        options[key] = value;
+      }
+      if (Object.keys(options).length > 0) {
+        partial.options = options;
+      }
+    }
+    if (Object.keys(ssl).length > 0) {
+      partial.ssl = ssl;
+    }
+    return {
+      partial,
+      format: "datagrip",
+      raw: this.attr(xml, "name"),
+      extraIssues: [NO_PASSWORD_ISSUE2]
+    };
+  }
+  element(xml, tag) {
+    const m = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+    return m ? this.decodeEntities(m[1].trim()) : void 0;
+  }
+  /** Resolve the XML entities DataGrip uses inside element values (&amp; etc.). */
+  decodeEntities(value) {
+    return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  }
+};
+
+// daemon/src/core/connection/import/uriUtils.ts
+var URI_SCHEMES = {
+  "mysql": { type: "mysql" /* MySQL */, aliases: [], defaultPort: 3306 },
+  "mariadb": { type: "mariadb" /* MariaDB */, aliases: [], defaultPort: 3306 },
+  "postgres": { type: "postgresql" /* PostgreSQL */, aliases: ["postgresql"], defaultPort: 5432 },
+  "sqlite": { type: "sqlite" /* SQLite */, aliases: [], defaultPort: 0 },
+  "redis": { type: "redis" /* Redis */, aliases: [], defaultPort: 6379 },
+  "rediss": { type: "redis" /* Redis */, aliases: [], defaultPort: 6379 },
+  "mongodb": { type: "mongodb" /* MongoDB */, aliases: [], defaultPort: 27017 },
+  "mongodb+srv": { type: "mongodb" /* MongoDB */, aliases: [], defaultPort: 27017 },
+  "sqlserver": { type: "mssql" /* MSSQL */, aliases: ["mssql"], defaultPort: 1433 },
+  "clickhouse": { type: "clickhouse" /* ClickHouse */, aliases: ["clickhousedb"], defaultPort: 8123 },
+  "es": { type: "elasticsearch" /* Elasticsearch */, aliases: ["elastic", "elasticsearch"], defaultPort: 9200 }
+};
+function schemeToType(scheme) {
+  const s = String(scheme || "").trim().toLowerCase();
+  for (const key of Object.keys(URI_SCHEMES)) {
+    const info = URI_SCHEMES[key];
+    if (s === key || info.aliases.includes(s)) {
+      return info.type;
+    }
+  }
+  return void 0;
+}
+function typeToScheme(type) {
+  switch (type) {
+    case "mysql" /* MySQL */:
+      return "mysql";
+    case "mariadb" /* MariaDB */:
+      return "mariadb";
+    case "postgresql" /* PostgreSQL */:
+      return "postgres";
+    case "sqlite" /* SQLite */:
+      return "sqlite";
+    case "redis" /* Redis */:
+      return "redis";
+    case "mongodb" /* MongoDB */:
+      return "mongodb";
+    case "mssql" /* MSSQL */:
+      return "sqlserver";
+    case "clickhouse" /* ClickHouse */:
+      return "clickhouse";
+    case "elasticsearch" /* Elasticsearch */:
+      return "es";
+  }
+}
+var SSL_MODE_TO_PARAM = {
+  ["disabled" /* Disabled */]: "disabled",
+  ["preferred" /* Preferred */]: "preferred",
+  ["required" /* Required */]: "required",
+  ["verify-ca" /* VerifyCA */]: "verify-ca",
+  ["verify-full" /* VerifyFull */]: "verify-full"
+};
+function buildConnectionUri(config, opts = {}) {
+  const scheme = typeToScheme(config.type);
+  if (config.type === "sqlite" /* SQLite */) {
+    return `sqlite://${config.filepath ?? ""}`;
+  }
+  let auth = "";
+  if (config.username) {
+    auth = encodeURIComponent(config.username);
+    if (opts.includePassword && config.password) {
+      auth += `:${encodeURIComponent(config.password)}`;
+    }
+    auth += "@";
+  }
+  let hostPart = config.host || "";
+  if (hostPart.includes(":") && !hostPart.startsWith("[")) {
+    hostPart = `[${hostPart}]`;
+  }
+  const port = config.port && config.port !== URI_SCHEMES[scheme]?.defaultPort ? `:${config.port}` : "";
+  const database = config.database ? `/${config.database}` : "";
+  const params = [];
+  if (config.ssl && config.ssl.mode && config.ssl.mode !== "preferred" /* Preferred */) {
+    params.push(`sslmode=${SSL_MODE_TO_PARAM[config.ssl.mode]}`);
+  }
+  if (opts.includeSsh && config.ssh?.enabled && config.ssh.host) {
+    params.push(`ssh=true`);
+    params.push(`ssh_host=${encodeURIComponent(config.ssh.host)}`);
+    if (config.ssh.port && config.ssh.port !== 22) {
+      params.push(`ssh_port=${config.ssh.port}`);
+    }
+    if (config.ssh.username) {
+      params.push(`ssh_user=${encodeURIComponent(config.ssh.username)}`);
+    }
+    if (opts.includePassword && config.ssh.password) {
+      params.push(`ssh_pass=${encodeURIComponent(config.ssh.password)}`);
+    }
+  }
+  const query = params.length > 0 ? `?${params.join("&")}` : "";
+  return `${scheme}://${auth}${hostPart}${port}${database}${query}`;
+}
+
+// daemon/src/core/connection/import/uriParser.ts
+var SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//;
+var UriParser = class {
+  get format() {
+    return "connection-uri";
+  }
+  probe(text) {
+    const lines = this.candidateLines(text);
+    if (lines.length === 0) {
+      return 0;
+    }
+    const recognized = lines.filter((line) => {
+      const m = line.match(SCHEME_RE);
+      return !!m && schemeToType(m[1]) !== void 0;
+    }).length;
+    const ratio = recognized / lines.length;
+    return ratio >= 0.5 ? 0.5 + 0.5 * ratio : ratio * 0.4;
+  }
+  parse(text) {
+    const items = [];
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line || line.startsWith("#")) {
+        continue;
+      }
+      const parsed = this.parseUri(line);
+      if (!parsed) {
+        continue;
+      }
+      items.push({ partial: parsed.partial, format: "connection-uri", line: i + 1, raw: line, ...parsed.extra });
+    }
+    return normalizeBatch(items).connections;
+  }
+  /** Split into meaningful lines for probing (ignores blanks and comments). */
+  candidateLines(text) {
+    return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  }
+  parseUri(raw) {
+    const schemeMatch = raw.match(SCHEME_RE);
+    if (!schemeMatch) {
+      return void 0;
+    }
+    const type = schemeToType(schemeMatch[1]);
+    if (!type) {
+      return void 0;
+    }
+    const scheme = schemeMatch[1].toLowerCase();
+    let rest = raw.slice(schemeMatch[0].length);
+    const queryIndex = rest.indexOf("?");
+    let query = "";
+    if (queryIndex >= 0) {
+      query = rest.slice(queryIndex + 1);
+      rest = rest.slice(0, queryIndex);
+    }
+    let userinfo = "";
+    const at = rest.lastIndexOf("@");
+    let hostPart = rest;
+    if (at >= 0 && rest.slice(0, at).indexOf("/") === -1) {
+      userinfo = rest.slice(0, at);
+      hostPart = rest.slice(at + 1);
+    }
+    const slash = hostPart.indexOf("/");
+    let database = "";
+    if (slash >= 0) {
+      database = decodeURIComponent(hostPart.slice(slash + 1));
+      hostPart = hostPart.slice(0, slash);
+    }
+    let username = "";
+    let password = "";
+    if (userinfo) {
+      const colon = userinfo.indexOf(":");
+      if (colon >= 0) {
+        username = decodeURIComponent(userinfo.slice(0, colon));
+        password = decodeURIComponent(userinfo.slice(colon + 1));
+      } else {
+        username = decodeURIComponent(userinfo);
+      }
+    }
+    let host = "";
+    let port;
+    if (hostPart.startsWith("[")) {
+      const close = hostPart.indexOf("]");
+      host = hostPart.slice(1, close >= 0 ? close : void 0);
+      const tail = close >= 0 ? hostPart.slice(close + 1) : "";
+      if (tail.startsWith(":")) {
+        port = Number(tail.slice(1));
+      }
+    } else {
+      const colon = hostPart.lastIndexOf(":");
+      if (colon >= 0 && /^\d+$/.test(hostPart.slice(colon + 1))) {
+        host = hostPart.slice(0, colon);
+        port = Number(hostPart.slice(colon + 1));
+      } else {
+        host = hostPart;
+      }
+    }
+    const options = {};
+    const ssl = {};
+    const ssh = {};
+    const params = new URLSearchParams(query);
+    for (const [key, value] of params) {
+      const k = key.toLowerCase();
+      switch (k) {
+        case "sslmode":
+        case "ssl_mode": {
+          const mode = mapSslMode(value);
+          if (mode) {
+            ssl.mode = mode;
+          }
+          break;
+        }
+        case "ssl_ca":
+        case "sslca":
+          ssl.caPath = value;
+          break;
+        case "ssl_cert":
+        case "sslcert":
+          ssl.certPath = value;
+          break;
+        case "ssl_key":
+        case "sslkey":
+          ssl.keyPath = value;
+          break;
+        case "ssh":
+          if (value === "true" || value === "1") {
+            ssh.enabled = true;
+          }
+          break;
+        case "ssh_host":
+          ssh.enabled = true;
+          ssh.host = value;
+          break;
+        case "ssh_port":
+          ssh.port = Number(value) || 22;
+          break;
+        case "ssh_user":
+          ssh.username = value;
+          break;
+        case "ssh_pass":
+          ssh.password = value;
+          break;
+        case "ssh_key":
+          ssh.privateKeyPath = value;
+          break;
+        default:
+          options[k] = value;
+      }
+    }
+    if (scheme === "rediss") {
+      ssl.mode = ssl.mode ?? "required" /* Required */;
+    }
+    if (scheme === "mongodb+srv") {
+      options.srv = true;
+    }
+    if (String(type) === "sqlite") {
+      const path5 = raw.slice(`${scheme}://`.length).split("?")[0];
+      return { partial: { type, filepath: decodeURIComponent(path5), name: path5.split("/").pop() || "SQLite" } };
+    }
+    const partial = {
+      type,
+      host,
+      port,
+      username,
+      password: password || void 0,
+      database: database || void 0
+    };
+    if (Object.keys(ssl).length > 0) {
+      partial.ssl = ssl;
+    }
+    if (Object.keys(ssh).length > 0) {
+      partial.ssh = ssh;
+    }
+    if (Object.keys(options).length > 0) {
+      partial.options = options;
+    }
+    return { partial };
+  }
+};
+
+// daemon/src/core/connection/import/envParser.ts
+var PREFIX_TYPES = [
+  ["MYSQL", "mysql" /* MySQL */],
+  ["MARIA", "mariadb" /* MariaDB */],
+  ["POSTGRES", "postgresql" /* PostgreSQL */],
+  ["PG", "postgresql" /* PostgreSQL */],
+  ["SQLITE", "sqlite" /* SQLite */],
+  ["REDIS", "redis" /* Redis */],
+  ["MONGO", "mongodb" /* MongoDB */],
+  ["MSSQL", "mssql" /* MSSQL */],
+  ["SQLSERVER", "mssql" /* MSSQL */],
+  ["CLICKHOUSE", "clickhouse" /* ClickHouse */],
+  ["ELASTIC", "elasticsearch" /* Elasticsearch */],
+  ["ES", "elasticsearch" /* Elasticsearch */]
+];
+var SUFFIX_FIELDS = [
+  ["HOST", "host"],
+  ["PORT", "port"],
+  ["USER", "username"],
+  ["USERNAME", "username"],
+  ["PASSWORD", "password"],
+  ["PASS", "password"],
+  ["DB", "database"],
+  ["DATABASE", "database"],
+  ["NAME", "database"],
+  ["FILE", "filepath"],
+  ["PATH", "filepath"]
+];
+var EnvParser = class {
+  get format() {
+    return "dotenv";
+  }
+  probe(text) {
+    const entries = this.entries(text);
+    if (entries.length === 0) {
+      return 0;
+    }
+    const interesting = entries.filter((e) => this.isConnectionKey(e.key));
+    const ratio = interesting.length / entries.length;
+    return ratio >= 0.5 ? 0.5 + 0.5 * ratio : ratio * 0.4;
+  }
+  parse(text) {
+    const entries = this.entries(text);
+    if (entries.length === 0) {
+      return [];
+    }
+    const items = [];
+    const urlEntries = entries.filter((e) => /(_URL|_DSN|_URI)$/.test(e.key) || e.key === "DATABASE_URL");
+    const consumed = new Set(urlEntries.map((e) => e.line));
+    for (const entry of urlEntries) {
+      const parsed = new UriParser().parse(entry.value);
+      if (parsed.length > 0) {
+        const first = parsed[0];
+        items.push({ partial: first.draft, format: "dotenv", line: entry.line, raw: entry.value });
+      }
+    }
+    const groups = /* @__PURE__ */ new Map();
+    for (const entry of entries) {
+      if (consumed.has(entry.line)) {
+        continue;
+      }
+      const prefix = this.prefixOf(entry.key);
+      if (!prefix) {
+        continue;
+      }
+      const bucket = groups.get(prefix) || [];
+      bucket.push(entry);
+      groups.set(prefix, bucket);
+    }
+    for (const [prefix, bucket] of groups) {
+      const partial = {};
+      const hintType = normalizeType(prefix.toLowerCase());
+      for (const entry of bucket) {
+        const field = this.fieldOf(entry.key);
+        if (field === "port") {
+          const n = Number(entry.value);
+          if (Number.isFinite(n)) {
+            partial.port = n;
+          }
+        } else if (field) {
+          partial[field] = entry.value;
+        }
+        if (hintType) {
+          partial.type = hintType;
+        }
+      }
+      if (Object.keys(partial).length > 0) {
+        items.push({ partial, format: "dotenv", line: bucket[0].line });
+      }
+    }
+    return normalizeBatch(items).connections;
+  }
+  entries(text) {
+    const out = [];
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i].trim();
+      if (!line || line.startsWith("#")) {
+        continue;
+      }
+      line = line.replace(/^export\s+/, "");
+      const eq = line.indexOf("=");
+      if (eq <= 0) {
+        continue;
+      }
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'")) {
+        value = value.slice(1, -1);
+      }
+      out.push({ key, value, line: i + 1 });
+    }
+    return out;
+  }
+  isConnectionKey(key) {
+    return /(_URL|_DSN|_URI)$/.test(key) || this.fieldOf(key) !== void 0;
+  }
+  /** MYSQL_HOST → MYSQL; DB_HOST → DB; HOST → '' (no group). */
+  prefixOf(key) {
+    const upper = key.toUpperCase();
+    for (const [prefix] of PREFIX_TYPES) {
+      if (upper === prefix) {
+        return prefix;
+      }
+      if (upper.startsWith(`${prefix}_`)) {
+        return prefix;
+      }
+    }
+    if (/^(DB|DATABASE)_/.test(upper)) {
+      return upper.split("_")[0];
+    }
+    return "";
+  }
+  /** MYSQL_HOST → 'host'; unknown suffix → undefined. */
+  fieldOf(key) {
+    const upper = key.toUpperCase();
+    const prefix = this.prefixOf(upper);
+    const tail = prefix && upper.startsWith(`${prefix}_`) ? upper.slice(prefix.length + 1) : upper;
+    for (const [suffix, field] of SUFFIX_FIELDS) {
+      if (tail === suffix) {
+        return field;
+      }
+    }
+    return void 0;
+  }
+};
+
+// daemon/src/core/connection/import/gridParser.ts
+var HEADER_ALIASES = [
+  {
+    keys: ["name", "\u540D\u79F0", "\u8FDE\u63A5\u540D", "\u8FDE\u63A5\u540D\u79F0"],
+    set: (p, v) => {
+      p.name = v;
+    }
+  },
+  {
+    keys: ["type", "\u7C7B\u578B", "db", "\u6570\u636E\u5E93\u7C7B\u578B"],
+    set: (p, v) => {
+      p.type = v;
+    }
+  },
+  {
+    keys: ["host", "\u4E3B\u673A", "\u5730\u5740", "\u670D\u52A1\u5668", "server", "ip"],
+    set: (p, v) => {
+      p.host = v;
+    }
+  },
+  {
+    keys: ["port", "\u7AEF\u53E3"],
+    set: (p, v) => {
+      const n = Number(v);
+      if (v && Number.isFinite(n)) {
+        p.port = n;
+      }
+    }
+  },
+  {
+    keys: ["user", "username", "\u7528\u6237\u540D", "\u7528\u6237", "\u8D26\u53F7"],
+    set: (p, v) => {
+      p.username = v;
+    }
+  },
+  {
+    keys: ["password", "\u5BC6\u7801", "pwd"],
+    set: (p, v) => {
+      p.password = v || void 0;
+    }
+  },
+  {
+    keys: ["database", "db", "\u6570\u636E\u5E93", "\u5E93\u540D"],
+    set: (p, v) => {
+      p.database = v || void 0;
+    }
+  },
+  {
+    keys: ["filepath", "path", "\u6587\u4EF6", "\u6587\u4EF6\u8DEF\u5F84", "file"],
+    set: (p, v) => {
+      p.filepath = v || void 0;
+    }
+  },
+  {
+    keys: ["group", "\u5206\u7EC4", "\u7EC4"],
+    set: (p, v) => {
+      p.group = v || void 0;
+    }
+  },
+  {
+    keys: ["tags", "\u6807\u7B7E"],
+    set: (p, v) => {
+      p.tags = v ? v.split(/[;|,，、]/).map((t) => t.trim()).filter(Boolean) : [];
+    }
+  },
+  {
+    keys: ["ssl", "sslmode", "ssl\u6A21\u5F0F"],
+    set: (p, v) => {
+      const mode = mapSslMode(v);
+      if (mode) {
+        p.ssl = { ...p.ssl || {}, mode };
+      }
+    }
+  },
+  {
+    keys: ["ssh_host", "ssh\u4E3B\u673A", "\u8DF3\u677F\u673A", "\u8DF3\u677F\u4E3B\u673A"],
+    set: (p, v) => {
+      p.ssh = { ...p.ssh || {}, enabled: true, host: v };
+    }
+  },
+  {
+    keys: ["ssh_user", "ssh\u7528\u6237"],
+    set: (p, v) => {
+      p.ssh = { ...p.ssh || {}, username: v };
+    }
+  },
+  {
+    keys: ["ssh_port"],
+    set: (p, v) => {
+      const n = Number(v);
+      if (Number.isFinite(n)) {
+        p.ssh = { ...p.ssh || {}, port: n };
+      }
+    }
+  },
+  {
+    keys: ["ssh_password", "ssh\u5BC6\u7801", "ssh_pass"],
+    set: (p, v) => {
+      p.ssh = { ...p.ssh || {}, password: v || void 0 };
+    }
+  },
+  {
+    keys: ["ssh_key", "ssh\u79C1\u94A5"],
+    set: (p, v) => {
+      p.ssh = { ...p.ssh || {}, privateKeyPath: v || void 0, authMethod: "privateKey" };
+    }
+  },
+  {
+    keys: ["color", "\u989C\u8272"],
+    set: (p, v) => {
+      p.color = v || void 0;
+    }
+  },
+  {
+    keys: ["comment", "\u5907\u6CE8", "\u8BF4\u660E"],
+    set: (p, v) => {
+      p.options = { ...p.options || {}, comment: v };
+    }
+  }
+];
+var HEADER_LOOKUP = (() => {
+  const map = /* @__PURE__ */ new Map();
+  for (const alias of HEADER_ALIASES) {
+    for (const key of alias.keys) {
+      map.set(key.toLowerCase(), alias.set);
+    }
+  }
+  return map;
+})();
+var GridParser = class {
+  get format() {
+    return "csv";
+  }
+  probe(text) {
+    const firstLine = text.split(/\r?\n/, 1)[0];
+    if (!firstLine) {
+      return 0;
+    }
+    if (firstLine.includes("	")) {
+      return this.headerScore(firstLine.split("	")) > 0 ? 0.8 : 0.35;
+    }
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length >= 2 && firstLine.includes(",")) {
+      const score = this.headerScore(this.splitCsvLine(firstLine));
+      return score > 0 ? 0.8 : 0;
+    }
+    return 0;
+  }
+  parse(text) {
+    const firstLine = text.split(/\r?\n/, 1)[0] || "";
+    const isTsv = firstLine.includes("	");
+    const delimiter = isTsv ? "	" : ",";
+    const rows = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (rows.length === 0) {
+      return [];
+    }
+    const split = (line) => isTsv ? line.split("	") : this.splitCsvLine(line);
+    const headers = split(rows[0]).map((h) => h.trim());
+    const matched = headers.filter((h) => HEADER_LOOKUP.has(h.toLowerCase())).length;
+    if (matched === 0) {
+      return [];
+    }
+    const items = [];
+    for (let i = 1; i < rows.length; i++) {
+      const cells = split(rows[i]);
+      const partial = {};
+      headers.forEach((header, col) => {
+        const setter = HEADER_LOOKUP.get(header.toLowerCase());
+        const value = (cells[col] ?? "").trim();
+        if (setter && value) {
+          setter(partial, value);
+        }
+      });
+      items.push({ partial, format: isTsv ? "tsv" : "csv", line: i + 1, raw: rows[i] });
+    }
+    return normalizeBatch(items).connections;
+  }
+  headerScore(cells) {
+    return cells.filter((c) => HEADER_LOOKUP.has(c.trim().toLowerCase())).length;
+  }
+  /** RFC-4180-ish CSV line splitter handling quotes and embedded delimiters. */
+  splitCsvLine(line) {
+    const cells = [];
+    let current = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') {
+            current += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          current += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        cells.push(current);
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current);
+    return cells;
+  }
+};
+
+// daemon/src/core/connection/import/jsonParser.ts
+var JsonParser = class {
+  get format() {
+    return "sqlens-json";
+  }
+  probe(text) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+      return 0;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return this.looksLikeConnectionArray(parsed) ? 0.9 : 0;
+      }
+      if (parsed && typeof parsed === "object") {
+        if (Array.isArray(parsed.connections)) {
+          return 1;
+        }
+        if (typeof parsed.dataSources !== "undefined") {
+          return 0;
+        }
+        return 0;
+      }
+      return 0;
+    } catch {
+      return 0;
+    }
+  }
+  parse(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text.trim());
+    } catch {
+      return [];
+    }
+    const entries = this.extractEntries(parsed);
+    const { connections: connections2 } = normalizeBatch(
+      entries.map((entry, i) => ({
+        partial: { ...entry, type: entry.type },
+        format: Array.isArray(parsed) ? "json-array" : "sqlens-json",
+        raw: JSON.stringify(entry),
+        line: Array.isArray(parsed) ? i + 1 : void 0
+      }))
+    );
+    return connections2;
+  }
+  extractEntries(parsed) {
+    const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.connections) ? parsed.connections : [];
+    return list.filter(
+      (entry) => !!entry && typeof entry === "object" && typeof entry.name === "string" && typeof entry.type === "string" && Object.values(DatabaseType).includes(entry.type)
+    );
+  }
+  looksLikeConnectionArray(arr) {
+    return arr.some(
+      (entry) => !!entry && typeof entry === "object" && typeof entry.type === "string" && Object.values(DatabaseType).includes(entry.type)
+    );
+  }
+};
+
+// daemon/src/core/connection/import/navicatParser.ts
+var PROVIDER_TYPES2 = {
+  mysql: "mysql" /* MySQL */,
+  mariadb: "mariadb" /* MariaDB */,
+  postgresql: "postgresql" /* PostgreSQL */,
+  pgsql: "postgresql" /* PostgreSQL */,
+  sqlite: "sqlite" /* SQLite */,
+  sqlserver: "mssql" /* MSSQL */,
+  mssql: "mssql" /* MSSQL */,
+  mongodb: "mongodb" /* MongoDB */,
+  mongo: "mongodb" /* MongoDB */,
+  redis: "redis" /* Redis */,
+  clickhouse: "clickhouse" /* ClickHouse */,
+  elasticsearch: "elasticsearch" /* Elasticsearch */
+};
+var NO_PASSWORD_ISSUE3 = {
+  severity: "warning",
+  message: "Navicat encrypts stored passwords \u2014 the password was not imported, fill it in before connecting"
+};
+var ATTRIBUTE_ALIASES = {
+  name: ["ConnectionName", "Name", "connectionName"],
+  host: ["Host", "ServerName", "host"],
+  port: ["Port", "port"],
+  username: ["UserName", "User", "userName", "username"],
+  database: ["Database", "InitialCatalog", "database"],
+  filepath: ["DatabaseFilePath", "DatabaseFile", "filePath"]
+};
+var NavicatParser = class {
+  get format() {
+    return "navicat";
+  }
+  probe(text) {
+    if (!/<NavicatConnection|<navicat/i.test(text)) {
+      return 0;
+    }
+    const providerTags = Object.keys(PROVIDER_TYPES2).map((k) => `<${k}\\b`).join("|");
+    return new RegExp(providerTags, "i").test(text) || /<server\b|<general\b/i.test(text) ? 0.9 : 0;
+  }
+  parse(text) {
+    const items = [];
+    for (const [provider, type] of Object.entries(PROVIDER_TYPES2)) {
+      const re = new RegExp(`<${provider}\\b([^>]*)/>|<${provider}\\b[^>]*>([\\s\\S]*?)</${provider}>`, "gi");
+      for (const m of text.matchAll(re)) {
+        const attrs = m[1] ?? m[2] ?? "";
+        items.push(this.build(type, attrs));
+      }
+    }
+    if (items.length === 0) {
+      for (const m of text.matchAll(/<(?:general|server)\b([^>]*)>/gi)) {
+        const attrs = m[1] || "";
+        const typeValue = this.attr(attrs, "ConnectionType") || this.attr(attrs, "connectionType") || this.attr(attrs, "Type");
+        const type = PROVIDER_TYPES2[String(typeValue || "").toLowerCase()];
+        if (type) {
+          items.push(this.build(type, attrs));
+        }
+      }
+    }
+    return normalizeBatch(items).connections;
+  }
+  build(type, attrs) {
+    const partial = {
+      type,
+      name: this.firstAttr(attrs, ATTRIBUTE_ALIASES.name),
+      username: this.firstAttr(attrs, ATTRIBUTE_ALIASES.username) || void 0
+    };
+    if (type === "sqlite" /* SQLite */) {
+      partial.filepath = this.firstAttr(attrs, ATTRIBUTE_ALIASES.filepath) || this.firstAttr(attrs, ATTRIBUTE_ALIASES.database) || void 0;
+    } else {
+      partial.host = this.firstAttr(attrs, ATTRIBUTE_ALIASES.host);
+      const port = Number(this.firstAttr(attrs, ATTRIBUTE_ALIASES.port));
+      if (Number.isFinite(port) && port > 0) {
+        partial.port = port;
+      }
+      partial.database = this.firstAttr(attrs, ATTRIBUTE_ALIASES.database) || void 0;
+    }
+    return {
+      partial,
+      format: "navicat",
+      raw: this.firstAttr(attrs, ATTRIBUTE_ALIASES.name),
+      extraIssues: [NO_PASSWORD_ISSUE3]
+    };
+  }
+  firstAttr(attrs, names) {
+    for (const name of names) {
+      const value = this.attr(attrs, name);
+      if (value !== void 0 && value !== "") {
+        return value;
+      }
+    }
+    return void 0;
+  }
+  attr(attrs, name) {
+    const m = attrs.match(new RegExp(`${name}="([^"]*)"`));
+    return m ? this.decodeEntities(m[1]) : void 0;
+  }
+  decodeEntities(value) {
+    return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  }
+};
+
+// daemon/src/core/connection/import/tablePlusParser.ts
+var KEY_ALIASES = {
+  name: ["name", "connectionName", "displayName"],
+  type: ["database", "driver", "type", "connectionType"],
+  host: ["host", "server", "hostname"],
+  port: ["port"],
+  username: ["user", "username", "login"],
+  database: ["databaseName", "initialDatabase", "dbName"],
+  filepath: ["path", "file", "sqliteFile"],
+  ssl: ["ssl", "sslEnabled", "useSSL", "useTls"],
+  sshHost: ["sshHost", "sshServer"],
+  sshPort: ["sshPort"],
+  sshUser: ["sshUser", "sshUsername"]
+};
+var TYPE_ALIASES2 = {
+  mysql: "mysql" /* MySQL */,
+  mariadb: "mariadb" /* MariaDB */,
+  postgres: "postgresql" /* PostgreSQL */,
+  postgresql: "postgresql" /* PostgreSQL */,
+  pgsql: "postgresql" /* PostgreSQL */,
+  sqlite: "sqlite" /* SQLite */,
+  sqlite3: "sqlite" /* SQLite */,
+  sqlserver: "mssql" /* MSSQL */,
+  mssql: "mssql" /* MSSQL */,
+  mongodb: "mongodb" /* MongoDB */,
+  mongo: "mongodb" /* MongoDB */,
+  redis: "redis" /* Redis */,
+  rediss: "redis" /* Redis */,
+  clickhouse: "clickhouse" /* ClickHouse */,
+  elasticsearch: "elasticsearch" /* Elasticsearch */
+};
+var NO_PASSWORD_ISSUE4 = {
+  severity: "warning",
+  message: "TablePlus keeps passwords in the system keychain \u2014 the password was not imported, fill it in before connecting"
+};
+var IGNORED_TYPES = /* @__PURE__ */ new Set(["cassandra", "h2", "derby"]);
+var TablePlusParser = class {
+  get format() {
+    return "tableplus";
+  }
+  probe(text) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+      return 0;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      const list = Array.isArray(parsed) ? parsed : parsed?.Connections;
+      if (!Array.isArray(list)) {
+        return 0;
+      }
+      return list.some(
+        (entry) => entry && typeof entry === "object" && typeof entry.database === "string" && TYPE_ALIASES2[entry.database.toLowerCase()] !== void 0
+      ) ? 0.95 : 0;
+    } catch {
+      return 0;
+    }
+  }
+  parse(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text.trim());
+    } catch {
+      return [];
+    }
+    const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray(parsed.Connections) ? parsed.Connections : [];
+    const items = [];
+    list.forEach((entry, i) => {
+      const item = this.build(entry);
+      if (item) {
+        items.push({ ...item, line: i + 1 });
+      }
+    });
+    return normalizeBatch(items).connections;
+  }
+  build(entry) {
+    if (!entry || typeof entry !== "object") {
+      return void 0;
+    }
+    const record = entry;
+    const typeKey = this.first(record, KEY_ALIASES.type) || "";
+    const type = TYPE_ALIASES2[String(typeKey).toLowerCase()];
+    if (!type || IGNORED_TYPES.has(String(typeKey).toLowerCase())) {
+      return void 0;
+    }
+    const partial = {
+      type,
+      name: this.first(record, KEY_ALIASES.name),
+      username: this.first(record, KEY_ALIASES.username) || void 0
+    };
+    if (type === "sqlite" /* SQLite */) {
+      partial.filepath = this.first(record, KEY_ALIASES.filepath) || void 0;
+    } else {
+      partial.host = this.first(record, KEY_ALIASES.host) || void 0;
+      const port = Number(this.first(record, KEY_ALIASES.port));
+      if (Number.isFinite(port) && port > 0) {
+        partial.port = port;
+      }
+      partial.database = this.first(record, KEY_ALIASES.database) || void 0;
+    }
+    const sslValue = String(this.first(record, KEY_ALIASES.ssl) || "").toLowerCase();
+    if (sslValue === "true" || sslValue === "1" || sslValue === "required") {
+      partial.ssl = { mode: "required" };
+    }
+    const sshHost = this.first(record, KEY_ALIASES.sshHost);
+    if (sshHost) {
+      const sshPort = Number(this.first(record, KEY_ALIASES.sshPort));
+      partial.ssh = {
+        enabled: true,
+        host: sshHost,
+        port: Number.isFinite(sshPort) && sshPort > 0 ? sshPort : 22,
+        username: this.first(record, KEY_ALIASES.sshUser) || ""
+      };
+    }
+    return {
+      partial,
+      format: "tableplus",
+      raw: this.first(record, KEY_ALIASES.name),
+      extraIssues: [NO_PASSWORD_ISSUE4]
+    };
+  }
+  /** First defined, non-empty value among the alias keys (case-insensitive). */
+  first(record, aliases) {
+    const lowerMap = /* @__PURE__ */ new Map();
+    for (const [key, value] of Object.entries(record)) {
+      lowerMap.set(key.toLowerCase(), value);
+    }
+    for (const alias of aliases) {
+      const value = lowerMap.get(alias.toLowerCase());
+      if (value !== void 0 && value !== null && String(value) !== "") {
+        return String(value);
+      }
+    }
+    return void 0;
+  }
+};
+
+// daemon/src/core/connection/import/springConfigParser.ts
+var DIALECT_TYPES = {
+  mysql: "mysql" /* MySQL */,
+  mariadb: "mariadb" /* MariaDB */,
+  postgresql: "postgresql" /* PostgreSQL */,
+  postgres: "postgresql" /* PostgreSQL */,
+  sqlite: "sqlite" /* SQLite */,
+  sqlserver: "mssql" /* MSSQL */,
+  mssql: "mssql" /* MSSQL */,
+  clickhouse: "clickhouse" /* ClickHouse */
+};
+var PREFIX_TYPES2 = {
+  "spring.redis": "redis" /* Redis */,
+  "spring.data.redis": "redis" /* Redis */,
+  redis: "redis" /* Redis */,
+  "spring.mongodb": "mongodb" /* MongoDB */,
+  "spring.data.mongodb": "mongodb" /* MongoDB */,
+  "spring.elasticsearch": "elasticsearch" /* Elasticsearch */,
+  "spring.elasticsearch.rest": "elasticsearch" /* Elasticsearch */
+};
+var SUFFIX_FIELDS2 = {
+  host: "host",
+  node: "host",
+  port: "port",
+  username: "username",
+  user: "username",
+  password: "password",
+  database: "database",
+  uris: "uris",
+  url: "url"
+};
+var JDBC_RE = /^jdbc:([a-z0-9]+):\/\/([^/?]+)(?:\/([^?]*))?(?:\?(.*))?$/i;
+var SpringConfigParser = class {
+  get format() {
+    return "spring";
+  }
+  probe(text) {
+    if (/jdbc:[a-z0-9]+:\/\//i.test(text)) {
+      return /(^|\n)\s*[\w.-]*datasource|spring\.datasource|jdbc-url/i.test(text) ? 1 : 0.7;
+    }
+    if (/^\s*(spring\.)?(data\.)?(datasource|redis|mongodb|elasticsearch)\b/m.test(text) && /^\s*[\w.-]*(host|url|uris|port)\s*[:=]/mi.test(text)) {
+      return 0.8;
+    }
+    return 0;
+  }
+  parse(text) {
+    const items = [];
+    const isProperties = /^[ \t]*[\w.-]+\s*=[^>]/m.test(text) && !/^\s*[\w-]+:\s*$/m.test(text);
+    if (isProperties) {
+      const pairs = this.propertiesPairs(text);
+      items.push(...this.jdbcGroups(pairs));
+      items.push(...this.splitKeyGroups(pairs));
+    } else {
+      items.push(...this.parseYamlJdbcBlocks(text));
+      items.push(...this.splitKeyGroups(this.flattenYamlKeys(text)));
+    }
+    return normalizeBatch(items).connections;
+  }
+  /** YAML: consecutive `url: jdbc:...` + username/password lines. */
+  parseYamlJdbcBlocks(text) {
+    const items = [];
+    const lines = text.split(/\r?\n/);
+    let current;
+    let urlIndent = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const urlMatch = line.match(/^(\s*)url\s*:\s*(\S+)/);
+      if (urlMatch && /^jdbc:/i.test(urlMatch[2])) {
+        const partial = this.fromJdbcUrl(this.unquote(urlMatch[2]));
+        if (partial) {
+          current = partial;
+          urlIndent = urlMatch[1].length;
+          items.push({ partial, format: "spring", line: i + 1, raw: urlMatch[2] });
+        } else {
+          current = void 0;
+        }
+        continue;
+      }
+      if (!current) {
+        continue;
+      }
+      const indent = line.length - line.trimStart().length;
+      if (indent < urlIndent) {
+        current = void 0;
+        continue;
+      }
+      const userMatch = line.match(/^\s*(?:username|user)\s*:\s*(\S+)/);
+      if (userMatch) {
+        current.username = this.unquote(userMatch[1]);
+        continue;
+      }
+      const passMatch = line.match(/^\s*password\s*:\s*(\S+)/);
+      if (passMatch) {
+        current.password = this.unquote(passMatch[1]);
+        continue;
+      }
+      const dbMatch = line.match(/^\s*database\s*:\s*(\S+)/);
+      if (dbMatch && !current.database) {
+        current.database = this.unquote(dbMatch[1]);
+      }
+    }
+    return items;
+  }
+  /** Flatten YAML nesting into `spring.redis.host`-style full keys. */
+  flattenYamlKeys(text) {
+    const out = [];
+    const stack = [];
+    for (const raw of text.split(/\r?\n/)) {
+      if (/^\s*#/.test(raw) || !raw.trim()) {
+        continue;
+      }
+      const indent = raw.length - raw.trimStart().length;
+      const m = raw.trim().match(/^([\w.-]+)\s*:\s*(.*)$/);
+      if (!m) {
+        continue;
+      }
+      while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
+        stack.pop();
+      }
+      const key = m[1];
+      const value = m[2].trim();
+      if (value === "" || value === "|" || value === ">") {
+        stack.push({ indent, key });
+        continue;
+      }
+      const fullKey = [...stack.map((s) => s.key), key].join(".").toLowerCase();
+      out.push([fullKey, this.unquote(value)]);
+    }
+    return out;
+  }
+  propertiesPairs(text) {
+    const out = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*([\w.-]+)\s*=\s*(.*?)\s*$/);
+      if (m) {
+        out.push([m[1].toLowerCase(), this.unquote(m[2])]);
+      }
+    }
+    return out;
+  }
+  /** Groups with a JDBC url (spring.datasource.url=jdbc:...). */
+  jdbcGroups(pairs) {
+    const items = [];
+    const groups = /* @__PURE__ */ new Map();
+    for (const [key, value] of pairs) {
+      const dot = key.lastIndexOf(".");
+      if (dot <= 0) {
+        continue;
+      }
+      const prefix = key.slice(0, dot);
+      const field = key.slice(dot + 1);
+      if (!["url", "jdbc-url", "username", "user", "password", "database"].includes(field)) {
+        continue;
+      }
+      const group = groups.get(prefix) || {};
+      group[field] = value;
+      groups.set(prefix, group);
+    }
+    for (const [prefix, group] of groups) {
+      const url = group["url"] || group["jdbc-url"];
+      if (!url || !/^jdbc:/i.test(url)) {
+        continue;
+      }
+      const partial = this.fromJdbcUrl(url);
+      if (!partial) {
+        continue;
+      }
+      if (group.username) {
+        partial.username = group.username;
+      }
+      if (group.password) {
+        partial.password = group.password;
+      }
+      if (group.database && !partial.database) {
+        partial.database = group.database;
+      }
+      items.push({ partial, format: "spring", raw: prefix });
+    }
+    return items;
+  }
+  /** redis/mongo/es split keys (spring.redis.host=…, mongodb.uris=…). */
+  splitKeyGroups(pairs) {
+    const items = [];
+    const groups = /* @__PURE__ */ new Map();
+    for (const [key, value] of pairs) {
+      for (const prefix of Object.keys(PREFIX_TYPES2)) {
+        const p = prefix.toLowerCase();
+        if (key !== p && !key.startsWith(`${p}.`)) {
+          continue;
+        }
+        const suffix = key === p ? "" : key.slice(p.length + 1);
+        if (suffix === "url" && /^jdbc:/i.test(value)) {
+          break;
+        }
+        const field = suffix ? SUFFIX_FIELDS2[suffix] : void 0;
+        if (!field) {
+          break;
+        }
+        const group = groups.get(prefix) || {};
+        group[field] = value;
+        groups.set(prefix, group);
+        break;
+      }
+    }
+    for (const [prefix, group] of groups) {
+      const type = PREFIX_TYPES2[prefix];
+      if (!type || Object.keys(group).length === 0) {
+        continue;
+      }
+      const partial = { type };
+      if (group.uris) {
+        Object.assign(partial, this.parseHttpUri(group.uris.split(",")[0].trim()));
+      } else if (group.url) {
+        Object.assign(partial, this.parseHttpUri(group.url));
+      } else {
+        if (group.host) {
+          partial.host = group.host;
+        }
+        if (group.port) {
+          const n = Number(group.port);
+          if (Number.isFinite(n)) {
+            partial.port = n;
+          }
+        }
+      }
+      if (group.username) {
+        partial.username = group.username;
+      }
+      if (group.password) {
+        partial.password = group.password;
+      }
+      if (Object.keys(partial).length > 1) {
+        items.push({ partial, format: "spring", raw: prefix });
+      }
+    }
+    return items;
+  }
+  /** jdbc:mysql://host:port/db?useSSL=false → partial config. */
+  fromJdbcUrl(url) {
+    const m = url.match(JDBC_RE);
+    if (!m) {
+      return void 0;
+    }
+    const dialect = m[1].toLowerCase();
+    const type = DIALECT_TYPES[dialect];
+    if (!type) {
+      return void 0;
+    }
+    const partial = { type };
+    if (type === "sqlite" /* SQLite */) {
+      partial.filepath = url.replace(/^jdbc:sqlite:/i, "");
+      return partial;
+    }
+    const authority = m[2];
+    const colon = authority.lastIndexOf(":");
+    if (colon > 0 && /^\d+$/.test(authority.slice(colon + 1))) {
+      partial.host = authority.slice(0, colon);
+      partial.port = Number(authority.slice(colon + 1));
+    } else {
+      partial.host = authority;
+    }
+    if (m[3]) {
+      const db = decodeURIComponent(m[3]);
+      if (db) {
+        partial.database = db;
+      }
+    }
+    const ssl = {};
+    const options = {};
+    if (m[4]) {
+      for (const pair of m[4].split("&")) {
+        const eq = pair.indexOf("=");
+        const key = eq >= 0 ? pair.slice(0, eq) : pair;
+        const value = eq >= 0 ? pair.slice(eq + 1) : "";
+        const lower = key.toLowerCase();
+        if (lower === "usessl") {
+          if (value === "false") {
+            ssl.mode = "disabled" /* Disabled */;
+          } else if (value === "true" || value === "required") {
+            ssl.mode = "required" /* Required */;
+          }
+        } else if (lower === "sslmode") {
+          if (value === "disable" || value === "disabled") {
+            ssl.mode = "disabled" /* Disabled */;
+          } else if (value === "require" || value === "required") {
+            ssl.mode = "required" /* Required */;
+          }
+        } else {
+          options[key] = value;
+        }
+      }
+    }
+    if (Object.keys(ssl).length > 0) {
+      partial.ssl = ssl;
+    }
+    if (Object.keys(options).length > 0) {
+      partial.options = options;
+    }
+    return partial;
+  }
+  /** http://host:9200 style URI (redis/es over plain URLs). */
+  parseHttpUri(uri) {
+    const m = uri.match(/^[a-z]+:\/\/([^/:?]+)(?::(\d+))?/i);
+    if (!m) {
+      return {};
+    }
+    return {
+      host: m[1],
+      port: m[2] ? Number(m[2]) : void 0
+    };
+  }
+  unquote(value) {
+    return value.replace(/^["']|["']$/g, "");
+  }
+};
+
+// daemon/src/core/connection/import/index.ts
+var PARSERS = [
+  new JsonParser(),
+  new DBeaverParser(),
+  new DataGripParser(),
+  new NavicatParser(),
+  new TablePlusParser(),
+  new SpringConfigParser(),
+  new EnvParser(),
+  new GridParser(),
+  new UriParser()
+];
+function parseConnections(text) {
+  const trimmed = (text || "").trim();
+  if (!trimmed) {
+    return { format: "unknown", connections: [], droppedIssues: [], error: "Empty input" };
+  }
+  let best;
+  for (const parser of PARSERS) {
+    const score = parser.probe(trimmed);
+    if (score > 0 && (!best || score > best.score)) {
+      best = { parser, score };
+    }
+  }
+  if (!best) {
+    return { format: "unknown", connections: [], droppedIssues: [], error: "Unrecognized format \u2014 expected sqlens JSON, connection URIs, CSV/TSV or .env content" };
+  }
+  const connections2 = best.parser.parse(trimmed);
+  const format = connections2[0]?.source.format ?? best.parser.format;
+  if (connections2.length === 0) {
+    const hint = format === "csv" || format === "tsv" ? " \u2014 the first row must be a header (e.g. name, host, port, username, password, database, type)" : "";
+    return { format, connections: connections2, droppedIssues: [], error: `No valid connections found in ${format} input${hint}` };
+  }
+  return { format, connections: connections2, droppedIssues: [] };
+}
+function formatLabel(format) {
+  switch (format) {
+    case "sqlens-json":
+      return "sqlens JSON";
+    case "json-array":
+      return "JSON array";
+    case "connection-uri":
+      return "connection URI";
+    case "csv":
+      return "CSV";
+    case "tsv":
+      return "TSV";
+    case "dotenv":
+      return ".env";
+    case "dbeaver":
+      return "DBeaver";
+    case "datagrip":
+      return "DataGrip";
+    case "navicat":
+      return "Navicat";
+    case "tableplus":
+      return "TablePlus";
+    case "spring":
+      return "Spring config";
+    default:
+      return "unknown";
+  }
+}
+
+// daemon/src/services/connectionTransfer.ts
+function isEncryptedValue(value) {
+  return typeof value === "string" && value.startsWith("enc:");
+}
+function sanitizeForExport(config, includeSecrets) {
+  const options = { ...config.options || {} };
+  delete options.sqlensProjectConfig;
+  delete options.sqlensWorkspaceRoot;
+  delete options.sqlensSourceFile;
+  return {
+    ...config,
+    password: includeSecrets ? config.password : void 0,
+    ssh: {
+      ...config.ssh,
+      password: includeSecrets ? config.ssh?.password : void 0,
+      passphrase: includeSecrets ? config.ssh?.passphrase : void 0
+    },
+    options
+  };
+}
+var ConnectionTransferService = class {
+  /** 创建服务；存储默认由路由层注入共享连接文件。 */
+  constructor(store) {
+    this.store = store;
+  }
+  logger = Logger.getInstance();
+  /**
+   * 导出指定连接。
+   *
+   * @param ids 需要导出的连接 id；为空时导出全部
+   * @param includePasswords 是否写入明文密码，默认关闭
+   */
+  exportConnections(ids = [], includePasswords = false) {
+    const all = this.store.load();
+    const selected = ids.length ? all.filter((item) => ids.includes(item.id)) : all;
+    if (!selected.length) {
+      throw new Error("\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u8FDE\u63A5");
+    }
+    const connections2 = selected.map((item) => sanitizeForExport(item, includePasswords));
+    const payload = {
+      version: 1,
+      source: "sqlens",
+      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      includePasswords,
+      connections: connections2
+    };
+    const date = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "");
+    this.logger.logInfo(`\u5DF2\u5BFC\u51FA ${connections2.length} \u4E2A\u8FDE\u63A5\uFF0C\u5305\u542B\u5BC6\u7801\uFF1A${includePasswords}`);
+    return {
+      filename: `sqlens-connections-${date}.json`,
+      content: JSON.stringify(payload, null, 2),
+      count: connections2.length,
+      includePasswords
+    };
+  }
+  /**
+   * 解析导入文本并生成脱敏预览。
+   *
+   * 解析失败时返回空列表与错误信息，由页面直接展示；警告保留在每条
+   * 连接上，便于用户确认后再提交。
+   */
+  previewImport(text) {
+    const result = parseConnections(text);
+    const label = formatLabel(result.format);
+    if (result.error) {
+      return { format: result.format, formatLabel: label, error: result.error, items: [], droppedIssues: [] };
+    }
+    return {
+      format: result.format,
+      formatLabel: label,
+      items: result.connections.map((connection, index) => ({
+        index,
+        name: connection.draft.name,
+        type: connection.draft.type,
+        host: connection.draft.host || void 0,
+        port: connection.draft.port || void 0,
+        username: connection.draft.username || void 0,
+        hasPassword: Boolean(connection.draft.password),
+        database: connection.draft.database || void 0,
+        filepath: connection.draft.filepath || void 0,
+        group: connection.draft.group,
+        issues: connection.issues.filter((issue) => issue.severity === "warning").map((issue) => issue.message)
+      })),
+      droppedIssues: result.droppedIssues.map((issue) => issue.message)
+    };
+  }
+  /**
+   * 提交导入。
+   *
+   * 重新解析原文后按索引取连接，保证预览与提交使用同一份数据；写入时
+   * 丢弃本机加密凭据、为重复 id 重新生成、为重复名称追加序号。
+   *
+   * @param text 导入原文
+   * @param picks 用户勾选的条目及可选的名称、分组覆盖
+   * @returns 实际写入的连接数量
+   */
+  commitImport(text, picks) {
+    const result = parseConnections(text);
+    if (result.error || !result.connections.length) {
+      throw new Error(result.error || "\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5");
+    }
+    const existing = this.store.load();
+    const existingIds = new Set(existing.map((item) => item.id));
+    const existingNames = new Set(existing.map((item) => item.name.toLowerCase()));
+    const incoming = [];
+    for (const pick of picks) {
+      const parsed = result.connections[pick.index];
+      if (!parsed) {
+        continue;
+      }
+      const draft = parsed.draft;
+      const id = !draft.id || existingIds.has(draft.id) ? randomUUID2() : draft.id;
+      const name = this.uniqueName(
+        String(pick.name ?? draft.name ?? "").trim() || "\u672A\u547D\u540D\u8FDE\u63A5",
+        existingNames
+      );
+      incoming.push({
+        ...draft,
+        id,
+        name,
+        group: String(pick.group ?? draft.group ?? "").trim() || void 0,
+        password: isEncryptedValue(draft.password) ? void 0 : draft.password,
+        ssh: {
+          ...draft.ssh,
+          password: isEncryptedValue(draft.ssh?.password) ? void 0 : draft.ssh?.password,
+          passphrase: isEncryptedValue(draft.ssh?.passphrase) ? void 0 : draft.ssh?.passphrase
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      });
+      existingIds.add(id);
+    }
+    if (!incoming.length) {
+      throw new Error("\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5");
+    }
+    this.store.save([...existing, ...incoming]);
+    this.logger.logInfo(`\u5DF2\u5BFC\u5165 ${incoming.length} \u4E2A\u8FDE\u63A5`);
+    return incoming.length;
+  }
+  /**
+   * 生成连接 URI，默认不包含密码。
+   *
+   * @param id 连接 id
+   * @param includePassword 是否包含明文密码
+   * @param includeSsh 是否附带 SSH 隧道参数
+   */
+  connectionUri(id, includePassword = false, includeSsh = false) {
+    const config = this.store.load().find((item) => item.id === id);
+    if (!config) {
+      throw new Error(`Connection not found: ${id}`);
+    }
+    return buildConnectionUri(config, { includePassword, includeSsh });
+  }
+  /** 生成不重复的显示名称，重复时追加 ` (2)`、` (3)` 等序号。 */
+  uniqueName(name, used) {
+    if (!used.has(name.toLowerCase())) {
+      used.add(name.toLowerCase());
+      return name;
+    }
+    let suffix = 2;
+    while (used.has(`${name} (${suffix})`.toLowerCase())) {
+      suffix++;
+    }
+    const unique = `${name} (${suffix})`;
+    used.add(unique.toLowerCase());
+    return unique;
+  }
+};
+
 // daemon/src/tools.ts
+var SQL_DRIVER_TYPES = /* @__PURE__ */ new Set([
+  "mysql",
+  "mariadb",
+  "postgresql",
+  "sqlite",
+  "mssql",
+  "clickhouse"
+]);
+var securityGuard = new SecurityGuard();
+var logger = Logger.getInstance();
+function resolveConnectionName(ctx, connectionId) {
+  try {
+    return ctx.connections.list().find((item) => item.id === connectionId)?.name;
+  } catch {
+    return void 0;
+  }
+}
 function normalizeSchema(ctx, connectionId, schema) {
   const value = typeof schema === "string" ? schema.trim() : "";
   if (!value) {
@@ -6959,6 +9107,21 @@ async function executeTool(name, args, ctx) {
       return { connections: ctx.connections.list() };
     case "list_databases":
       return { databases: await ctx.connections.listDatabases(connectionId) };
+    case "use_database": {
+      const database = String(args.database ?? "").trim();
+      if (!database) {
+        throw new Error("database is required");
+      }
+      const switched = await ctx.connections.useDatabase(connectionId, database);
+      const entry = ctx.connections.getDriver(switched.connectionId);
+      const current = await entry.driver.getCurrentDatabase().catch(() => database);
+      logger.logInfo(`MCP use_database: ${entry.config.name} -> ${current}`);
+      return {
+        connectionId: switched.connectionId,
+        connectionName: resolveConnectionName(ctx, switched.connectionId),
+        database: current
+      };
+    }
     case "list_schemas":
       return {
         schemas: await ctx.connections.listSchemas(
@@ -6987,6 +9150,48 @@ async function executeTool(name, args, ctx) {
       ]);
       return { table, schema, columns, primaryKey, indexes };
     }
+    case "explain_query": {
+      const text = String(args.sql ?? "").trim();
+      if (!text) {
+        throw new Error("sql is required");
+      }
+      const entry = ctx.connections.getDriver(connectionId);
+      const driverType = entry.driver.driverType;
+      const verdict = securityGuard.validate(text, {
+        readOnly: true,
+        allowWrite: false,
+        driverType
+      });
+      if (!verdict.ok) {
+        throw new Error(verdict.reason || "Statement blocked by security policy");
+      }
+      const statement = driverType === "mongodb" || driverType === "elasticsearch" ? text : verdict.statements?.[0] ?? text;
+      logger.logInfo(`MCP explain_query: ${entry.config.name} (${driverType})`);
+      switch (driverType) {
+        case "mssql": {
+          const result = await entry.driver.explainQuery(statement);
+          return { plan: result.rows.map((row) => row.map((value) => String(value)).join(" | ")).join("\n") };
+        }
+        case "mongodb": {
+          const result = await entry.driver.explainQuery(statement);
+          return {
+            plan: result.rows[0]?.[0],
+            note: "Use db.<coll>.find(...) or .aggregate(...)."
+          };
+        }
+        case "elasticsearch": {
+          const index = statement.match(/^\s*(?:GET|POST)\s+\/?([^/\s?]+)\/_search/i)?.[1] || "_all";
+          const body = statement.match(/\{[\s\S]*\}\s*$/)?.[0] || "";
+          const result = await entry.driver.explainSearch(index, body);
+          return { plan: result.rows[0]?.[0], columns: result.columns.map((column) => column.name) };
+        }
+        default: {
+          const prefix = driverType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ";
+          const result = await entry.driver.query(`${prefix}${statement}`);
+          return { columns: result.columns.map((column) => column.name), rows: result.rows };
+        }
+      }
+    }
     case "search_schema": {
       const keyword = String(args.keyword ?? "").trim().toLowerCase();
       if (!keyword) {
@@ -7008,6 +9213,31 @@ async function executeTool(name, args, ctx) {
         }
       }
       return { keyword, matches: hits.slice(0, 50) };
+    }
+    case "table_stats": {
+      const table = String(args.table ?? "").trim();
+      if (!table) {
+        throw new Error("table is required");
+      }
+      const schema = normalizeSchema(ctx, connectionId, args.schema);
+      const entry = ctx.connections.getDriver(connectionId);
+      const driverType = entry.driver.driverType;
+      let rowCount;
+      try {
+        const tables = await entry.driver.getTables(schema);
+        rowCount = tables.find((item) => item.name === table)?.rowCount;
+      } catch {
+      }
+      if (rowCount == null && SQL_DRIVER_TYPES.has(driverType)) {
+        const target = schema ? `${entry.driver.escapeIdentifier(schema)}.${entry.driver.escapeIdentifier(table)}` : entry.driver.escapeIdentifier(table);
+        const result = await entry.driver.query(`SELECT COUNT(*) FROM ${target}`);
+        const first = result.rows[0]?.[0];
+        const count = typeof first === "number" ? first : Number(first);
+        rowCount = Number.isFinite(count) ? count : void 0;
+      }
+      const indexes = await entry.driver.getIndexes(table, schema).catch(() => []);
+      logger.logInfo(`MCP table_stats: ${entry.config.name}.${table}, rows=${rowCount ?? "unknown"}`);
+      return { table, rowCount, indexCount: indexes.length, indexes };
     }
     case "run_query":
       return ctx.queries.run(connectionId, String(args.sql ?? ""), {
@@ -7035,7 +9265,7 @@ async function executeTool(name, args, ctx) {
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
-var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes2(24).toString("hex");
+var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes3(24).toString("hex");
 var connections = new ConnectionService();
 var connectionAdmin = new ConnectionAdminService(
   void 0,
@@ -7044,7 +9274,13 @@ var connectionAdmin = new ConnectionAdminService(
 var queries = new QueryService(connections);
 var settings = new SettingsService();
 var savedQueries = new SavedQueryService();
-var logger = Logger.getInstance();
+var history = new HistoryService();
+var grid = new GridService(connections);
+var connectionTransfer = new ConnectionTransferService({
+  load: loadSharedConnections,
+  save: saveSharedConnections
+});
+var logger2 = Logger.getInstance();
 async function readJson(req) {
   const chunks = [];
   let size = 0;
@@ -7108,6 +9344,28 @@ async function handle(req, res) {
     sendJson(res, 200, result);
     return;
   }
+  if (method === "GET" && path5 === "/connections/export") {
+    const ids = (url.searchParams.get("ids") || "").split(",").map((item) => item.trim()).filter(Boolean);
+    const includePasswords = url.searchParams.get("includePasswords") === "true";
+    sendJson(res, 200, connectionTransfer.exportConnections(ids, includePasswords));
+    return;
+  }
+  if (method === "POST" && path5 === "/connections/import/preview") {
+    const body = await readJson(req);
+    sendJson(res, 200, connectionTransfer.previewImport(String(body.text ?? "")));
+    return;
+  }
+  if (method === "POST" && path5 === "/connections/import") {
+    const body = await readJson(req);
+    const picks = Array.isArray(body.picks) ? body.picks.filter((item) => Boolean(item) && typeof item === "object").map((item) => ({
+      index: Number(item.index),
+      name: typeof item.name === "string" ? item.name : void 0,
+      group: typeof item.group === "string" ? item.group : void 0
+    })).filter((item) => Number.isInteger(item.index) && item.index >= 0) : [];
+    const count = connectionTransfer.commitImport(String(body.text ?? ""), picks);
+    sendJson(res, 200, { count });
+    return;
+  }
   const connectionIdMatch = /^\/connections\/([^/]+)$/.exec(path5);
   if (connectionIdMatch) {
     const id = decodeURIComponent(connectionIdMatch[1]);
@@ -7126,6 +9384,17 @@ async function handle(req, res) {
       sendJson(res, 200, { ok: true });
       return;
     }
+  }
+  const connectionUriMatch = /^\/connections\/([^/]+)\/uri$/.exec(path5);
+  if (method === "GET" && connectionUriMatch) {
+    const id = decodeURIComponent(connectionUriMatch[1]);
+    const uri = connectionTransfer.connectionUri(
+      id,
+      url.searchParams.get("includePassword") === "true",
+      url.searchParams.get("includeSsh") === "true"
+    );
+    sendJson(res, 200, { uri });
+    return;
   }
   if (method === "GET" && path5 === "/saved-queries") {
     const groups = await savedQueries.list();
@@ -7250,6 +9519,16 @@ async function handle(req, res) {
     sendJson(res, 200, { result });
     return;
   }
+  if (method === "POST" && path5 === "/grid/preview") {
+    const body = await readJson(req);
+    sendJson(res, 200, grid.preview(body));
+    return;
+  }
+  if (method === "POST" && path5 === "/grid/apply") {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.apply(body));
+    return;
+  }
   if (method === "POST" && path5 === "/cancel") {
     const body = await readJson(req);
     await queries.cancel(typeof body.connectionId === "string" ? body.connectionId : void 0);
@@ -7269,6 +9548,32 @@ async function handle(req, res) {
   }
   if (method === "GET" && path5 === "/settings") {
     sendJson(res, 200, settings.get());
+    return;
+  }
+  if (method === "GET" && path5 === "/history") {
+    sendJson(res, 200, { history: history.list() });
+    return;
+  }
+  if (method === "POST" && path5 === "/history") {
+    const body = await readJson(req);
+    sendJson(res, 200, { history: history.add(body) });
+    return;
+  }
+  if (method === "PUT" && path5 === "/history") {
+    const body = await readJson(req);
+    const items = Array.isArray(body.history) ? body.history : [];
+    sendJson(res, 200, { history: history.replace(items) });
+    return;
+  }
+  if (method === "DELETE" && path5 === "/history") {
+    history.clear();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  const historyIdMatch = /^\/history\/([^/]+)$/.exec(path5);
+  if (method === "DELETE" && historyIdMatch) {
+    const id = decodeURIComponent(historyIdMatch[1]);
+    sendJson(res, 200, { history: history.remove(id) });
     return;
   }
   if (method === "PUT" && path5 === "/settings") {
@@ -7294,10 +9599,10 @@ async function handle(req, res) {
       } catch {
       }
     };
-    for (const entry of logger.getLogs().slice(0, 50).reverse()) {
+    for (const entry of logger2.getLogs().slice(0, 50).reverse()) {
       send(entry);
     }
-    const off = logger.onDidAddLog(send);
+    const off = logger2.onDidAddLog(send);
     const timer = setInterval(() => {
       if (!res.destroyed && !res.writableEnded) {
         res.write(": ping\n\n");
@@ -7312,11 +9617,11 @@ async function handle(req, res) {
     return;
   }
   if (method === "GET" && path5 === "/logs") {
-    sendJson(res, 200, { logs: logger.getLogs().slice(0, 200) });
+    sendJson(res, 200, { logs: logger2.getLogs().slice(0, 200) });
     return;
   }
   if (method === "DELETE" && path5 === "/logs") {
-    logger.clear();
+    logger2.clear();
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -7325,7 +9630,7 @@ async function handle(req, res) {
 var server = http.createServer((req, res) => {
   handle(req, res).catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
-    logger.logError("Daemon request failed", error);
+    logger2.logError("Daemon request failed", error);
     if (!res.headersSent) {
       sendJson(res, 500, { error: message });
     } else {

@@ -89,7 +89,7 @@ npm run build     # 构建 daemon 与前端
 
 - `index.mjs`：magpie 插件入口。
 - `lib/host.mjs`：页面宿主、令牌校验、API 代理与 daemon 生命周期。
-- `lib/tools.mjs`：暴露给 magpie 的 8 个工具钩子。
+- `lib/tools.mjs`：暴露给 magpie 的 11 个工具钩子。
 - `daemon/src/`：数据库驱动、查询、设置与安全策略。
 - `web/src/`：双栏页面源码。
 - `page/`：magpie 沙箱入口与带路脚本。

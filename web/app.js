@@ -25957,7 +25957,10 @@ ${match.trim().toUpperCase()} `);
     columns: '<rect x="3.5" y="4" width="13" height="12" rx="1.4"/><path d="M7.2 4v12M12.8 4v12"/>',
     history: '<path d="M4 10a6 6 0 1 0 1.8-4.3"/><path d="M4 4.5V9h4.5"/><path d="M10 7v3.4l2.4 1.5"/>',
     more: '<circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/>',
-    file: '<path d="M6 3.5h5.2L14.5 7v9.5H6z"/><path d="M11.2 3.5V7h3.3"/>'
+    file: '<path d="M6 3.5h5.2L14.5 7v9.5H6z"/><path d="M11.2 3.5V7h3.3"/>',
+    upload: '<path d="M10 13.5v-9M6.2 8L10 4.2 13.8 8"/><path d="M4 16.5h12"/>',
+    folder: '<path d="M3.5 6.2h5l1.5 1.8h6.5v7.3H3.5z"/>',
+    link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>'
   };
   function icon(name2, filled = false) {
     const attrs = filled ? 'fill="currentColor" stroke="none"' : 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
@@ -25990,6 +25993,7 @@ ${match.trim().toUpperCase()} `);
       timer = setTimeout(() => fn(...args), delay);
     };
   }
+  var CONNECTION_GROUPS_KEY = "sqlens.connectionGroups";
   var state = {
     connections: [],
     activeId: "",
@@ -26005,6 +26009,7 @@ ${match.trim().toUpperCase()} `);
     savedLoading: false,
     groupCollapsed: /* @__PURE__ */ new Set(),
     knownGroups: /* @__PURE__ */ new Set(),
+    declaredGroups: new Set(loadDeclaredGroups()),
     lastActiveGroup: "",
     sectionCollapsed: /* @__PURE__ */ new Set(),
     schemaLoading: /* @__PURE__ */ new Set(),
@@ -26033,7 +26038,13 @@ ${match.trim().toUpperCase()} `);
       pageSize: 100,
       hidden: /* @__PURE__ */ new Set(),
       menu: "",
-      selected: null
+      selected: null,
+      editMode: false,
+      edits: /* @__PURE__ */ new Map(),
+      addedRows: [],
+      undoStack: [],
+      redoStack: [],
+      editingCell: null
     },
     history: [],
     logs: [],
@@ -26045,6 +26056,8 @@ ${match.trim().toUpperCase()} `);
   var draftTimer = 0;
   var logRetryTimer = 0;
   var savedDraft = "";
+  var addedRowSeq = 0;
+  var gridSaving = false;
   var DRAFT_KEY = "sqlens.draft";
   function toast(message, kind = "") {
     const item = document.createElement("div");
@@ -26102,12 +26115,32 @@ ${match.trim().toUpperCase()} `);
     const group = String(item.group || "").trim();
     return group || "\u672A\u5206\u7EC4";
   }
+  function loadDeclaredGroups() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(CONNECTION_GROUPS_KEY) || "[]");
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed.filter((name2) => typeof name2 === "string" && name2.trim()).map((name2) => name2.trim());
+    } catch {
+      return [];
+    }
+  }
+  function saveDeclaredGroups(groups) {
+    try {
+      localStorage.setItem(CONNECTION_GROUPS_KEY, JSON.stringify([...groups]));
+    } catch {
+    }
+  }
   function syncConnectionGroups() {
     const active = activeConnection();
     const activeGroup = active ? connectionGroupName(active) : "";
     let firstLoad = state.knownGroups.size === 0;
+    const groups = new Set(state.declaredGroups);
     for (const item of state.connections) {
-      const group = connectionGroupName(item);
+      groups.add(connectionGroupName(item));
+    }
+    for (const group of groups) {
       if (state.knownGroups.has(group)) {
         continue;
       }
@@ -26131,6 +26164,9 @@ ${match.trim().toUpperCase()} `);
   function renderConnectionsSection(conn) {
     const filtered = state.connections.filter((item) => matchesFilter(`${item.name} ${item.type} ${connectionGroupName(item)}`));
     const groups = /* @__PURE__ */ new Map();
+    for (const group of state.declaredGroups) {
+      groups.set(group, []);
+    }
     for (const item of filtered) {
       const name2 = connectionGroupName(item);
       if (!groups.has(name2)) {
@@ -26138,7 +26174,8 @@ ${match.trim().toUpperCase()} `);
       }
       groups.get(name2).push(item);
     }
-    const rows = [...groups.entries()].map(([group, items]) => {
+    const entries = [...groups.entries()].filter(([group, items]) => items.length > 0 || !state.filter || group.toLowerCase().includes(state.filter));
+    const rows = entries.map(([group, items]) => {
       const collapsed = state.groupCollapsed.has(group);
       const groupRows = items.map((item) => {
         const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
@@ -26151,6 +26188,9 @@ ${match.trim().toUpperCase()} `);
           <span class="row-actions">
             <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="\u7F16\u8F91\u8FDE\u63A5">
               ${icon("edit")}
+            </button>
+            <button class="ibtn" type="button" data-action="copy-connection-uri" data-id="${esc(item.id)}" title="\u590D\u5236\u8FDE\u63A5 URI">
+              ${icon("link")}
             </button>
             <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="\u5220\u9664\u8FDE\u63A5">
               ${icon("trash")}
@@ -26179,6 +26219,9 @@ ${match.trim().toUpperCase()} `);
           <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>\u8FDE\u63A5<span class="sec-count">${state.connections.length}</span>
         </button>
         <div class="sec-actions">
+          <button class="ibtn" type="button" data-action="import-connections" title="\u5BFC\u5165\u8FDE\u63A5">${icon("upload")}</button>
+          <button class="ibtn" type="button" data-action="export-connections" title="\u5BFC\u51FA\u8FDE\u63A5">${icon("download")}</button>
+          <button class="ibtn" type="button" data-action="add-group" title="\u65B0\u5EFA\u5206\u7EC4">${icon("folder")}</button>
           <button class="ibtn" type="button" data-action="add-connection" title="\u65B0\u589E\u8FDE\u63A5">${icon("plus")}</button>
           <button class="ibtn" type="button" data-action="refresh-connections" title="\u5237\u65B0\u8FDE\u63A5">${icon("refresh")}</button>
         </div>
@@ -26661,6 +26704,374 @@ ${match.trim().toUpperCase()} `);
       }
     });
   }
+  function createConnectionGroup() {
+    openPrompt({
+      title: "\u65B0\u5EFA\u5206\u7EC4",
+      label: "\u5206\u7EC4\u540D\u79F0",
+      placeholder: "\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883",
+      confirmText: "\u521B\u5EFA",
+      onConfirm: async (name2) => {
+        if (state.declaredGroups.has(name2)) {
+          toast("\u5206\u7EC4\u5DF2\u5B58\u5728", "err");
+          return;
+        }
+        const groups = new Set(state.declaredGroups);
+        groups.add(name2);
+        state.declaredGroups = groups;
+        saveDeclaredGroups(groups);
+        state.knownGroups.add(name2);
+        state.groupCollapsed.delete(name2);
+        closeModal();
+        renderRail();
+        toast(`\u5DF2\u521B\u5EFA\u5206\u7EC4\u300C${name2}\u300D`, "ok");
+      }
+    });
+  }
+  function importPreviewRow(item, selected, edit) {
+    const name2 = edit?.name ?? item.name;
+    const group = edit?.group ?? item.group ?? "";
+    const address = item.filepath || [item.host, item.port].filter((value) => value != null && value !== "").join(":");
+    const detail = [address, item.username, item.database].filter(Boolean).join(" \xB7 ");
+    const warnings = item.issues || [];
+    return `
+    <div class="imp-row ${selected ? "on" : ""}" data-index="${item.index}">
+      <label class="imp-check">
+        <input type="checkbox" data-imp-select="${item.index}" ${selected ? "checked" : ""}>
+      </label>
+      <div class="imp-main">
+        <div class="imp-head">
+          <span class="imp-type">${esc(item.type)}</span>
+          <span class="imp-name">${esc(name2)}</span>
+          ${item.hasPassword ? '<span class="imp-badge">\u542B\u5BC6\u7801</span>' : ""}
+          ${warnings.length ? `<span class="imp-warn" title="${esc(warnings.join("\n"))}">\u26A0 ${warnings.length}</span>` : ""}
+        </div>
+        ${detail ? `<div class="imp-detail">${esc(detail)}</div>` : ""}
+        ${selected ? `
+          <div class="imp-edit">
+            <label class="imp-field">
+              <span class="field-label">\u540D\u79F0</span>
+              <input class="text-input" type="text" data-imp-name="${item.index}" value="${esc(name2)}" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="imp-field">
+              <span class="field-label">\u5206\u7EC4</span>
+              <input class="text-input" type="text" data-imp-group="${item.index}" value="${esc(group)}" placeholder="\u672A\u5206\u7EC4" autocomplete="off" spellcheck="false">
+            </label>
+          </div>` : ""}
+        ${selected && warnings.length ? `<div class="imp-issues">${esc(warnings.join(" \xB7 "))}</div>` : ""}
+      </div>
+    </div>`;
+  }
+  function openImportConnections() {
+    let step = "source";
+    let text = "";
+    let preview = null;
+    let selected = /* @__PURE__ */ new Set();
+    let edits = {};
+    let defaultGroup = "";
+    let busy = false;
+    const render = () => {
+      dom.modal.classList.add("import-modal");
+      if (step === "preview" && preview) {
+        const warningCount = preview.items.reduce((sum, item) => sum + (item.issues?.length || 0), 0);
+        const rows = preview.items.map((item) => importPreviewRow(item, selected.has(item.index), edits[item.index])).join("");
+        dom.modal.innerHTML = `
+        <div class="modal-head">\u5BFC\u5165\u8FDE\u63A5
+          <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+        </div>
+        <div class="modal-body">
+          <div class="imp-meta">
+            <span>\u6765\u6E90\uFF1A${esc(preview.formatLabel || preview.format)} \xB7 \u5171 ${preview.items.length} \u6761</span>
+            ${warningCount ? `<span class="imp-warn">\u26A0 ${warningCount} \u6761\u8B66\u544A</span>` : ""}
+          </div>
+          <div class="imp-list">${rows || '<div class="sec-empty">\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5</div>'}</div>
+          ${preview.droppedIssues?.length ? `
+            <div class="imp-dropped">
+              <div class="imp-dropped-title">\u5DF2\u5FFD\u7565 ${preview.droppedIssues.length} \u6761\u8BB0\u5F55</div>
+              ${preview.droppedIssues.map((issue) => `<div>${esc(issue)}</div>`).join("")}
+            </div>` : ""}
+        </div>
+        <div class="modal-foot">
+          <span class="imp-summary">\u5DF2\u9009 ${selected.size} / ${preview.items.length}</span>
+          <button class="btn ghost" type="button" id="impBack">\u4E0A\u4E00\u6B65</button>
+          <button class="btn primary" type="button" id="impCommit" ${selected.size ? "" : "disabled"}>\u5BFC\u5165 ${selected.size} \u6761</button>
+        </div>`;
+        dom.modal.querySelector("#impBack").addEventListener("click", () => {
+          step = "source";
+          render();
+        });
+        dom.modal.querySelector("#impCommit").addEventListener("click", () => {
+          void commit();
+        });
+        for (const input of dom.modal.querySelectorAll("[data-imp-select]")) {
+          input.addEventListener("change", (event) => {
+            const index = Number(event.target.dataset.impSelect);
+            if (event.target.checked) {
+              selected.add(index);
+            } else {
+              selected.delete(index);
+            }
+            render();
+          });
+        }
+        for (const input of dom.modal.querySelectorAll("[data-imp-name], [data-imp-group]")) {
+          input.addEventListener("input", (event) => {
+            const isName = event.target.dataset.impName !== void 0;
+            const index = Number(isName ? event.target.dataset.impName : event.target.dataset.impGroup);
+            if (!Number.isInteger(index) || index < 0) {
+              return;
+            }
+            const item = preview.items.find((entry) => entry.index === index);
+            const current = edits[index] || { name: item?.name ?? "", group: item?.group ?? "" };
+            edits[index] = isName ? { ...current, name: event.target.value } : { ...current, group: event.target.value };
+          });
+        }
+        return;
+      }
+      dom.modal.innerHTML = `
+      <div class="modal-head">\u5BFC\u5165\u8FDE\u63A5
+        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">\u652F\u6301 sqlens JSON\u3001\u8FDE\u63A5 URI\u3001CSV / TSV\u3001.env\u3001Spring \u914D\u7F6E\u4EE5\u53CA DBeaver\u3001DataGrip\u3001Navicat\u3001TablePlus \u5BFC\u51FA\u6587\u4EF6\u3002</p>
+        <label class="imp-file">
+          <input type="file" id="impFile" accept=".json,.csv,.tsv,.txt,.env,.ncx,.yml,.yaml,.properties">
+          <span class="btn sm">${icon("upload")}\u9009\u62E9\u6587\u4EF6</span>
+          <span class="imp-file-name">${text ? "\u5DF2\u8BFB\u53D6\u5185\u5BB9\uFF0C\u53EF\u5728\u4E0B\u65B9\u6838\u5BF9" : "\u672A\u9009\u62E9\u6587\u4EF6"}</span>
+        </label>
+        <label class="prompt-field">
+          <span class="field-label">\u6216\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9</span>
+          <textarea class="text-input imp-textarea" id="impText" rows="8" spellcheck="false" placeholder="\u793A\u4F8B\uFF1Amysql://user@host:3306/db&#10;\u6216 DATABASE_URL=postgres://host/db">${esc(text)}</textarea>
+        </label>
+        <label class="prompt-field">
+          <span class="field-label">\u9ED8\u8BA4\u5206\u7EC4\uFF08\u53EF\u9009\uFF09</span>
+          <input class="text-input" type="text" id="impGroup" value="${esc(defaultGroup)}" placeholder="\u7559\u7A7A\u5219\u6CBF\u7528\u6587\u4EF6\u4E2D\u7684\u5206\u7EC4" autocomplete="off" spellcheck="false">
+        </label>
+        ${preview?.error ? `<div class="imp-error">${esc(preview.error)}</div>` : ""}
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
+        <button class="btn primary" type="button" id="impPreview" ${text.trim() ? "" : "disabled"}>\u9884\u89C8</button>
+      </div>`;
+      const fileInput = dom.modal.querySelector("#impFile");
+      const textarea = dom.modal.querySelector("#impText");
+      const groupInput = dom.modal.querySelector("#impGroup");
+      const previewButton = dom.modal.querySelector("#impPreview");
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        if (!file) {
+          return;
+        }
+        try {
+          text = await file.text();
+          defaultGroup = defaultGroup || groupFromFilename(file.name);
+          render();
+          toast(`\u5DF2\u8BFB\u53D6 ${file.name}`, "ok");
+        } catch (error) {
+          toast(error.message || String(error), "err");
+        }
+      });
+      textarea.addEventListener("input", () => {
+        text = textarea.value;
+        previewButton.disabled = !text.trim();
+      });
+      groupInput.addEventListener("input", () => {
+        defaultGroup = groupInput.value;
+      });
+      previewButton.addEventListener("click", () => {
+        void parse();
+      });
+    };
+    const groupFromFilename = (name2) => {
+      const base2 = String(name2 || "").replace(/\.[^.]+$/, "").trim();
+      return base2 && !/^(connections?|export|data)$/i.test(base2) ? base2 : "";
+    };
+    const parse = async () => {
+      if (busy) {
+        return;
+      }
+      if (!text.trim()) {
+        toast("\u8BF7\u5148\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9\u6216\u9009\u62E9\u6587\u4EF6", "err");
+        return;
+      }
+      busy = true;
+      try {
+        const result = await api("/connections/import/preview", { method: "POST", body: { text } });
+        preview = result;
+        if (result.error) {
+          toast(result.error, "err");
+          render();
+          return;
+        }
+        selected = new Set((result.items || []).map((item) => item.index));
+        edits = {};
+        for (const item of result.items || []) {
+          if (defaultGroup) {
+            edits[item.index] = { name: item.name, group: defaultGroup };
+          }
+        }
+        step = "preview";
+        render();
+      } catch (error) {
+        toast(error.message || String(error), "err");
+      } finally {
+        busy = false;
+      }
+    };
+    const commit = async () => {
+      if (busy || !preview) {
+        return;
+      }
+      const picks = [...selected].sort((left, right) => left - right).map((index) => {
+        const item = preview.items.find((entry) => entry.index === index);
+        const edit = edits[index] || {};
+        return {
+          index,
+          name: String(edit.name ?? item?.name ?? "").trim() || void 0,
+          group: String(edit.group ?? item?.group ?? defaultGroup ?? "").trim() || void 0
+        };
+      });
+      if (!picks.length) {
+        toast("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u6761\u8FDE\u63A5", "err");
+        return;
+      }
+      busy = true;
+      const button = dom.modal.querySelector("#impCommit");
+      if (button) {
+        button.disabled = true;
+      }
+      try {
+        const result = await api("/connections/import", { method: "POST", body: { text, picks } });
+        closeModal();
+        await loadConnections();
+        toast(`\u5DF2\u5BFC\u5165 ${result?.count ?? picks.length} \u6761\u8FDE\u63A5`, "ok");
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        if (button) {
+          button.disabled = false;
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    render();
+    dom.modalScrim.hidden = false;
+  }
+  function openExportConnections() {
+    if (!state.connections.length) {
+      toast("\u8FD8\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u8FDE\u63A5", "err");
+      return;
+    }
+    let selected = new Set(state.connections.map((item) => item.id));
+    let includePasswords = false;
+    let confirmingSecrets = false;
+    let busy = false;
+    const render = () => {
+      const rows = state.connections.map((item) => `
+      <label class="exp-row">
+        <input type="checkbox" data-exp-id="${esc(item.id)}" ${selected.has(item.id) ? "checked" : ""}>
+        <span class="imp-type">${esc(item.type)}</span>
+        <span class="imp-name">${esc(item.name)}</span>
+        <span class="exp-group">${esc(connectionGroupName(item))}</span>
+      </label>`).join("");
+      dom.modal.classList.add("import-modal");
+      dom.modal.innerHTML = `
+      <div class="modal-head">\u5BFC\u51FA\u8FDE\u63A5
+        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">\u5BFC\u51FA\u4E3A sqlens JSON\uFF0C\u53EF\u5728\u5176\u4ED6\u673A\u5668\u6216 VS Code \u6269\u5C55\u4E2D\u5BFC\u5165\u3002</p>
+        <div class="exp-list">${rows}</div>
+        <label class="conn-check exp-secret">
+          <input type="checkbox" id="expPasswords" ${includePasswords ? "checked" : ""}>
+          \u5305\u542B\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF08\u660E\u6587\u4FDD\u5B58\uFF0C\u8BF7\u8C28\u614E\u4F7F\u7528\uFF09
+        </label>
+        ${confirmingSecrets ? `
+          <div class="imp-error exp-confirm">
+            <div>\u5BFC\u51FA\u6587\u4EF6\u4F1A\u5305\u542B\u6570\u636E\u5E93\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF0C\u4EFB\u4F55\u62FF\u5230\u6587\u4EF6\u7684\u4EBA\u90FD\u80FD\u8BFB\u53D6\u3002</div>
+            <div class="exp-confirm-actions">
+              <button class="btn sm ghost" type="button" id="expSecretCancel">\u53D6\u6D88</button>
+              <button class="btn sm danger" type="button" id="expSecretOk">\u786E\u8BA4\u5305\u542B\u660E\u6587\u5BC6\u7801</button>
+            </div>
+          </div>` : ""}
+      </div>
+      <div class="modal-foot">
+        <span class="imp-summary">\u5DF2\u9009 ${selected.size} / ${state.connections.length}</span>
+        <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
+        <button class="btn primary" type="button" id="expSubmit" ${selected.size && !confirmingSecrets ? "" : "disabled"}>\u5BFC\u51FA</button>
+      </div>`;
+      dom.modal.querySelector("#expPasswords").addEventListener("change", (event) => {
+        const input = event.target;
+        if (!input.checked) {
+          includePasswords = false;
+          confirmingSecrets = false;
+          render();
+          return;
+        }
+        input.checked = false;
+        confirmingSecrets = true;
+        render();
+      });
+      dom.modal.querySelector("#expSecretCancel")?.addEventListener("click", () => {
+        confirmingSecrets = false;
+        render();
+      });
+      dom.modal.querySelector("#expSecretOk")?.addEventListener("click", () => {
+        includePasswords = true;
+        confirmingSecrets = false;
+        render();
+        toast("\u5DF2\u542F\u7528\u660E\u6587\u51ED\u636E\u5BFC\u51FA", "err");
+      });
+      for (const input of dom.modal.querySelectorAll("[data-exp-id]")) {
+        input.addEventListener("change", (event) => {
+          const id = event.target.dataset.expId;
+          if (event.target.checked) {
+            selected.add(id);
+          } else {
+            selected.delete(id);
+          }
+          render();
+        });
+      }
+      dom.modal.querySelector("#expSubmit").addEventListener("click", () => {
+        void submit();
+      });
+    };
+    const submit = async () => {
+      if (busy || !selected.size) {
+        return;
+      }
+      busy = true;
+      const button = dom.modal.querySelector("#expSubmit");
+      button.disabled = true;
+      try {
+        const ids = [...selected].join(",");
+        const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
+        downloadText(result.filename, result.content, "application/json");
+        closeModal();
+        toast(`\u5DF2\u5BFC\u51FA ${result.count} \u6761\u8FDE\u63A5`, "ok");
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        button.disabled = false;
+      } finally {
+        busy = false;
+      }
+    };
+    render();
+    dom.modalScrim.hidden = false;
+  }
+  async function copyConnectionUri(id) {
+    const conn = state.connections.find((item) => item.id === id);
+    if (!conn) {
+      return;
+    }
+    try {
+      const data = await api(`/connections/${encodeURIComponent(id)}/uri`);
+      await navigator.clipboard.writeText(data.uri || "");
+      toast(`\u5DF2\u590D\u5236\u300C${conn.name}\u300D\u7684 URI`, "ok");
+    } catch (error) {
+      toast(error.message || "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", "err");
+    }
+  }
   async function connectConnection(id, options = {}) {
     const conn = state.connections.find((item) => item.id === id);
     if (!conn) {
@@ -27009,7 +27420,13 @@ ${match.trim().toUpperCase()} `);
       pageSize: state.resultView.pageSize || 100,
       hidden: /* @__PURE__ */ new Set(),
       menu: "",
-      selected: null
+      selected: null,
+      editMode: false,
+      edits: /* @__PURE__ */ new Map(),
+      addedRows: [],
+      undoStack: [],
+      redoStack: [],
+      editingCell: null
     };
   }
   function columnName(column) {
@@ -27159,9 +27576,374 @@ ${match.trim().toUpperCase()} `);
         return true;
     }
   }
+  function resultEditable(set) {
+    if (!set || !set.rows.length) {
+      return false;
+    }
+    const conn = activeConnection();
+    return Boolean(conn?.connected);
+  }
+  function rowEditState(index) {
+    return state.resultView.edits.get(index) || null;
+  }
+  function gridRows(set) {
+    const rows = set.rows.map((row, index) => {
+      const edit = rowEditState(index);
+      return {
+        row: edit ? edit.data : Array.isArray(row) ? row : [row],
+        original: Array.isArray(row) ? row : [row],
+        index,
+        status: edit ? edit.status : "unchanged",
+        changedCols: edit ? edit.changedCols : [],
+        addedKey: ""
+      };
+    });
+    for (const added of state.resultView.addedRows) {
+      rows.push({
+        row: added.data,
+        original: [],
+        index: rows.length,
+        status: "added",
+        changedCols: added.data.map((cell, index) => cell === null || cell === void 0 ? -1 : index).filter((index) => index >= 0),
+        addedKey: added.key
+      });
+    }
+    return rows;
+  }
+  function gridRowByIndex(set, index) {
+    if (!set) {
+      return null;
+    }
+    return gridRows(set).find((item) => item.index === Number(index)) || null;
+  }
+  function hasGridChanges() {
+    return state.resultView.edits.size > 0 || state.resultView.addedRows.length > 0;
+  }
+  function pushGridUndo() {
+    state.resultView.undoStack.push({
+      edits: new Map(state.resultView.edits),
+      addedRows: state.resultView.addedRows.map((item) => ({ key: item.key, data: item.data.slice() }))
+    });
+    if (state.resultView.undoStack.length > 100) {
+      state.resultView.undoStack.shift();
+    }
+    state.resultView.redoStack = [];
+  }
+  function restoreGridSnapshot(snapshot) {
+    if (!snapshot) {
+      return false;
+    }
+    state.resultView.edits = new Map(snapshot.edits);
+    state.resultView.addedRows = snapshot.addedRows.map((item) => ({ key: item.key, data: item.data.slice() }));
+    state.resultView.editingCell = null;
+    state.resultView.quickRow = null;
+    return true;
+  }
+  function undoGridEdit() {
+    if (!state.resultView.undoStack.length) {
+      return;
+    }
+    state.resultView.redoStack.push({
+      edits: new Map(state.resultView.edits),
+      addedRows: state.resultView.addedRows.map((item) => ({ key: item.key, data: item.data.slice() }))
+    });
+    restoreGridSnapshot(state.resultView.undoStack.pop());
+    renderResultTable();
+  }
+  function redoGridEdit() {
+    if (!state.resultView.redoStack.length) {
+      return;
+    }
+    state.resultView.undoStack.push({
+      edits: new Map(state.resultView.edits),
+      addedRows: state.resultView.addedRows.map((item) => ({ key: item.key, data: item.data.slice() }))
+    });
+    restoreGridSnapshot(state.resultView.redoStack.pop());
+    renderResultTable();
+  }
+  function discardGridEdits() {
+    if (!hasGridChanges()) {
+      return;
+    }
+    state.resultView.edits = /* @__PURE__ */ new Map();
+    state.resultView.addedRows = [];
+    state.resultView.undoStack = [];
+    state.resultView.redoStack = [];
+    state.resultView.editingCell = null;
+    state.resultView.quickRow = null;
+    renderResult();
+    toast("\u5DF2\u653E\u5F03\u672A\u4FDD\u5B58\u7684\u4FEE\u6539");
+  }
+  function parseCellInput(text, column) {
+    const raw = String(text ?? "");
+    const type = columnType(column).toLowerCase();
+    const trimmed = raw.trim();
+    if (trimmed.toUpperCase() === "NULL") {
+      return null;
+    }
+    if (/^(bool|bit|boolean)/.test(type)) {
+      if (/^(true|1|t|yes)$/i.test(trimmed)) {
+        return true;
+      }
+      if (/^(false|0|f|no)$/i.test(trimmed)) {
+        return false;
+      }
+      return raw;
+    }
+    if (/^(int|smallint|bigint|tinyint|mediumint|serial|numeric|decimal|real|double|float|money|number)/.test(type)) {
+      const number2 = Number(trimmed);
+      return trimmed !== "" && Number.isFinite(number2) ? number2 : raw;
+    }
+    if (/(json|jsonb)/.test(type)) {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return raw;
+      }
+    }
+    return raw;
+  }
+  function sameCellValue(left, right) {
+    if (left === right) {
+      return true;
+    }
+    if (left === null || left === void 0 || right === null || right === void 0) {
+      return false;
+    }
+    if (typeof left === "object" && typeof right === "object") {
+      try {
+        return JSON.stringify(left) === JSON.stringify(right);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  function commitCellEdit(set, rowIndex, colIndex, value) {
+    const item = gridRowByIndex(set, rowIndex);
+    if (!item) {
+      return;
+    }
+    if (item.status === "added") {
+      const target = state.resultView.addedRows.find((added) => added.key === item.addedKey);
+      if (!target) {
+        return;
+      }
+      if (sameCellValue(target.data[colIndex], value)) {
+        return;
+      }
+      pushGridUndo();
+      const data2 = target.data.slice();
+      data2[colIndex] = value;
+      target.data = data2;
+      renderResultTable();
+      return;
+    }
+    if (item.status === "deleted") {
+      return;
+    }
+    const original = item.original.slice();
+    const previous = rowEditState(rowIndex);
+    const data = (previous ? previous.data : original).slice();
+    if (sameCellValue(data[colIndex], value)) {
+      return;
+    }
+    data[colIndex] = value;
+    const changedCols = data.map((cell, index) => ({ cell, index })).filter((entry) => !sameCellValue(entry.cell, original[entry.index])).map((entry) => entry.index);
+    pushGridUndo();
+    if (!changedCols.length) {
+      state.resultView.edits.delete(rowIndex);
+    } else {
+      state.resultView.edits.set(rowIndex, {
+        status: "modified",
+        data,
+        original,
+        changedCols
+      });
+    }
+    renderResultTable();
+  }
+  function addGridRow(set) {
+    if (!set) {
+      return;
+    }
+    pushGridUndo();
+    addedRowSeq += 1;
+    state.resultView.addedRows.push({
+      key: `new-${addedRowSeq}`,
+      data: set.columns.map(() => null)
+    });
+    state.resultView.page = Math.max(1, Math.ceil(gridRows(set).length / state.resultView.pageSize));
+    renderResultTable();
+    toast("\u5DF2\u65B0\u589E\u4E00\u884C\uFF0C\u53CC\u51FB\u5355\u5143\u683C\u586B\u5199\u6570\u636E", "ok");
+  }
+  function beginCellEdit(rowIndex, colIndex) {
+    if (!state.resultView.editMode) {
+      return;
+    }
+    state.resultView.selected = { row: Number(rowIndex), col: Number(colIndex) };
+    state.resultView.editingCell = { row: Number(rowIndex), col: Number(colIndex) };
+    renderResultTable();
+  }
+  function endCellEdit() {
+    state.resultView.editingCell = null;
+    renderResultTable();
+  }
+  function commitEditingCell(set, input, move) {
+    const cell = state.resultView.editingCell;
+    if (!set || !cell || !input) {
+      return;
+    }
+    const rowIndex = Number(input.dataset.row);
+    const colIndex = Number(input.dataset.col);
+    const column = set.columns[colIndex];
+    const value = parseCellInput(input.value, column);
+    state.resultView.editingCell = null;
+    commitCellEdit(set, rowIndex, colIndex, value);
+    if (move) {
+      moveCellEdit(set, rowIndex, colIndex, move);
+    }
+  }
+  function moveCellEdit(set, rowIndex, colIndex, direction) {
+    const columns = visibleColumnIndexes(set);
+    if (!columns.length) {
+      return;
+    }
+    const rows = filteredResultRows(set);
+    const pages = Math.max(1, Math.ceil(rows.length / state.resultView.pageSize));
+    const start = (Math.min(state.resultView.page, pages) - 1) * state.resultView.pageSize;
+    const pageRows = rows.slice(start, start + state.resultView.pageSize);
+    let rowPosition = pageRows.findIndex((item) => item.index === Number(rowIndex));
+    if (rowPosition < 0) {
+      rowPosition = 0;
+    }
+    let colPosition = columns.indexOf(Number(colIndex));
+    if (colPosition < 0) {
+      colPosition = 0;
+    }
+    let nextCol = colPosition + direction;
+    let nextRow = rowPosition;
+    if (nextCol >= columns.length) {
+      nextCol = 0;
+      nextRow += 1;
+    }
+    if (nextCol < 0) {
+      nextCol = columns.length - 1;
+      nextRow -= 1;
+    }
+    if (nextRow < 0 || nextRow >= pageRows.length) {
+      state.resultView.editingCell = null;
+      renderResultTable();
+      return;
+    }
+    state.resultView.selected = { row: pageRows[nextRow].index, col: columns[nextCol] };
+    state.resultView.editingCell = { row: pageRows[nextRow].index, col: columns[nextCol] };
+    renderResultTable();
+  }
+  function toggleDeleteGridRow(set, rowIndex) {
+    const item = gridRowByIndex(set, rowIndex);
+    if (!item) {
+      return;
+    }
+    pushGridUndo();
+    if (item.status === "added") {
+      state.resultView.addedRows = state.resultView.addedRows.filter((added) => added.key !== item.addedKey);
+    } else if (item.status === "deleted") {
+      state.resultView.edits.delete(item.index);
+    } else {
+      state.resultView.edits.set(item.index, {
+        status: "deleted",
+        data: item.row.slice(),
+        original: item.original.slice(),
+        changedCols: []
+      });
+    }
+    state.resultView.quickRow = null;
+    renderResultTable();
+  }
+  function gridChanges(set) {
+    const rows = [];
+    for (const edit of state.resultView.edits.values()) {
+      rows.push({
+        status: edit.status,
+        data: edit.data,
+        original: edit.original,
+        changedCols: edit.changedCols || []
+      });
+    }
+    for (const added of state.resultView.addedRows) {
+      rows.push({ status: "added", data: added.data, original: [], changedCols: [] });
+    }
+    return rows;
+  }
+  function gridRequest(set) {
+    const conn = activeConnection();
+    return {
+      connectionId: conn?.id,
+      table: state.selectedTable?.table,
+      schema: state.selectedTable?.schema,
+      querySql: state.query.sql,
+      columns: set.columns,
+      rows: gridChanges(set)
+    };
+  }
+  async function previewGridChanges() {
+    const set = activeResultSet();
+    if (!set || !hasGridChanges()) {
+      toast("\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4", "err");
+      return;
+    }
+    try {
+      const data = await api("/grid/preview", { method: "POST", body: gridRequest(set) });
+      const sql2 = String(data?.sql || "");
+      dom.modal.innerHTML = `
+      <div class="modal-head">\u53D8\u66F4\u9884\u89C8
+        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      </div>
+      <div class="modal-body"><pre class="sql-preview">${esc(sql2 || "-- \u6CA1\u6709\u53EF\u6267\u884C\u7684\u8BED\u53E5")}</pre></div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-close>\u5173\u95ED</button>
+        <button class="btn" type="button" id="copyPreviewSql">\u590D\u5236 SQL</button>
+      </div>`;
+      dom.modalScrim.hidden = false;
+      dom.modal.querySelector("#copyPreviewSql")?.addEventListener("click", () => {
+        navigator.clipboard.writeText(sql2).then(() => toast("\u5DF2\u590D\u5236\u9884\u89C8 SQL", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+      });
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    }
+  }
+  async function saveGridChanges() {
+    const set = activeResultSet();
+    if (!set || !hasGridChanges() || gridSaving) {
+      return;
+    }
+    gridSaving = true;
+    const sql2 = state.query.sql;
+    try {
+      const data = await api("/grid/apply", { method: "POST", body: gridRequest(set) });
+      const applied = Number(data?.applied) || 0;
+      state.resultView.edits = /* @__PURE__ */ new Map();
+      state.resultView.addedRows = [];
+      state.resultView.undoStack = [];
+      state.resultView.redoStack = [];
+      state.resultView.editingCell = null;
+      state.resultView.quickRow = null;
+      toast(`\u5DF2\u4FDD\u5B58 ${fmtNumber(applied)} \u5904\u53D8\u66F4`, "ok");
+      if (sql2) {
+        await runQuery(sql2, { keepEditor: true });
+      } else {
+        renderResult();
+      }
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    } finally {
+      gridSaving = false;
+    }
+  }
   function filteredResultRows(set) {
     const keyword2 = state.resultView.filter.trim().toLowerCase();
-    let rows = set.rows.map((row, index) => ({ row: Array.isArray(row) ? row : [row], index }));
+    let rows = gridRows(set);
     if (keyword2) {
       rows = rows.filter((item) => item.row.some((cell) => cellText(cell).toLowerCase().includes(keyword2)));
     }
@@ -27306,6 +28088,26 @@ ${match.trim().toUpperCase()} `);
     }
     return record;
   }
+  function renderGridEditBar(set) {
+    if (!resultEditable(set) || state.resultView.view !== "table") {
+      return "";
+    }
+    const dirty = hasGridChanges();
+    const selected = state.resultView.selected;
+    return `
+    <div class="grid-edit-bar ${state.resultView.editMode ? "on" : ""}">
+      <button class="result-tool ${state.resultView.editMode ? "on" : ""}" type="button" data-action="toggle-grid-edit" title="\u5F00\u542F\u540E\u53EF\u53CC\u51FB\u5355\u5143\u683C\u7F16\u8F91">${icon("edit")}\u7F16\u8F91\u6A21\u5F0F</button>
+      ${state.resultView.editMode ? `
+        <button class="result-tool" type="button" data-action="add-grid-row" title="\u5728\u7ED3\u679C\u672B\u5C3E\u65B0\u589E\u4E00\u884C">${icon("plus")}\u65B0\u589E\u884C</button>
+        <button class="result-tool" type="button" data-action="delete-grid-row" ${selected ? "" : "disabled"} title="\u6807\u8BB0\u9009\u4E2D\u884C\u5F85\u5220\u9664">${icon("trash")}\u5220\u9664\u884C</button>
+        <button class="result-tool" type="button" data-action="undo-grid" ${state.resultView.undoStack.length ? "" : "disabled"} title="\u64A4\u9500">\u64A4\u9500</button>
+        <button class="result-tool" type="button" data-action="redo-grid" ${state.resultView.redoStack.length ? "" : "disabled"} title="\u91CD\u505A">\u91CD\u505A</button>
+        <button class="result-tool" type="button" data-action="preview-grid" ${dirty ? "" : "disabled"} title="\u9884\u89C8\u5C06\u8981\u6267\u884C\u7684 SQL">\u9884\u89C8 SQL</button>
+        <button class="result-tool primary" type="button" data-action="save-grid" ${dirty ? "" : "disabled"} title="\u4FDD\u5B58\u5168\u90E8\u53D8\u66F4">${icon("download")}\u4FDD\u5B58${dirty ? ` (${gridChanges(set).length})` : ""}</button>
+        <button class="result-tool" type="button" data-action="discard-grid" ${dirty ? "" : "disabled"} title="\u653E\u5F03\u5168\u90E8\u672A\u4FDD\u5B58\u4FEE\u6539">\u653E\u5F03</button>
+      ` : ""}
+    </div>`;
+  }
   function renderResultStatus(result, total) {
     const affected = Number(result.affectedRows) > 0 ? `<span><b>${fmtNumber(result.affectedRows)}</b> \u884C\u53D7\u5F71\u54CD</span>` : "";
     const messages = (result.messages || []).filter(Boolean);
@@ -27369,6 +28171,7 @@ ${match.trim().toUpperCase()} `);
           ${state.resultView.menu === "export" ? renderResultMenu(active, "export") : ""}
         </div>
         ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">\u6E05\u7A7A\u5217\u7B5B\u9009</button>` : ""}
+        <div class="grid-edit-slot" id="gridEditSlot">${renderGridEditBar(active)}</div>
         <span class="pane-spacer"></span>
         ${renderResultStatus(result, total)}
       </div>` : `<div class="result-toolbar">${tabs}<span class="pane-spacer"></span>${renderResultStatus(result, 0)}</div>`;
@@ -27422,12 +28225,18 @@ ${match.trim().toUpperCase()} `);
   }
   function renderResultGrid(set, columns, pageRows) {
     const header = renderResultHeader(set, columns);
+    const editing = state.resultView.editMode ? state.resultView.editingCell : null;
     const body = pageRows.map((item) => `
-    <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""}">
-      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="\u6253\u5F00\u884C\u8BE6\u60C5">${item.index + 1}</td>
+    <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""} ${item.status === "added" ? "row-added" : ""} ${item.status === "modified" ? "row-modified" : ""} ${item.status === "deleted" ? "row-deleted" : ""}">
+      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="${item.status === "added" ? "\u65B0\u589E\u884C" : "\u6253\u5F00\u884C\u8BE6\u60C5"}">${item.status === "added" ? "+" : item.index + 1}</td>
       ${columns.map((col) => {
       const cell = item.row[col];
       const selected = state.resultView.selected?.row === item.index && state.resultView.selected?.col === col;
+      const isEditing = editing && editing.row === item.index && editing.col === col;
+      const dirty = item.status === "added" || (item.changedCols || []).includes(col);
+      if (isEditing) {
+        return `<td class="cell-editing ${dirty ? "cell-dirty" : ""}" data-row="${item.index}" data-col="${col}"><input class="cell-input" type="text" data-action="cell-input" data-row="${item.index}" data-col="${col}" value="${esc(cellText(cell) === "NULL" ? "" : cellText(cell))}" placeholder="NULL" spellcheck="false" autocomplete="off"></td>`;
+      }
       let cls = "";
       let content2 = esc(cellText(cell));
       if (cell === null || cell === void 0) {
@@ -27440,7 +28249,7 @@ ${match.trim().toUpperCase()} `);
       } else if (typeof cell === "object") {
         cls = "cell-json";
       }
-      return `<td class="${cls} ${selected ? "sel" : ""}" data-action="select-cell" data-row="${item.index}" data-col="${col}" title="${esc(cellText(cell))}">${content2}</td>`;
+      return `<td class="${cls} ${selected ? "sel" : ""} ${dirty ? "cell-dirty" : ""}" data-action="select-cell" data-row="${item.index}" data-col="${col}" title="${esc(cellText(cell))}">${content2}</td>`;
     }).join("")}
     </tr>`).join("");
     return `
@@ -27485,20 +28294,21 @@ ${match.trim().toUpperCase()} `);
       return;
     }
     const rowIndex = state.resultView.quickRow;
-    if (rowIndex === null || rowIndex === void 0 || !set.rows[rowIndex]) {
+    const item = rowIndex === null || rowIndex === void 0 ? null : gridRowByIndex(set, rowIndex);
+    if (!item) {
       host.hidden = true;
       host.innerHTML = "";
       document.querySelector(".result-body")?.classList.remove("with-quick");
       return;
     }
     document.querySelector(".result-body")?.classList.add("with-quick");
-    const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
+    const row = item.row;
     const keyword2 = state.resultView.quickFilter.trim().toLowerCase();
     const fields = set.columns.map((column, index) => ({ column, index, value: row[index] })).filter((field) => !state.resultView.hidden.has(field.index)).filter((field) => !keyword2 || columnName(field.column).toLowerCase().includes(keyword2));
     host.hidden = false;
     host.innerHTML = `
     <div class="quick-head">
-      <b>\u884C ${rowIndex + 1}</b>
+      <b>${item.status === "added" ? "\u65B0\u589E\u884C" : `\u884C ${rowIndex + 1}`}</b>
       <span class="pane-spacer"></span>
       <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="\u590D\u5236\u6574\u884C JSON">${icon("copy")}</button>
       <button class="ibtn sm" type="button" data-action="close-quick" title="\u5173\u95ED\u884C\u8BE6\u60C5">${icon("close")}</button>
@@ -27561,6 +28371,17 @@ ${match.trim().toUpperCase()} `);
     if (count) {
       count.textContent = state.resultView.filter ? `\u5339\u914D ${fmtNumber(total)} \u884C` : `\u5171 ${fmtNumber(total)} \u884C`;
     }
+    const editSlot = document.getElementById("gridEditSlot");
+    if (editSlot) {
+      editSlot.innerHTML = renderGridEditBar(set);
+    }
+    if (state.resultView.editMode && state.resultView.editingCell) {
+      const input = document.querySelector("input[data-action='cell-input']");
+      if (input && document.activeElement !== input) {
+        input.focus();
+        input.select();
+      }
+    }
   }
   function rerenderResultWithFocus(selector, caret) {
     renderResultTable();
@@ -27572,32 +28393,63 @@ ${match.trim().toUpperCase()} `);
     const position = Math.min(Number(caret) || 0, input.value.length);
     input.setSelectionRange(position, position);
   }
-  function loadHistory() {
+  var LEGACY_HISTORY_KEY = "sqlens.history";
+  function readLegacyHistory() {
     try {
-      const parsed = JSON.parse(localStorage.getItem("sqlens.history") || "[]");
-      state.history = Array.isArray(parsed) ? parsed.slice(0, 200) : [];
+      const parsed = JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
-      state.history = [];
+      return [];
     }
   }
-  function persistHistory() {
+  async function loadHistory() {
+    const legacy = readLegacyHistory();
     try {
-      localStorage.setItem("sqlens.history", JSON.stringify(state.history.slice(0, 200)));
+      const data = await api("/history");
+      let items = Array.isArray(data?.history) ? data.history : [];
+      if (!items.length && legacy.length) {
+        const migrated = await api("/history", { method: "PUT", body: { history: legacy } });
+        items = Array.isArray(migrated?.history) ? migrated.history : [];
+      }
+      state.history = items.slice(0, 500);
+      if (legacy.length) {
+        try {
+          localStorage.removeItem(LEGACY_HISTORY_KEY);
+        } catch {
+        }
+      }
     } catch {
+      state.history = legacy.slice(0, 500);
     }
-  }
-  function pushHistory(entry) {
-    state.history.unshift({
-      id: `h-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-      ...entry
-    });
-    if (state.history.length > 200) {
-      state.history.length = 200;
-    }
-    persistHistory();
     if (state.consoleTab === "history") {
       renderHistory();
     }
+  }
+  function pushHistory(entry) {
+    const item = {
+      id: `h-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      ...entry
+    };
+    state.history.unshift(item);
+    if (state.history.length > 500) {
+      state.history.length = 500;
+    }
+    if (state.consoleTab === "history") {
+      renderHistory();
+    }
+    api("/history", { method: "POST", body: item }).then((data) => {
+      if (Array.isArray(data?.history)) {
+        state.history = data.history.slice(0, 500);
+      }
+      if (state.consoleTab === "history") {
+        renderHistory();
+      }
+    }).catch(() => toast("\u6267\u884C\u5386\u53F2\u4FDD\u5B58\u5931\u8D25", "err"));
+  }
+  async function clearHistory() {
+    state.history = [];
+    renderHistory();
+    await api("/history", { method: "DELETE" });
   }
   function renderHistory() {
     if (!state.history.length) {
@@ -27951,7 +28803,7 @@ ${match.trim().toUpperCase()} `);
   function closeModal() {
     dom.modalScrim.hidden = true;
     dom.modal.innerHTML = "";
-    dom.modal.classList.remove("conn-modal");
+    dom.modal.classList.remove("conn-modal", "import-modal");
   }
   async function previewTable(schema, table) {
     const qualified = qualifiedTable(table, schema);
@@ -28251,6 +29103,22 @@ ${match.trim().toUpperCase()} `);
         deleteConnection(target.dataset.id);
         return;
       }
+      if (action === "import-connections") {
+        openImportConnections();
+        return;
+      }
+      if (action === "export-connections") {
+        openExportConnections();
+        return;
+      }
+      if (action === "add-group") {
+        createConnectionGroup();
+        return;
+      }
+      if (action === "copy-connection-uri") {
+        void copyConnectionUri(target.dataset.id);
+        return;
+      }
       if (action === "refresh-saved-queries") {
         void loadSavedQueries().then(() => toast("\u6536\u85CF\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
         return;
@@ -28341,9 +29209,7 @@ ${match.trim().toUpperCase()} `);
         return;
       }
       if (state.consoleTab === "history") {
-        state.history = [];
-        persistHistory();
-        renderHistory();
+        void clearHistory().catch((error) => toast(error.message, "err"));
         return;
       }
       state.query.result = null;
@@ -28434,6 +29300,59 @@ ${match.trim().toUpperCase()} `);
         };
         dom.consoleBody.querySelectorAll("td.sel").forEach((cell) => cell.classList.remove("sel"));
         target.classList.add("sel");
+        if (state.resultView.editMode) {
+          state.resultView.editingCell = {
+            row: Number(target.dataset.row),
+            col: Number(target.dataset.col)
+          };
+          renderResultTable();
+        }
+        return;
+      }
+      if (action === "toggle-grid-edit") {
+        state.resultView.editMode = !state.resultView.editMode;
+        state.resultView.editingCell = null;
+        if (!state.resultView.editMode && hasGridChanges()) {
+          toast("\u5DF2\u9000\u51FA\u7F16\u8F91\u6A21\u5F0F\uFF0C\u672A\u4FDD\u5B58\u7684\u4FEE\u6539\u4ECD\u4FDD\u7559", "ok");
+        }
+        renderResultTable();
+        return;
+      }
+      if (action === "add-grid-row") {
+        const set = activeResultSet();
+        if (set) {
+          addGridRow(set);
+        }
+        return;
+      }
+      if (action === "delete-grid-row") {
+        const set = activeResultSet();
+        const selected = state.resultView.selected;
+        if (!set || !selected) {
+          toast("\u8BF7\u5148\u9009\u4E2D\u4E00\u884C", "err");
+          return;
+        }
+        toggleDeleteGridRow(set, selected.row);
+        return;
+      }
+      if (action === "undo-grid") {
+        undoGridEdit();
+        return;
+      }
+      if (action === "redo-grid") {
+        redoGridEdit();
+        return;
+      }
+      if (action === "preview-grid") {
+        void previewGridChanges();
+        return;
+      }
+      if (action === "save-grid") {
+        void saveGridChanges();
+        return;
+      }
+      if (action === "discard-grid") {
+        discardGridEdits();
         return;
       }
       if (action === "row-detail") {
@@ -28450,10 +29369,11 @@ ${match.trim().toUpperCase()} `);
       if (action === "copy-row-json") {
         const set = activeResultSet();
         const rowIndex = Number(target.dataset.row);
-        if (!set || !set.rows[rowIndex]) {
+        const item = set ? gridRowByIndex(set, rowIndex) : null;
+        if (!item) {
           return;
         }
-        const record = rowRecord(Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]], set, visibleColumnIndexes(set));
+        const record = rowRecord(item.row, set, visibleColumnIndexes(set));
         navigator.clipboard.writeText(JSON.stringify(record, null, 2)).then(() => toast("\u5DF2\u590D\u5236\u884C JSON", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
         return;
       }
@@ -28461,11 +29381,11 @@ ${match.trim().toUpperCase()} `);
         const set = activeResultSet();
         const rowIndex = Number(target.dataset.row);
         const columnIndex = Number(target.dataset.col);
-        if (!set || !set.rows[rowIndex]) {
+        const item = set ? gridRowByIndex(set, rowIndex) : null;
+        if (!item) {
           return;
         }
-        const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
-        navigator.clipboard.writeText(outputText(row[columnIndex])).then(() => toast("\u5DF2\u590D\u5236\u5B57\u6BB5\u503C", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+        navigator.clipboard.writeText(outputText(item.row[columnIndex])).then(() => toast("\u5DF2\u590D\u5236\u5B57\u6BB5\u503C", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
         return;
       }
       if (action === "result-page") {
@@ -28521,6 +29441,54 @@ ${match.trim().toUpperCase()} `);
         state.resultView.quickFilter = event.target.value;
         rerenderResultWithFocus("#quickFilter", event.target.selectionStart);
       }
+    });
+    dom.consoleBody.addEventListener("dblclick", (event) => {
+      const cell = event.target.closest?.("td[data-action='select-cell']");
+      if (!cell || !state.resultView.editMode) {
+        return;
+      }
+      event.preventDefault();
+      beginCellEdit(cell.dataset.row, cell.dataset.col);
+    });
+    dom.consoleBody.addEventListener("keydown", (event) => {
+      const input = event.target;
+      if (input?.dataset?.action !== "cell-input") {
+        return;
+      }
+      const set = activeResultSet();
+      if (!set) {
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitEditingCell(set, input, 0);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        endCellEdit();
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        commitEditingCell(set, input, event.shiftKey ? -1 : 1);
+      }
+    });
+    dom.consoleBody.addEventListener("focusout", (event) => {
+      const input = event.target;
+      if (input?.dataset?.action !== "cell-input") {
+        return;
+      }
+      const cell = state.resultView.editingCell;
+      if (!cell || cell.row !== Number(input.dataset.row) || cell.col !== Number(input.dataset.col)) {
+        return;
+      }
+      const set = activeResultSet();
+      if (!set) {
+        return;
+      }
+      state.resultView.editingCell = null;
+      commitCellEdit(set, cell.row, cell.col, parseCellInput(input.value, set.columns[cell.col]));
     });
     dom.consoleBody.addEventListener("change", (event) => {
       if (event.target.id === "resultPageSize") {
@@ -28611,7 +29579,7 @@ ${match.trim().toUpperCase()} `);
     wireWorkbench();
     wireModal();
     wireSplitters();
-    loadHistory();
+    await loadHistory();
     setStatus("run", "\u52A0\u8F7D\u4E2D");
     const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);
     for (const result of results) {

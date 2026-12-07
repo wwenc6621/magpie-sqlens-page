@@ -1,6 +1,8 @@
 import type { ConnectionService } from './services/connections';
 import type { QueryService } from './services/query';
 import type { SettingsService } from './services/settings';
+import { SecurityGuard } from './core/mcp/SecurityGuard';
+import { Logger } from './core/utils/Logger';
 
 export interface ToolDefinition {
   name: string;
@@ -12,6 +14,33 @@ export interface ToolContext {
   connections: ConnectionService;
   queries: QueryService;
   settings: SettingsService;
+}
+
+/** SQL 家族驱动，供表统计与 EXPLAIN 分支复用。 */
+const SQL_DRIVER_TYPES = new Set([
+  'mysql',
+  'mariadb',
+  'postgresql',
+  'sqlite',
+  'mssql',
+  'clickhouse',
+]);
+
+const securityGuard = new SecurityGuard();
+const logger = Logger.getInstance();
+
+/**
+ * 解析连接名称。
+ *
+ * 工具返回值需要同时给出 id 与可读名称，便于 AI 在会话中引用；
+ * 连接列表读取失败时返回 undefined，不影响主流程。
+ */
+function resolveConnectionName(ctx: ToolContext, connectionId: string): string | undefined {
+  try {
+    return ctx.connections.list().find(item => item.id === connectionId)?.name;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -75,6 +104,19 @@ export function toolDefinitions(): ToolDefinition[] {
       },
     },
     {
+      name: 'use_database',
+      description: 'Switch the current database on a connected connection. Call list_databases first to see the available databases.',
+      parameters: {
+        type: 'object',
+        properties: {
+          connectionId: connectionArg,
+          database: { type: 'string', description: 'Database name to switch to.' },
+        },
+        required: ['database'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'list_schemas',
       description: 'List logical schemas on an open connection. SQLite returns "main"; MySQL and ClickHouse return none because the database is the namespace.',
       parameters: {
@@ -114,6 +156,19 @@ export function toolDefinitions(): ToolDefinition[] {
       },
     },
     {
+      name: 'explain_query',
+      description: 'Get the execution plan of a read query WITHOUT executing it. SQL connections use EXPLAIN (SQLite: EXPLAIN QUERY PLAN); SQL Server uses SET STATISTICS PROFILE; MongoDB explains a find/aggregate call; Elasticsearch profiles a search request.',
+      parameters: {
+        type: 'object',
+        properties: {
+          connectionId: connectionArg,
+          sql: { type: 'string', description: 'The read statement or request to explain (not executed).' },
+        },
+        required: ['sql'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'search_schema',
       description: 'Search table and column names by keyword in the current schema.',
       parameters: {
@@ -124,6 +179,20 @@ export function toolDefinitions(): ToolDefinition[] {
           schema: schemaArg,
         },
         required: ['keyword'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'table_stats',
+      description: 'Get row count and index metadata for a table. Helps judge data volume before writing queries.',
+      parameters: {
+        type: 'object',
+        properties: {
+          connectionId: connectionArg,
+          table: { type: 'string', description: 'Table name.' },
+          schema: schemaArg,
+        },
+        required: ['table'],
         additionalProperties: false,
       },
     },
@@ -166,6 +235,19 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       return { connections: ctx.connections.list() };
     case 'list_databases':
       return { databases: await ctx.connections.listDatabases(connectionId) };
+    case 'use_database': {
+      const database = String(args.database ?? '').trim();
+      if (!database) { throw new Error('database is required'); }
+      const switched = await ctx.connections.useDatabase(connectionId, database);
+      const entry = ctx.connections.getDriver(switched.connectionId);
+      const current = await entry.driver.getCurrentDatabase().catch(() => database);
+      logger.logInfo(`MCP use_database: ${entry.config.name} -> ${current}`);
+      return {
+        connectionId: switched.connectionId,
+        connectionName: resolveConnectionName(ctx, switched.connectionId),
+        database: current,
+      };
+    }
     case 'list_schemas':
       return {
         schemas: await ctx.connections.listSchemas(
@@ -192,6 +274,56 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       ]);
       return { table, schema, columns, primaryKey, indexes };
     }
+    case 'explain_query': {
+      const text = String(args.sql ?? '').trim();
+      if (!text) { throw new Error('sql is required'); }
+      const entry = ctx.connections.getDriver(connectionId);
+      const driverType = entry.driver.driverType;
+      const verdict = securityGuard.validate(text, {
+        readOnly: true,
+        allowWrite: false,
+        driverType,
+      });
+      if (!verdict.ok) {
+        throw new Error(verdict.reason || 'Statement blocked by security policy');
+      }
+      const statement = driverType === 'mongodb' || driverType === 'elasticsearch'
+        ? text
+        : (verdict.statements?.[0] ?? text);
+      logger.logInfo(`MCP explain_query: ${entry.config.name} (${driverType})`);
+
+      switch (driverType) {
+        case 'mssql': {
+          const result = await (entry.driver as unknown as { explainQuery(sql: string): Promise<{ rows: unknown[][] }> })
+            .explainQuery(statement);
+          return { plan: result.rows.map(row => row.map(value => String(value)).join(' | ')).join('\n') };
+        }
+        case 'mongodb': {
+          const result = await (entry.driver as unknown as { explainQuery(sql: string): Promise<{ rows: unknown[][] }> })
+            .explainQuery(statement);
+          return {
+            plan: result.rows[0]?.[0],
+            note: 'Use db.<coll>.find(...) or .aggregate(...).',
+          };
+        }
+        case 'elasticsearch': {
+          const index = statement.match(/^\s*(?:GET|POST)\s+\/?([^/\s?]+)\/_search/i)?.[1] || '_all';
+          const body = statement.match(/\{[\s\S]*\}\s*$/)?.[0] || '';
+          const result = await (entry.driver as unknown as {
+            explainSearch(index: string, bodyJson: string): Promise<{
+              columns: Array<{ name: string }>;
+              rows: unknown[][];
+            }>;
+          }).explainSearch(index, body);
+          return { plan: result.rows[0]?.[0], columns: result.columns.map(column => column.name) };
+        }
+        default: {
+          const prefix = driverType === 'sqlite' ? 'EXPLAIN QUERY PLAN ' : 'EXPLAIN ';
+          const result = await entry.driver.query(`${prefix}${statement}`);
+          return { columns: result.columns.map(column => column.name), rows: result.rows };
+        }
+      }
+    }
     case 'search_schema': {
       const keyword = String(args.keyword ?? '').trim().toLowerCase();
       if (!keyword) { throw new Error('keyword is required'); }
@@ -211,6 +343,32 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         }
       }
       return { keyword, matches: hits.slice(0, 50) };
+    }
+    case 'table_stats': {
+      const table = String(args.table ?? '').trim();
+      if (!table) { throw new Error('table is required'); }
+      const schema = normalizeSchema(ctx, connectionId, args.schema);
+      const entry = ctx.connections.getDriver(connectionId);
+      const driverType = entry.driver.driverType;
+      let rowCount: number | undefined;
+      try {
+        const tables = await entry.driver.getTables(schema);
+        rowCount = tables.find(item => item.name === table)?.rowCount;
+      } catch {
+        /* 统计信息不可用时回退到 COUNT(*) */
+      }
+      if (rowCount == null && SQL_DRIVER_TYPES.has(driverType)) {
+        const target = schema
+          ? `${entry.driver.escapeIdentifier(schema)}.${entry.driver.escapeIdentifier(table)}`
+          : entry.driver.escapeIdentifier(table);
+        const result = await entry.driver.query(`SELECT COUNT(*) FROM ${target}`);
+        const first = result.rows[0]?.[0];
+        const count = typeof first === 'number' ? first : Number(first);
+        rowCount = Number.isFinite(count) ? count : undefined;
+      }
+      const indexes = await entry.driver.getIndexes(table, schema).catch(() => []);
+      logger.logInfo(`MCP table_stats: ${entry.config.name}.${table}, rows=${rowCount ?? 'unknown'}`);
+      return { table, rowCount, indexCount: indexes.length, indexes };
     }
     case 'run_query':
       return ctx.queries.run(connectionId, String(args.sql ?? ''), {
