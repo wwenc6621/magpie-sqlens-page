@@ -1,0 +1,95 @@
+# Magpie Sqlens Page
+
+把 `sqlens-vscode` 的数据库能力搬进 magpie：一个双栏工作台，同时向 magpie Library 自动注册 MCP 工具。原有 VS Code 扩展工程保持不变。
+
+## 结论
+
+- 布局为双栏结构：左侧连接与 Schema，右侧上方 SQL 编辑器、下方 SQL 控制台。
+- 左侧提供「收藏 SQL」分区，读写 sqlens VS Code 扩展共用的 `saved-queries` 目录；支持打开、重命名与删除。
+- 复用 sqlens 的连接文件与驱动实现，已覆盖 MySQL/MariaDB、PostgreSQL、SQLite、Redis、MongoDB、MSSQL、ClickHouse、Elasticsearch，并支持 SSH 隧道。
+- 插件加载时 `server()` 立即返回 `tool` 钩子，magpie 会把这些工具自动注册到 Library 的 MCP 页签，无需手写 `mcp.json`；页面服务与 Node daemon 在后台按需启动，不占用插件加载窗口。
+- AI 默认只读；写操作、DDL、危险语句分别受设置与安全策略约束。
+
+## 安装与运行
+
+```bash
+npm install
+npm run build
+magpie plugin add /Users/wwenc/Documents/code/extensions/magpie-sqlens-page
+```
+
+安装后从 magpie 侧栏打开「Sqlens」。插件固定监听 `127.0.0.1:3488`；端口被占用时在后台重试，不顺延到其他端口。带路页直接导航到该端口，宿主运行期间不向插件目录写入任何文件，避免 magpie 的路径监视把整个插件宿主判定为过期并重启。
+
+插件加载阶段只创建宿主对象并返回工具钩子，不等待端口绑定，也不启动 Node daemon。首次打开页面或首次调用 MCP 工具时，才启动 daemon。这样单个插件不会阻塞 magpie 的共享插件宿主，也不会连带影响同宿主的 Agent Console。
+
+本地调试：
+
+```bash
+npm run dev
+```
+
+脚本会打印带 gate key 的页面地址，可直接在浏览器中打开。
+
+## 数据位置
+
+| 内容 | 路径 |
+| --- | --- |
+| 数据库连接 | `~/.config/sqlens/connections.json` |
+| 收藏的 SQL | `~/.config/sqlens/saved-queries/<connectionId>/<name>.sql` |
+| 插件设置 | `~/.config/magpie/sqlens-page/settings.json` |
+
+连接文件与收藏 SQL 均与 sqlens VS Code 扩展共用；页面只读取连接配置，凭据不会返回浏览器。Windows 下收藏目录为 `%APPDATA%\sqlens\saved-queries`。
+
+## MCP 工具
+
+| 工具 | 用途 |
+| --- | --- |
+| `list_connections` | 列出连接，不返回凭据 |
+| `list_databases` | 列出连接上的数据库 |
+| `list_schemas` | 列出逻辑 schema |
+| `list_tables` | 列出 schema 下的表与视图 |
+| `describe_table` | 返回列、主键与索引 |
+| `search_schema` | 按关键词搜索表名与列名 |
+| `run_query` | 执行单条只读 SQL |
+| `write_query` | 执行单条写语句，受设置控制 |
+
+参数中的 `schema` 指 `list_schemas` 返回的逻辑 schema：SQLite 使用 `main`，MySQL 与 ClickHouse 使用数据库名。把数据库文件名传给 SQLite 的 `schema` 会被忽略并回退到默认 schema。
+
+## 安全默认值
+
+- `readOnly: true`：AI 工具默认只执行查询。
+- `allowWrite: false`：写语句默认关闭。
+- `allowDdl: false`：建表、改表等 DDL 默认关闭。
+- `UPDATE` / `DELETE` 必须带 `WHERE`。
+- `DROP`、`TRUNCATE`、`INTO OUTFILE`、`LOAD_FILE` 等危险语句始终拒绝。
+- 查询结果按 `maxRows` 截断，默认 1000 行；超时默认 60 秒。
+
+## 与旧 sqlens MCP 的取舍
+
+- 工具命名与 sqlens 自带 MCP 保持一致，已有提示词可以直接迁移。
+- 新插件由 magpie 自动注册工具，不再需要单独启动 `sqlens mcp` 进程。
+- 两者同时启用会出现同名工具。迁移完成后，建议移除 `~/.config/magpie/library.json` 中旧的 `sqlens` MCP 条目。
+
+## 已知限制
+
+- SQLite 使用 `sql.js`（WASM），适合查询与小规模写入；超大文件不适合常驻内存。
+- 文件型连接（SQLite）不支持切换数据库。
+- MySQL 与 ClickHouse 没有独立 schema 层，`list_schemas` 返回空数组，表列表直接使用数据库名。
+- 页面服务只监听 `127.0.0.1`；magpie 远程访问时需要端口转发或使用桌面窗口。
+
+## 开发
+
+```bash
+npm test          # 工具、设置与安全策略测试
+npx tsc --noEmit  # 类型检查
+npm run build     # 构建 daemon 与前端
+```
+
+目录结构：
+
+- `index.mjs`：magpie 插件入口。
+- `lib/host.mjs`：页面宿主、令牌校验、API 代理与 daemon 生命周期。
+- `lib/tools.mjs`：暴露给 magpie 的 8 个工具钩子。
+- `daemon/src/`：数据库驱动、查询、设置与安全策略。
+- `web/src/`：双栏页面源码。
+- `page/`：magpie 沙箱入口与带路脚本。

@@ -1,0 +1,2547 @@
+/**
+ * Sqlens 页面主逻辑。
+ *
+ * 双栏结构：左侧连接与 Schema，右侧 SQL 编辑器与结果控制台。页面只通过
+ * 带令牌的 /api 访问本机 daemon，数据库凭据不会进入浏览器。
+ */
+
+import { api, setToken, stream } from "./api.js";
+import { applyTheme, listenTheme, readInitialTheme } from "./theme.js";
+import { createEditor } from "./editor.js";
+
+const $ = id => document.getElementById(id);
+
+const dom = {
+  rail: $("rail"),
+  railScroll: $("railScroll"),
+  railFilter: $("railFilter"),
+  globalDot: $("globalDot"),
+  globalStatus: $("globalStatus"),
+  railMeta: $("railMeta"),
+  editorHost: $("editorHost"),
+  editorTarget: $("editorTarget"),
+  editorDialect: $("editorDialect"),
+  cursorPos: $("cursorPos"),
+  limitSelect: $("limitSelect"),
+  btnRun: $("btnRun"),
+  btnCancel: $("btnCancel"),
+  consoleBody: $("consoleBody"),
+  consoleMeta: $("consoleMeta"),
+  tabResult: $("tabResult"),
+  tabHistory: $("tabHistory"),
+  tabLogs: $("tabLogs"),
+  toasts: $("toasts"),
+  modalScrim: $("modalScrim"),
+  modal: $("modal"),
+};
+
+/* ── 图标与基础工具 ───────────────────────────────────────── */
+
+const PATHS = {
+  caret: '<path d="M7 5l6 5-6 5"/>',
+  chevron: '<path d="M5 7.5L10 12l5-4.5"/>',
+  chevronRight: '<path d="M7.5 5.5L12 10l-4.5 4.5"/>',
+  chevronDown: '<path d="M5.5 7.5L10 12l4.5-4.5"/>',
+  database: '<ellipse cx="10" cy="5.5" rx="5.6" ry="2.4"/><path d="M4.4 5.5v4.4c0 1.3 2.5 2.4 5.6 2.4s5.6-1.1 5.6-2.4V5.5"/><path d="M4.4 9.9v4.3c0 1.3 2.5 2.4 5.6 2.4 1 0 2-.1 2.8-.4"/>',
+  table: '<rect x="3.2" y="4" width="13.6" height="12" rx="1.6"/><path d="M3.2 8h13.6M7.6 8v8"/>',
+  column: '<path d="M4 5.5h12M4 10h12M4 14.5h12"/>',
+  plus: '<path d="M10 4.5v11M4.5 10h11"/>',
+  refresh: '<path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16 4.5V9h-4.5"/>',
+  plug: '<path d="M6.5 3.5v4M13.5 3.5v4"/><path d="M4.5 7.5h11v1.8a5.5 5.5 0 0 1-11 0z"/><path d="M10 14.8v2"/>',
+  unplug: '<path d="M7 4v3.5M13 4v3.5"/><path d="M5 7.5h10v1.6a5 5 0 0 1-10 0z"/><path d="M10 14v2"/><path d="M3.5 3.5l13 13"/>',
+  trash: '<path d="M4.5 6h11M8 6V4.6h4V6M6.2 6l.7 9.2h6.2L13.8 6"/>',
+  edit: '<path d="M12.4 3.9l3.7 3.7-8.3 8.3-4.2.5.5-4.2z"/>',
+  insert: '<path d="M7.5 5.5L4 9l3.5 3.5M12.5 5.5L16 9l-3.5 3.5"/><path d="M10 3.5v11"/>',
+  play: '<path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/>',
+  copy: '<rect x="7" y="7" width="8.4" height="9" rx="1.6"/><path d="M12.4 7V5.6A1.6 1.6 0 0 0 10.8 4H5.6A1.6 1.6 0 0 0 4 5.6v7.2a1.6 1.6 0 0 0 1.6 1.6H7"/>',
+  close: '<path d="M5 5l10 10M15 5L5 15"/>',
+  search: '<circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>',
+  settings: '<circle cx="10" cy="10" r="2.3"/><path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"/>',
+  empty: '<path d="M4 5.5h12v9H4z"/><path d="M7 9h6M7 11.5h4"/>',
+  download: '<path d="M10 3.5v9M6.2 9l3.8 3.8L13.8 9"/><path d="M4 16.5h12"/>',
+  filter: '<path d="M3.5 5.5h13l-5 5.5v4.2l-3 1.3v-5.5z"/>',
+  columns: '<rect x="3.5" y="4" width="13" height="12" rx="1.4"/><path d="M7.2 4v12M12.8 4v12"/>',
+  history: '<path d="M4 10a6 6 0 1 0 1.8-4.3"/><path d="M4 4.5V9h4.5"/><path d="M10 7v3.4l2.4 1.5"/>',
+  more: '<circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/>',
+  file: '<path d="M6 3.5h5.2L14.5 7v9.5H6z"/><path d="M11.2 3.5V7h3.3"/>',
+};
+
+/** 生成内联图标；filled 为 true 时使用填充。 */
+function icon(name, filled = false) {
+  const attrs = filled
+    ? 'fill="currentColor" stroke="none"'
+    : 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
+  return `<svg viewBox="0 0 20 20" aria-hidden="true" ${attrs}>${PATHS[name] || ""}</svg>`;
+}
+
+/** HTML 转义，覆盖文本与属性两种场景。 */
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[ch]);
+}
+
+/** 日志时间戳使用 HH:MM:SS。 */
+function formatLogTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) { return ""; }
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map(part => String(part).padStart(2, "0"))
+    .join(":");
+}
+
+/** 数字或空值统一显示。 */
+function fmtNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString("zh-CN") : "--";
+}
+
+/** 简单防抖。 */
+function debounce(fn, delay) {
+  let timer = 0;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delay);
+  };
+}
+
+/* ── 全局状态 ─────────────────────────────────────────────── */
+
+const state = {
+  connections: [],
+  activeId: "",
+  databases: [],
+  currentDatabase: "",
+  schemas: [],
+  tables: new Map(),
+  columns: new Map(),
+  schemaExpanded: new Set(),
+  tableExpanded: new Set(),
+  savedQueries: [],
+  savedGroupCollapsed: new Set(),
+  savedLoading: false,
+  groupCollapsed: new Set(),
+  knownGroups: new Set(),
+  lastActiveGroup: "",
+  sectionCollapsed: new Set(),
+  schemaLoading: new Set(),
+  tableLoading: new Set(),
+  selectedTable: null,
+  settings: null,
+  filter: "",
+  query: {
+    running: false,
+    controller: null,
+    result: null,
+    sql: "",
+    error: "",
+    resultIndex: 0,
+  },
+  resultView: {
+    filter: "",
+    sort: [],
+    columnFilters: {},
+    filterMatchCase: false,
+    filterRow: false,
+    view: "table",
+    quickRow: null,
+    quickFilter: "",
+    page: 1,
+    pageSize: 100,
+    hidden: new Set(),
+    menu: "",
+    selected: null,
+  },
+  history: [],
+  logs: [],
+  logsController: null,
+  consoleTab: "result",
+  rowsInitialized: false,
+};
+
+let editor;
+let draftTimer = 0;
+let logRetryTimer = 0;
+let savedDraft = "";
+
+const DRAFT_KEY = "sqlens.draft";
+
+/* ── 提示与状态 ───────────────────────────────────────────── */
+
+/** 显示一条短提示。 */
+function toast(message, kind = "") {
+  const item = document.createElement("div");
+  item.className = `toast ${kind}`.trim();
+  item.textContent = message;
+  dom.toasts.appendChild(item);
+  setTimeout(() => item.remove(), 4200);
+}
+
+/** 更新左下角状态灯与文字。 */
+function setStatus(mode, text) {
+  dom.globalDot.dataset.state = mode;
+  dom.globalStatus.textContent = text;
+}
+
+/** 当前活动连接；没有活动连接时退回第一个已连接连接。 */
+function activeConnection() {
+  return state.connections.find(item => item.id === state.activeId)
+    || state.connections.find(item => item.connected)
+    || null;
+}
+
+/** 根据连接类型选择标识符引用方式。 */
+function quoteIdent(name, type) {
+  const text = String(name || "");
+  if (/^[A-Za-z_][\w$]*$/.test(text)) { return text; }
+  if (type === "mysql" || type === "mariadb") { return `\`${text.replace(/`/g, "``")}\``; }
+  if (type === "mssql") { return `[${text.replace(/]/g, "]]")}]`; }
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+/** 生成 schema.table 形式的完整表名。 */
+function qualifiedTable(table, schema) {
+  const conn = activeConnection();
+  const type = conn?.type;
+  const parts = [];
+  if (schema) { parts.push(quoteIdent(schema, type)); }
+  parts.push(quoteIdent(table, type));
+  return parts.join(".");
+}
+
+/* ── 左侧栏渲染 ───────────────────────────────────────────── */
+
+/** 判断文本是否命中筛选框。 */
+function matchesFilter(text) {
+  return !state.filter || String(text || "").toLowerCase().includes(state.filter);
+}
+
+/** 渲染连接与 Schema 两个分区。 */
+function renderRail() {
+  const conn = activeConnection();
+  dom.railMeta.textContent = `${state.connections.length} 连接`;
+  dom.railScroll.innerHTML = [
+    renderConnectionsSection(conn),
+    renderSavedQueriesSection(),
+    renderSchemaSection(conn),
+  ].join("");
+}
+
+/** 判断连接是否直接使用本地文件。 */
+function isFileConnection(conn) {
+  return /^(sqlite|duckdb)$/i.test(String(conn?.type || ""));
+}
+
+/** 连接所属分组；没有分组时归入“未分组”。 */
+function connectionGroupName(item) {
+  const group = String(item.group || "").trim();
+  return group || "未分组";
+}
+
+/**
+ * 同步连接分组折叠状态。
+ *
+ * 首次加载时只展开当前活动连接所在分组，其余分组默认折叠；后续刷新
+ * 保留用户的手动选择，避免每次连接都重置。
+ */
+function syncConnectionGroups() {
+  const active = activeConnection();
+  const activeGroup = active ? connectionGroupName(active) : "";
+  let firstLoad = state.knownGroups.size === 0;
+  for (const item of state.connections) {
+    const group = connectionGroupName(item);
+    if (state.knownGroups.has(group)) { continue; }
+    state.knownGroups.add(group);
+    if (firstLoad && group !== activeGroup) {
+      state.groupCollapsed.add(group);
+    }
+  }
+  if (activeGroup && state.lastActiveGroup !== activeGroup) {
+    // 活动连接变化时展开其分组，保证当前上下文可见。
+    state.groupCollapsed.delete(activeGroup);
+  }
+  state.lastActiveGroup = activeGroup;
+}
+
+/** 当前连接可切换的数据库名，统一把驱动返回的对象归一化为字符串。 */
+function databaseNames(conn) {
+  const names = state.databases.filter(Boolean);
+  if (!isFileConnection(conn) && conn?.database && !names.includes(conn.database)) {
+    names.unshift(conn.database);
+  }
+  return names;
+}
+
+/**
+ * 连接分区。
+ *
+ * 连接按 group 分组展示，行内只保留名称、类型与连接状态；
+ * 地址、端口和默认库不再出现在左栏，避免信息拥挤。
+ */
+function renderConnectionsSection(conn) {
+  const filtered = state.connections.filter(item =>
+    matchesFilter(`${item.name} ${item.type} ${connectionGroupName(item)}`));
+  const groups = new Map();
+  for (const item of filtered) {
+    const name = connectionGroupName(item);
+    if (!groups.has(name)) { groups.set(name, []); }
+    groups.get(name).push(item);
+  }
+
+  const rows = [...groups.entries()].map(([group, items]) => {
+    const collapsed = state.groupCollapsed.has(group);
+    const groupRows = items.map(item => {
+      const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
+      const detail = [item.type, item.host, item.port, item.database].filter(value => value != null && value !== "").join(" · ");
+      return `
+        <div class="row conn-row ${item.active ? "on" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` · ${esc(detail)}` : ""}">
+          <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
+          <span class="row-name">${esc(item.name)}</span>
+          <span class="conn-type">${esc(item.type)}</span>
+          <span class="row-actions">
+            <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? "断开" : "连接"}">
+              ${icon(item.connected ? "unplug" : "plug")}
+            </button>
+          </span>
+        </div>`;
+    }).join("");
+    return `
+      <div class="conn-group ${collapsed ? "collapsed" : ""}">
+        <button class="conn-group-head" type="button" data-action="toggle-group" data-group="${esc(group)}" aria-expanded="${collapsed ? "false" : "true"}">
+          <span class="conn-group-caret ${collapsed ? "" : "open"}">${icon("chevronRight")}</span>
+          <span class="conn-group-name">${esc(group)}</span>
+          <span class="conn-group-count">${items.length}</span>
+        </button>
+        <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${groupRows}</div>
+      </div>`;
+  }).join("");
+
+  const empty = state.connections.length
+    ? `<div class="sec-empty">没有匹配的连接</div>`
+    : `<div class="sec-empty">还没有连接。先在 VS Code 的 Sqlens 扩展中添加数据库连接，再点击右上角刷新。连接文件读取自 <b>~/.config/sqlens/connections.json</b>。</div>`;
+
+  return `
+    <section class="sec conn-sec ${isSectionCollapsed("connections") ? "collapsed" : ""}">
+      <div class="sec-head">
+        <button class="sec-toggle" type="button" data-action="toggle-section" data-section="connections">
+          <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>连接<span class="sec-count">${state.connections.length}</span>
+        </button>
+        <div class="sec-actions">
+          <button class="ibtn" type="button" data-action="refresh-connections" title="刷新连接">${icon("refresh")}</button>
+        </div>
+      </div>
+      <div class="sec-body">${rows || empty}</div>
+    </section>`;
+}
+
+/**
+ * 收藏 SQL 分区。
+ *
+ * 数据来自与 sqlens-vscode 共用的 saved-queries 目录；按连接分组展示，
+ * 点击查询打开到编辑器，悬停后可重命名或删除。
+ */
+function renderSavedQueriesSection() {
+  const groups = state.savedQueries || [];
+  const total = groups.reduce((sum, group) => sum + (group.queries?.length || 0), 0);
+  const rows = [];
+
+  for (const group of groups) {
+    const visibleQueries = (group.queries || []).filter(query =>
+      matchesFilter(`${group.connectionName} ${query.name}`));
+    if (!visibleQueries.length) { continue; }
+
+    const collapsed = !state.filter && state.savedGroupCollapsed.has(group.connectionId);
+    const queryRows = visibleQueries.map(query => `
+      <div class="tree-row saved-query-row" data-action="open-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" tabindex="0" role="button" title="${esc(query.name)}">
+        ${icon("file")}
+        <span class="tree-name">${esc(query.name)}</span>
+        <span class="tree-actions">
+          <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="重命名">${icon("edit")}</button>
+          <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="删除">${icon("trash")}</button>
+        </span>
+      </div>`).join("");
+
+    rows.push(`
+      <div class="conn-group ${collapsed ? "collapsed" : ""}">
+        <button class="conn-group-head" type="button" data-action="toggle-saved-group" data-connection-id="${esc(group.connectionId)}" aria-expanded="${collapsed ? "false" : "true"}">
+          <span class="conn-group-caret ${collapsed ? "" : "open"}">${icon("chevronRight")}</span>
+          <span class="conn-group-name">${esc(group.connectionName || group.connectionId)}</span>
+          <span class="conn-group-count">${visibleQueries.length}</span>
+        </button>
+        <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${queryRows}</div>
+      </div>`);
+  }
+
+  const empty = state.savedLoading
+    ? `<div class="sec-empty">正在读取收藏…</div>`
+    : groups.length
+      ? `<div class="sec-empty">没有匹配的收藏 SQL</div>`
+      : `<div class="sec-empty">还没有收藏的 SQL。保存后写入 <b>~/.config/sqlens/saved-queries</b>，与 VS Code 的 Sqlens 扩展共用。</div>`;
+
+  return `
+    <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
+      <div class="sec-head">
+        <button class="sec-toggle" type="button" data-action="toggle-section" data-section="saved">
+          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>收藏 SQL<span class="sec-count">${total}</span>
+        </button>
+        <div class="sec-actions">
+          <button class="ibtn" type="button" data-action="refresh-saved-queries" title="刷新收藏">${icon("refresh")}</button>
+        </div>
+      </div>
+      <div class="sec-body">${rows.join("") || empty}</div>
+    </section>`;
+}
+
+/** 数据库选择器：连接可选多个库时出现，单库连接直接隐藏。 */
+function renderDatabasePicker(conn) {
+  if (!conn?.connected || databaseNames(conn).length <= 1) { return ""; }
+  return `
+    <div class="db-pick">
+      ${icon("database")}
+      <select id="dbSelect" aria-label="数据库">
+        ${renderDatabaseOptions(conn)}
+      </select>
+    </div>`;
+}
+
+/** 数据库下拉选项。 */
+function renderDatabaseOptions(conn) {
+  const names = databaseNames(conn);
+  if (!names.length) { return `<option value="">默认数据库</option>`; }
+  const current = state.currentDatabase || conn.database || names[0];
+  return names.map(name => `<option value="${esc(name)}" ${name === current ? "selected" : ""}>${esc(name)}</option>`).join("");
+}
+
+/** Schema 与表树。 */
+function renderSchemaSection(conn) {
+  if (!conn) {
+    return sectionShell("schema", "Schema", `<div class="sec-empty">选择连接后加载 schema。</div>`);
+  }
+  if (!conn.connected) {
+    return sectionShell("schema", "Schema", `<div class="sec-empty">连接 <b>${esc(conn.name)}</b> 后加载数据库结构。</div>`);
+  }
+  if (!state.schemas.length) {
+    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">没有可显示的 schema，或当前数据库暂不支持结构浏览。</div>`);
+  }
+
+  const rows = [];
+  for (const schema of state.schemas) {
+    const name = schema.name || schema;
+    const expanded = state.schemaExpanded.has(name) || Boolean(state.filter);
+    const tables = state.tables.get(name) || [];
+    const loading = state.schemaLoading.has(name);
+    const visibleTables = tables.filter(table => matchesFilter(`${table.name} ${name}`));
+    const count = tables.length ? `${tables.length}` : "";
+    rows.push(`
+      <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name)}" tabindex="0" role="button">
+        <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
+        ${icon("database")}
+        <span class="tree-name">${esc(name)}</span>
+        <span class="tree-meta">${count}</span>
+      </div>`);
+    if (!expanded) { continue; }
+    if (loading) {
+      rows.push(`<div class="tree-loading">正在加载表…</div>`);
+      continue;
+    }
+    if (!visibleTables.length) {
+      rows.push(`<div class="tree-loading">${tables.length ? "没有匹配的表" : "没有表"}</div>`);
+      continue;
+    }
+    for (const table of visibleTables) {
+      const key = `${name}\u0000${table.name}`;
+      const open = state.tableExpanded.has(key);
+      const columns = state.columns.get(key) || [];
+      const columnLoading = state.tableLoading.has(key);
+      rows.push(`
+        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button">
+          <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
+          ${icon("table")}
+          <span class="tree-name">${esc(table.name)}</span>
+          <span class="tree-meta">${esc(table.type === "view" ? "view" : "")}</span>
+          <span class="tree-actions">
+            <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
+            <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="预览 100 行">${icon("play", true)}</button>
+          </span>
+        </div>`);
+      if (!open) { continue; }
+      if (columnLoading) {
+        rows.push(`<div class="tree-loading">正在加载列…</div>`);
+        continue;
+      }
+      for (const column of columns) {
+        const type = column.type || column.rawType || "";
+        rows.push(`
+          <div class="tree-row column-row" data-action="insert-column" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" tabindex="0" role="button" title="插入列名">
+            ${icon("column")}
+            <span class="tree-name">${esc(column.name)}</span>
+            ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
+            <span class="col-type">${esc(String(type).slice(0, 28))}</span>
+          </div>`);
+      }
+    }
+  }
+
+  return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown");
+}
+
+/** 判断某个左栏分区是否处于折叠状态。 */
+function isSectionCollapsed(section) {
+  return state.sectionCollapsed.has(section);
+}
+
+/** 通用分区外壳；所有分区统一使用右箭头，展开时旋转 90 度。 */
+function sectionShell(section, title, body, extra = "", className = section, caret = "") {
+  const collapsed = isSectionCollapsed(section);
+  const open = caret ? caret === "chevronDown" : !collapsed;
+  return `
+    <section class="sec ${className}-sec ${collapsed ? "collapsed" : ""}">
+      <div class="sec-head">
+        <button class="sec-toggle" type="button" data-action="toggle-section" data-section="${section}">
+          <span class="sec-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>${title}${extra}
+        </button>
+      </div>
+      <div class="sec-body">${body}</div>
+    </section>`;
+}
+
+/** 更新编辑器目标与连接状态信息。 */
+function updateContext() {
+  const conn = activeConnection();
+
+  const target = conn
+    ? `${conn.type}${state.currentDatabase ? ` · ${state.currentDatabase}` : ""}`
+    : "未选择连接";
+  dom.editorTarget.textContent = target;
+  dom.editorDialect.textContent = conn ? conn.type.toUpperCase() : "";
+  if (!conn?.connected) {
+    setStatus(state.query.running ? "run" : "idle", state.query.running ? "执行中" : "未连接");
+  } else if (!state.query.running) {
+    setStatus("ok", `${conn.name} 已连接`);
+  }
+}
+
+/* ── 连接与 Schema 操作 ───────────────────────────────────── */
+
+/** 读取连接列表。 */
+async function loadConnections() {
+  const data = await api("/connections");
+  state.connections = data.connections || [];
+  state.activeId = data.activeId || state.activeId;
+  syncConnectionGroups();
+  renderRail();
+  updateContext();
+}
+
+/** 连接指定连接并加载数据库结构。 */
+async function connectConnection(id, options = {}) {
+  const conn = state.connections.find(item => item.id === id);
+  if (!conn) { return; }
+  if (!options.silent) { toast(`正在连接 ${conn.name}…`); }
+  setStatus("run", "连接中");
+  try {
+    await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST" });
+    state.activeId = id;
+    await loadConnections();
+    await loadDatabaseContext();
+    if (!options.silent) { toast(`已连接 ${conn.name}`, "ok"); }
+  } catch (error) {
+    setStatus("err", "连接失败");
+    throw error;
+  }
+}
+
+/** 断开连接并刷新状态。 */
+async function disconnectConnection(id) {
+  await api(`/connections/${encodeURIComponent(id)}/disconnect`, { method: "POST" });
+  state.databases = [];
+  state.schemas = [];
+  state.tables.clear();
+  state.columns.clear();
+  state.schemaExpanded.clear();
+  state.tableExpanded.clear();
+  await loadConnections();
+  updateContext();
+  renderRail();
+}
+
+/** 选择连接；未连接时先建立连接。 */
+async function selectConnection(id) {
+  const conn = state.connections.find(item => item.id === id);
+  if (!conn) { return; }
+  state.groupCollapsed.delete(connectionGroupName(conn));
+  try {
+    if (!conn.connected) {
+      await connectConnection(id);
+    } else {
+      await api(`/connections/${encodeURIComponent(id)}/activate`, { method: "POST" });
+      state.activeId = id;
+      await loadConnections();
+      await loadDatabaseContext();
+    }
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  }
+}
+
+/** 加载数据库列表与 schema。 */
+async function loadDatabaseContext() {
+  const conn = activeConnection();
+  state.tables.clear();
+  state.columns.clear();
+  state.tableExpanded.clear();
+  state.selectedTable = null;
+  if (!conn || !conn.connected) {
+    state.databases = [];
+    state.schemas = [];
+    renderRail();
+    updateContext();
+    return;
+  }
+
+  editor?.setDialect(conn.type);
+  const [databases, schemas] = await Promise.all([
+    api(`/connections/${encodeURIComponent(conn.id)}/databases`).catch(() => ({ databases: [] })),
+    api(`/connections/${encodeURIComponent(conn.id)}/schemas`).catch(() => ({ schemas: [] })),
+  ]);
+  state.databases = (databases.databases || [])
+    .map(item => typeof item === "string" ? item : item?.name)
+    .filter(Boolean);
+  const names = databaseNames(conn);
+  state.currentDatabase = state.currentDatabase && names.includes(state.currentDatabase)
+    ? state.currentDatabase
+    : (names.includes(conn.database) ? conn.database : names[0] || "");
+  state.schemas = (schemas.schemas || []).map(item => typeof item === "string" ? { name: item } : item);
+  state.schemaExpanded = new Set(state.schemas.filter(item => item.isDefault).map(item => item.name));
+  if (!state.schemaExpanded.size && state.schemas[0]) { state.schemaExpanded.add(state.schemas[0].name); }
+
+  // 默认展开的 schema 立即加载表，减少一次点击。
+  for (const name of state.schemaExpanded) {
+    await loadTables(name).catch(() => undefined);
+  }
+  renderRail();
+  updateContext();
+}
+
+/** 读取指定 schema 的表。 */
+async function loadTables(schema) {
+  const conn = activeConnection();
+  if (!conn) { return; }
+  state.schemaLoading.add(schema);
+  renderRail();
+  try {
+    const query = new URLSearchParams({ schema });
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables?${query}`);
+    state.tables.set(schema, (data.tables || []).map(item => typeof item === "string" ? { name: item } : item));
+  } finally {
+    state.schemaLoading.delete(schema);
+    renderRail();
+  }
+}
+
+/** 展开或收起 schema。 */
+async function toggleSchema(schema) {
+  if (state.schemaExpanded.has(schema)) {
+    state.schemaExpanded.delete(schema);
+    renderRail();
+    return;
+  }
+  state.schemaExpanded.add(schema);
+  renderRail();
+  if (!state.tables.has(schema)) {
+    await loadTables(schema).catch(error => toast(error.message, "err"));
+  }
+}
+
+/** 读取指定表的列。 */
+async function loadColumns(schema, table) {
+  const conn = activeConnection();
+  if (!conn) { return; }
+  const key = `${schema}\u0000${table}`;
+  state.tableLoading.add(key);
+  renderRail();
+  try {
+    const query = new URLSearchParams({ table, schema });
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/columns?${query}`);
+    state.columns.set(key, (data.columns || []).map(item => typeof item === "string" ? { name: item, type: "" } : item));
+  } finally {
+    state.tableLoading.delete(key);
+    renderRail();
+  }
+}
+
+/** 展开表并选中；有列缓存时直接切换。 */
+async function toggleTable(schema, table) {
+  const key = `${schema}\u0000${table}`;
+  state.selectedTable = { schema, table };
+  if (state.tableExpanded.has(key)) {
+    state.tableExpanded.delete(key);
+    renderRail();
+    updateContext();
+    return;
+  }
+  state.tableExpanded.add(key);
+  renderRail();
+  updateContext();
+  if (!state.columns.has(key)) {
+    await loadColumns(schema, table).catch(error => toast(error.message, "err"));
+  }
+}
+
+/** 切换数据库。 */
+async function switchDatabase(database) {
+  const conn = activeConnection();
+  if (!conn || !database || database === state.currentDatabase) { return; }
+  try {
+    await api(`/connections/${encodeURIComponent(conn.id)}/database`, {
+      method: "POST",
+      body: { database },
+    });
+    state.currentDatabase = database;
+    state.schemas = [];
+    state.tables.clear();
+    state.columns.clear();
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
+    state.schemas = (data.schemas || []).map(item => typeof item === "string" ? { name: item } : item);
+    state.schemaExpanded = new Set(state.schemas.filter(item => item.isDefault).map(item => item.name));
+    if (!state.schemaExpanded.size && state.schemas[0]) { state.schemaExpanded.add(state.schemas[0].name); }
+    await Promise.all([...state.schemaExpanded].map(name => loadTables(name).catch(() => undefined)));
+    renderRail();
+    updateContext();
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  }
+}
+
+/* ── 草稿 ─────────────────────────────────────────────────── */
+
+/** 读取本地编辑器草稿；没有草稿时使用初始 SQL。 */
+function loadDraft() {
+  try {
+    const value = localStorage.getItem(DRAFT_KEY);
+    return typeof value === "string" ? value : "SELECT 1;";
+  } catch {
+    return "SELECT 1;";
+  }
+}
+
+/** 立即把编辑器内容写入本地草稿。 */
+function saveDraftNow() {
+  if (!editor) { return; }
+  const value = editor.getValue() || "";
+  if (value === savedDraft) { return; }
+  savedDraft = value;
+  try {
+    localStorage.setItem(DRAFT_KEY, value);
+  } catch {
+    /* 本地存储不可用时不影响查询 */
+  }
+}
+
+/** 编辑器变化后的草稿防抖保存。 */
+function scheduleDraftSave() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraftNow, 700);
+}
+
+/* ── 查询与结果 ───────────────────────────────────────────── */
+
+/**
+ * 运行编辑器或指定 SQL。
+ *
+ * options.keepEditor 为 true 时不把临时语句写回编辑器，供预览、执行计划和
+ * 结构查询等辅助操作使用。
+ */
+async function runQuery(sqlOverride, options = {}) {
+  if (state.query.running) { return; }
+  const sql = String(sqlOverride ?? editor.getValue()).trim();
+  if (!sql) { toast("SQL 为空", "err"); return; }
+  if (sqlOverride !== undefined && !options.keepEditor) { editor.setValue(sql, true); }
+
+  let conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn.connected) {
+    try { await connectConnection(conn.id); conn = activeConnection(); }
+    catch (error) { toast(error.message || String(error), "err"); return; }
+  }
+
+  await saveDraftNow();
+  state.query.running = true;
+  state.query.error = "";
+  state.query.result = null;
+  state.query.sql = sql;
+  state.query.resultIndex = 0;
+  resetResultView();
+  state.consoleTab = "result";
+  state.query.controller = new AbortController();
+  dom.btnRun.disabled = true;
+  dom.btnCancel.hidden = false;
+  dom.consoleMeta.textContent = "执行中…";
+  setStatus("run", "查询执行中");
+  renderConsole();
+  const startedAt = Date.now();
+
+  try {
+    const data = await api("/query", {
+      method: "POST",
+      body: {
+        connectionId: conn.id,
+        sql,
+        maxRows: Number(dom.limitSelect.value) || 1000,
+      },
+      signal: state.query.controller.signal,
+    });
+    state.query.result = data.result;
+    const result = data.result;
+    dom.consoleMeta.textContent = result.affectedRows
+      ? `${fmtNumber(result.affectedRows)} 行受影响 · ${result.executionTime} ms`
+      : `${fmtNumber(result.rows?.length || 0)} 行 · ${result.executionTime} ms${result.truncated ? " · 已截断" : ""}`;
+    setStatus("ok", "查询完成");
+    pushHistory({
+      sql,
+      at: startedAt,
+      ms: Number(result.executionTime) || (Date.now() - startedAt),
+      rows: result.rows?.length || 0,
+      affectedRows: Number(result.affectedRows) || 0,
+      error: "",
+      connection: conn.name,
+      database: state.currentDatabase || "",
+    });
+  } catch (error) {
+    if (error?.name !== "AbortError") {
+      state.query.error = error.message || String(error);
+      dom.consoleMeta.textContent = "执行失败";
+      setStatus("err", "查询失败");
+      pushHistory({
+        sql,
+        at: startedAt,
+        ms: Date.now() - startedAt,
+        rows: 0,
+        affectedRows: 0,
+        error: state.query.error,
+        connection: conn.name,
+        database: state.currentDatabase || "",
+      });
+    } else {
+      dom.consoleMeta.textContent = "已取消";
+      setStatus("ok", "已取消");
+    }
+  } finally {
+    state.query.running = false;
+    state.query.controller = null;
+    dom.btnRun.disabled = false;
+    dom.btnCancel.hidden = true;
+    renderConsole();
+    updateContext();
+  }
+}
+
+/** 取消当前查询。 */
+async function cancelQuery() {
+  const conn = activeConnection();
+  state.query.controller?.abort();
+  if (conn) {
+    await api("/cancel", { method: "POST", body: { connectionId: conn.id } }).catch(() => undefined);
+  }
+}
+
+/** 去掉 SQL 末尾分号，便于拼接 EXPLAIN 前缀。 */
+function stripSqlTerminator(sql) {
+  return String(sql || "").trim().replace(/;+\s*$/, "");
+}
+
+/**
+ * 为当前编辑器 SQL 生成执行计划。
+ *
+ * 不同数据库的 EXPLAIN 语法差异较大，仅对已验证的驱动生成语句；
+ * 其余类型给出明确提示，避免执行无效 SQL。
+ */
+async function explainQuery() {
+  const conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  const sql = stripSqlTerminator(editor.getValue());
+  if (!sql) { toast("SQL 为空", "err"); return; }
+  const type = String(conn.type || "").toLowerCase();
+  let planSql = "";
+  if (type === "sqlite") { planSql = `EXPLAIN QUERY PLAN ${sql};`; }
+  else if (["mysql", "mariadb", "postgres", "postgresql", "duckdb"].includes(type)) { planSql = `EXPLAIN ${sql};`; }
+  else {
+    toast(`当前连接类型 ${conn.type} 暂不支持一键执行计划`, "err");
+    return;
+  }
+  await runQuery(planSql, { keepEditor: true });
+}
+
+/** 返回全部结果集，主结果位于第一位。 */
+function resultSets() {
+  const result = state.query.result;
+  if (!result) { return []; }
+  return [
+    { columns: result.columns || [], rows: result.rows || [] },
+    ...(result.resultSets || []).map(extra => ({ columns: extra.columns || [], rows: extra.rows || [] })),
+  ];
+}
+
+/** 返回当前激活的结果集。 */
+function activeResultSet() {
+  const sets = resultSets();
+  if (!sets.length) { return null; }
+  return sets[Math.min(state.query.resultIndex, sets.length - 1)];
+}
+
+/** 每次执行新查询时重置筛选、排序与分页。 */
+function resetResultView() {
+  state.resultView = {
+    filter: "",
+    sort: [],
+    columnFilters: {},
+    filterMatchCase: false,
+    filterRow: false,
+    view: "table",
+    quickRow: null,
+    quickFilter: "",
+    page: 1,
+    pageSize: state.resultView.pageSize || 100,
+    hidden: new Set(),
+    menu: "",
+    selected: null,
+  };
+}
+
+/** 读取列名，兼容字符串与对象两种列描述。 */
+function columnName(column) {
+  return String(column?.name ?? column ?? "");
+}
+
+/** 读取列类型，缺失时返回空串。 */
+function columnType(column) {
+  return String(column?.type || column?.rawType || "");
+}
+
+/** 把单元格归一化为可复制、可筛选的文本。 */
+function cellText(cell) {
+  if (cell === null || cell === undefined) { return "NULL"; }
+  if (typeof cell === "object") {
+    try { return JSON.stringify(cell); } catch { return String(cell); }
+  }
+  return String(cell);
+}
+
+/** 比较两个单元格，数字优先按数值排序，空值始终排在末尾。 */
+function compareCells(left, right) {
+  const leftEmpty = left === null || left === undefined;
+  const rightEmpty = right === null || right === undefined;
+  if (leftEmpty || rightEmpty) { return leftEmpty === rightEmpty ? 0 : (leftEmpty ? 1 : -1); }
+  if (typeof left === "number" && typeof right === "number") { return left - right; }
+  return String(left).localeCompare(String(right), "zh-CN", { numeric: true, sensitivity: "base" });
+}
+
+/** 列筛选支持的操作符与显示文案。 */
+const COLUMN_FILTER_OPERATORS = [
+  { value: "contains", label: "包含", needsValue: true },
+  { value: "eq", label: "等于", needsValue: true },
+  { value: "neq", label: "不等于", needsValue: true },
+  { value: "gt", label: "大于", needsValue: true },
+  { value: "gte", label: "大于等于", needsValue: true },
+  { value: "lt", label: "小于", needsValue: true },
+  { value: "lte", label: "小于等于", needsValue: true },
+  { value: "startsWith", label: "前缀", needsValue: true },
+  { value: "endsWith", label: "后缀", needsValue: true },
+  { value: "regex", label: "正则", needsValue: true },
+  { value: "empty", label: "空字符串", needsValue: false },
+  { value: "notEmpty", label: "非空字符串", needsValue: false },
+  { value: "null", label: "为 NULL", needsValue: false },
+  { value: "notNull", label: "非 NULL", needsValue: false },
+];
+
+/** 根据列类型选择默认筛选操作符，数值列默认使用“大于”。 */
+function defaultFilterOperator(column) {
+  const type = `${columnType(column)} ${column?.normalizedType || ""}`.toLowerCase();
+  if (/\b(date|time|timestamp|datetime)\b/.test(type)) { return "gte"; }
+  if (/\b(int|integer|numeric|decimal|number|float|double|real|money)\b/.test(type)) { return "gt"; }
+  return "contains";
+}
+
+/** 判断某个列筛选是否已经生效。 */
+function isColumnFilterActive(filter) {
+  if (!filter) { return false; }
+  const spec = COLUMN_FILTER_OPERATORS.find(item => item.value === filter.operator);
+  if (spec && !spec.needsValue) { return true; }
+  return String(filter.value || "").trim() !== "";
+}
+
+/** 按单个列筛选判断单元格是否命中。 */
+function matchesColumnFilter(value, filter, matchCase) {
+  if (!isColumnFilterActive(filter)) { return true; }
+  const operator = filter.operator || "contains";
+  const isNull = value === null || value === undefined;
+  const isEmpty = isNull || String(value) === "";
+  if (operator === "null") { return isNull; }
+  if (operator === "notNull") { return !isNull; }
+  if (operator === "empty") { return isEmpty; }
+  if (operator === "notEmpty") { return !isEmpty; }
+  if (isEmpty) { return false; }
+
+  const needleRaw = String(filter.value || "").trim();
+  if (!needleRaw) { return true; }
+  const valueText = String(value);
+  const haystack = matchCase ? valueText : valueText.toLowerCase();
+  const needle = matchCase ? needleRaw : needleRaw.toLowerCase();
+
+  switch (operator) {
+    case "contains": return haystack.includes(needle);
+    case "startsWith": return haystack.startsWith(needle);
+    case "endsWith": return haystack.endsWith(needle);
+    case "eq": return haystack === needle;
+    case "neq": return haystack !== needle;
+    case "regex": {
+      try {
+        return new RegExp(needleRaw, matchCase ? "" : "i").test(valueText);
+      } catch {
+        return false;
+      }
+    }
+    case "gt":
+    case "gte":
+    case "lt":
+    case "lte": {
+      const valueNumber = typeof value === "number" ? value : Number(valueText);
+      const needleNumber = Number(needleRaw);
+      if (!Number.isNaN(valueNumber) && !Number.isNaN(needleNumber)) {
+        if (operator === "gt") { return valueNumber > needleNumber; }
+        if (operator === "gte") { return valueNumber >= needleNumber; }
+        if (operator === "lt") { return valueNumber < needleNumber; }
+        return valueNumber <= needleNumber;
+      }
+      const cmp = valueText.localeCompare(needleRaw, "zh-CN", { numeric: true });
+      if (operator === "gt") { return cmp > 0; }
+      if (operator === "gte") { return cmp >= 0; }
+      if (operator === "lt") { return cmp < 0; }
+      return cmp <= 0;
+    }
+    default:
+      return true;
+  }
+}
+
+/** 返回经过关键字筛选、列筛选与多列排序后的行，保留原始行号。 */
+function filteredResultRows(set) {
+  const keyword = state.resultView.filter.trim().toLowerCase();
+  let rows = set.rows.map((row, index) => ({ row: Array.isArray(row) ? row : [row], index }));
+  if (keyword) {
+    rows = rows.filter(item =>
+      item.row.some(cell => cellText(cell).toLowerCase().includes(keyword)));
+  }
+
+  const filters = Object.entries(state.resultView.columnFilters)
+    .filter(([, filter]) => isColumnFilterActive(filter));
+  if (filters.length) {
+    rows = rows.filter(item => filters.every(([index, filter]) =>
+      matchesColumnFilter(item.row[Number(index)], filter, state.resultView.filterMatchCase)));
+  }
+
+  const sort = state.resultView.sort.filter(item => item && Number.isInteger(item.index));
+  if (sort.length) {
+    rows = rows.slice().sort((a, b) => {
+      for (const item of sort) {
+        const cmp = compareCells(a.row[item.index], b.row[item.index]);
+        if (cmp) { return item.direction === "desc" ? -cmp : cmp; }
+      }
+      return 0;
+    });
+  }
+  return rows;
+}
+
+/** 返回当前可见列的索引列表。 */
+function visibleColumnIndexes(set) {
+  return set.columns.map((_, index) => index)
+    .filter(index => !state.resultView.hidden.has(index));
+}
+
+/** 切换控制台页签。 */
+function setConsoleTab(tab) {
+  state.consoleTab = tab;
+  for (const [name, button] of [["result", dom.tabResult], ["history", dom.tabHistory], ["logs", dom.tabLogs]]) {
+    const active = name === tab;
+    button.classList.toggle("on", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  $("btnClearConsole").title = tab === "logs" ? "清空日志" : tab === "history" ? "清空执行历史" : "清空结果";
+  renderConsole();
+}
+
+/** 渲染控制台（结果、历史或日志）。 */
+function renderConsole() {
+  if (state.consoleTab === "logs") { renderLogs(); return; }
+  if (state.consoleTab === "history") { renderHistory(); return; }
+  renderResult();
+}
+
+/** 渲染 SQL 回显条。 */
+function renderSqlEcho() {
+  const sql = state.query.sql || "";
+  if (!sql) { return ""; }
+  return `
+    <div class="result-sql" title="${esc(sql)}">
+      <span class="result-sql-label">SQL</span>
+      <code>${esc(sql.replace(/\s+/g, " ").trim())}</code>
+      <button class="ibtn sm" type="button" data-action="copy-sql" title="复制 SQL">${icon("copy")}</button>
+    </div>`;
+}
+
+/** 返回某一列的排序状态；未参与排序时返回 undefined。 */
+function sortState(index) {
+  return state.resultView.sort.find(item => item.index === index);
+}
+
+/**
+ * 切换某一列的排序。
+ *
+ * 普通点击替换为单列排序，并在升序、降序、取消之间循环；
+ * Shift 点击在现有排序条件上追加或切换该列，实现多列排序。
+ */
+function toggleSortColumn(index, additive) {
+  const current = sortState(index);
+  if (additive) {
+    if (!current) {
+      state.resultView.sort.push({ index, direction: "asc" });
+    } else if (current.direction === "asc") {
+      current.direction = "desc";
+    } else {
+      state.resultView.sort = state.resultView.sort.filter(item => item.index !== index);
+    }
+  } else if (!current) {
+    state.resultView.sort = [{ index, direction: "asc" }];
+  } else if (current.direction === "asc") {
+    state.resultView.sort = [{ index, direction: "desc" }];
+  } else {
+    state.resultView.sort = [];
+  }
+  state.resultView.page = 1;
+  renderResultTable();
+}
+
+/** 读取某一列的筛选条件，不存在时返回默认操作符。 */
+function columnFilter(index, column) {
+  return state.resultView.columnFilters[index] || {
+    operator: defaultFilterOperator(column),
+    value: "",
+  };
+}
+
+/** 渲染结果工具栏中的下拉菜单。 */
+function renderResultMenu(set, menu) {
+  if (menu === "columns") {
+    return `
+      <div class="result-menu">
+        <div class="result-menu-head">显示列
+          <button class="result-menu-link" type="button" data-action="show-all-columns">全部显示</button>
+        </div>
+        ${set.columns.map((column, index) => `
+          <label class="result-menu-item">
+            <input type="checkbox" data-action="toggle-column" data-index="${index}" ${state.resultView.hidden.has(index) ? "" : "checked"}>
+            <span>${esc(columnName(column))}</span>
+            ${columnType(column) ? `<em>${esc(columnType(column))}</em>` : ""}
+          </label>`).join("")}
+      </div>`;
+  }
+  if (menu === "export") {
+    const items = [
+      ["csv", "CSV 文件"],
+      ["tsv", "TSV 文件"],
+      ["json", "JSON 文件"],
+      ["sql", "SQL 脚本"],
+      ["xml", "XML 文件"],
+    ];
+    return `
+      <div class="result-menu">
+        <div class="result-menu-head">导出当前筛选结果</div>
+        ${items.map(([format, label]) => `
+          <button class="result-menu-item" type="button" data-action="export-format" data-format="${format}">
+            <span>${label}</span>
+          </button>`).join("")}
+      </div>`;
+  }
+  const items = [
+    ["csv", "CSV（含表头）"],
+    ["csv-noheader", "CSV（无表头）"],
+    ["tsv", "TSV（含表头）"],
+    ["tsv-noheader", "TSV（无表头）"],
+    ["json", "JSON"],
+    ["xml", "XML"],
+    ["insert", "INSERT 语句"],
+    ["update", "UPDATE 语句"],
+  ];
+  return `
+    <div class="result-menu">
+      <div class="result-menu-head">复制当前筛选结果</div>
+      ${items.map(([format, label]) => `
+        <button class="result-menu-item" type="button" data-action="copy-format" data-format="${format}">
+          <span>${label}</span>
+        </button>`).join("")}
+    </div>`;
+}
+
+/** 把一行数据转换成以列名为键的对象，仅包含指定列。 */
+function rowRecord(row, set, columns) {
+  const record = {};
+  for (const index of columns) {
+    record[columnName(set.columns[index])] = row[index] ?? null;
+  }
+  return record;
+}
+
+/** 渲染结果状态条，集中展示耗时、影响行数与服务端消息。 */
+function renderResultStatus(result, total) {
+  const affected = Number(result.affectedRows) > 0
+    ? `<span><b>${fmtNumber(result.affectedRows)}</b> 行受影响</span>`
+    : "";
+  const messages = (result.messages || []).filter(Boolean);
+  const messageText = messages.length
+    ? `<span class="result-message" title="${esc(messages.join("\n"))}">${esc(messages[0])}</span>`
+    : "";
+  const warning = result.truncated ? `<span class="warn">结果已截断</span>` : "";
+  const time = Number.isFinite(Number(result.executionTime))
+    ? `<span class="result-time"><b>${fmtNumber(result.executionTime)}</b> ms</span>`
+    : "";
+  return `
+    <span class="result-count" id="resultCount">${state.resultView.filter ? `匹配 ${fmtNumber(total)} 行` : `共 ${fmtNumber(total)} 行`}</span>
+    ${time}${warning}${affected}${messageText}`;
+}
+
+/** 渲染查询结果主视图。 */
+function renderResult() {
+  if (state.query.error) {
+    dom.consoleBody.innerHTML = `
+      <div class="result-view">
+        ${renderSqlEcho()}
+        <div class="result-error">
+          <b>查询失败</b>
+          <pre>${esc(state.query.error)}</pre>
+        </div>
+      </div>`;
+    return;
+  }
+  const result = state.query.result;
+  if (!result) {
+    dom.consoleBody.innerHTML = `
+      <div class="result-empty">
+        ${icon("empty")}
+        <b>${state.query.running ? "正在执行查询" : "还没有结果"}</b>
+        <span>${state.query.running ? "可以点击编辑器右上角的取消按钮。" : "在编辑器中按 ⌘↵ 运行 SQL。"}</span>
+      </div>`;
+    return;
+  }
+
+  const sets = resultSets();
+  const index = Math.min(state.query.resultIndex, sets.length - 1);
+  const active = sets[index];
+  const tabs = sets.length > 1
+    ? `<div class="result-tabs">${sets.map((_, i) => `<button class="result-tab ${i === index ? "on" : ""}" type="button" data-action="result-set" data-index="${i}">结果 ${i + 1}</button>`).join("")}</div>`
+    : "";
+  const total = filteredResultRows(active).length;
+  const hasFilters = Object.values(state.resultView.columnFilters).some(isColumnFilterActive);
+
+  const toolbar = active.columns.length
+    ? `
+      <div class="result-toolbar">
+        ${tabs}
+        <label class="result-filter">
+          ${icon("search")}
+          <input id="resultFilter" type="search" placeholder="筛选结果" value="${esc(state.resultView.filter)}" autocomplete="off" spellcheck="false">
+        </label>
+        <button class="result-tool ${state.resultView.filterRow ? "on" : ""}" type="button" data-action="toggle-filter-row" title="按列筛选">${icon("filter")}列筛选</button>
+        <div class="view-switch" role="group" aria-label="结果视图">
+          <button type="button" class="${state.resultView.view === "table" ? "on" : ""}" data-action="view-mode" data-view="table" title="表格视图">表格</button>
+          <button type="button" class="${state.resultView.view === "json" ? "on" : ""}" data-action="view-mode" data-view="json" title="JSON 视图">JSON</button>
+        </div>
+        <div class="result-menu-anchor">
+          <button class="result-tool ${state.resultView.menu === "columns" ? "on" : ""}" type="button" data-action="result-menu" data-menu="columns">${icon("columns")}列</button>
+          ${state.resultView.menu === "columns" ? renderResultMenu(active, "columns") : ""}
+        </div>
+        <div class="result-menu-anchor">
+          <button class="result-tool ${state.resultView.menu === "copy" ? "on" : ""}" type="button" data-action="result-menu" data-menu="copy">${icon("copy")}复制</button>
+          ${state.resultView.menu === "copy" ? renderResultMenu(active, "copy") : ""}
+        </div>
+        <div class="result-menu-anchor">
+          <button class="result-tool ${state.resultView.menu === "export" ? "on" : ""}" type="button" data-action="result-menu" data-menu="export">${icon("download")}导出</button>
+          ${state.resultView.menu === "export" ? renderResultMenu(active, "export") : ""}
+        </div>
+        ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">清空列筛选</button>` : ""}
+        <span class="pane-spacer"></span>
+        ${renderResultStatus(result, total)}
+      </div>`
+    : `<div class="result-toolbar">${tabs}<span class="pane-spacer"></span>${renderResultStatus(result, 0)}</div>`;
+
+  dom.consoleBody.innerHTML = `
+    <div class="result-view">
+      ${renderSqlEcho()}
+      ${toolbar}
+      ${active.columns.length
+        ? `<div class="result-body"><div class="result-main" id="resultMain"></div><aside class="quick-view" id="quickView" hidden></aside></div><div class="result-foot" id="resultFoot"></div>`
+        : `<div class="result-empty"><b>语句执行完成</b><span>${Number(result.affectedRows) > 0 ? `${fmtNumber(result.affectedRows)} 行受影响。` : "没有返回结果集。"}</span></div>`}
+      ${result.truncated ? `<div class="more-rows">结果已按 LIMIT 截断，可在编辑器上方调整行数上限。</div>` : ""}
+    </div>`;
+  renderResultTable();
+}
+
+/** 渲染当前列的筛选控件。 */
+function renderColumnFilter(set, index) {
+  const column = set.columns[index];
+  const filter = columnFilter(index, column);
+  const spec = COLUMN_FILTER_OPERATORS.find(item => item.value === filter.operator);
+  const needsValue = !spec || spec.needsValue;
+  return `
+    <div class="col-filter">
+      <select data-action="filter-operator" data-index="${index}" title="筛选方式">
+        ${COLUMN_FILTER_OPERATORS.map(item => `<option value="${item.value}" ${item.value === filter.operator ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
+      </select>
+      <input type="search" data-action="filter-value" data-index="${index}" value="${esc(filter.value || "")}" placeholder="${needsValue ? "输入筛选值" : "无需输入"}" ${needsValue ? "" : "disabled"} autocomplete="off" spellcheck="false">
+    </div>`;
+}
+
+/** 渲染结果表头，含多列排序标记。 */
+function renderResultHeader(set, columns) {
+  return columns.map(index => {
+    const column = set.columns[index];
+    const sorted = sortState(index);
+    const position = sorted ? state.resultView.sort.findIndex(item => item.index === index) + 1 : 0;
+    const mark = sorted ? `${sorted.direction === "asc" ? "↑" : "↓"}${state.resultView.sort.length > 1 ? position : ""}` : "";
+    return `
+      <th class="${column?.isPrimaryKey ? "pk" : ""} ${sorted ? "sorted" : ""}">
+        <button class="th-sort-btn" type="button" data-action="sort-column" data-index="${index}" title="按 ${esc(columnName(column))} 排序；Shift 点击追加多列排序">
+          <span class="th-name">${esc(columnName(column))}</span>
+          ${columnType(column) ? `<span class="th-type">${esc(columnType(column))}</span>` : ""}
+          <span class="th-sort">${mark}</span>
+        </button>
+      </th>`;
+  }).join("");
+}
+
+/** 渲染按列筛选行。 */
+function renderResultFilterRow(set, columns) {
+  if (!state.resultView.filterRow) { return ""; }
+  return `
+    <tr class="filter-row">
+      <th class="rownum"></th>
+      ${columns.map(index => `<th>${renderColumnFilter(set, index)}</th>`).join("")}
+    </tr>`;
+}
+
+/** 渲染表格视图主体。 */
+function renderResultGrid(set, columns, pageRows) {
+  const header = renderResultHeader(set, columns);
+  const body = pageRows.map(item => `
+    <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""}">
+      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="打开行详情">${item.index + 1}</td>
+      ${columns.map(col => {
+        const cell = item.row[col];
+        const selected = state.resultView.selected?.row === item.index && state.resultView.selected?.col === col;
+        let cls = "";
+        let content = esc(cellText(cell));
+        if (cell === null || cell === undefined) { cls = "cell-null"; content = "NULL"; }
+        else if (typeof cell === "number") { cls = "cell-num"; }
+        else if (typeof cell === "boolean") { cls = "cell-bool"; }
+        else if (typeof cell === "object") { cls = "cell-json"; }
+        return `<td class="${cls} ${selected ? "sel" : ""}" data-action="select-cell" data-row="${item.index}" data-col="${col}" title="${esc(cellText(cell))}">${content}</td>`;
+      }).join("")}
+    </tr>`).join("");
+
+  return `
+    <div class="table-scroll" id="resultTableScroll">
+      <table class="grid">
+        <thead>
+          <tr><th class="rownum">#</th>${header}</tr>
+          ${renderResultFilterRow(set, columns)}
+        </thead>
+        <tbody>${body || `<tr><td colspan="${columns.length + 1}"><span class="muted">没有匹配的数据行</span></td></tr>`}</tbody>
+      </table>
+    </div>`;
+}
+
+/** 渲染 JSON 视图，展示当前页可见列。 */
+function renderResultJson(set, columns, pageRows) {
+  const records = pageRows.map(item => rowRecord(item.row, set, columns));
+  return `<div class="result-json"><pre>${esc(JSON.stringify(records, null, 2))}</pre></div>`;
+}
+
+/** 格式化行详情中的完整值。 */
+function detailValueText(value) {
+  if (value === null || value === undefined) { return "NULL"; }
+  if (typeof value === "object") {
+    try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+  }
+  const text = String(value);
+  const trimmed = text.trim();
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch { /* 保持原文 */ }
+  }
+  return text;
+}
+
+/** 渲染右侧行详情面板。 */
+function renderQuickView(set) {
+  const host = document.getElementById("quickView");
+  if (!host) { return; }
+  const rowIndex = state.resultView.quickRow;
+  if (rowIndex === null || rowIndex === undefined || !set.rows[rowIndex]) {
+    host.hidden = true;
+    host.innerHTML = "";
+    document.querySelector(".result-body")?.classList.remove("with-quick");
+    return;
+  }
+  document.querySelector(".result-body")?.classList.add("with-quick");
+  const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
+  const keyword = state.resultView.quickFilter.trim().toLowerCase();
+  const fields = set.columns
+    .map((column, index) => ({ column, index, value: row[index] }))
+    .filter(field => !state.resultView.hidden.has(field.index))
+    .filter(field => !keyword || columnName(field.column).toLowerCase().includes(keyword));
+  host.hidden = false;
+  host.innerHTML = `
+    <div class="quick-head">
+      <b>行 ${rowIndex + 1}</b>
+      <span class="pane-spacer"></span>
+      <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="复制整行 JSON">${icon("copy")}</button>
+      <button class="ibtn sm" type="button" data-action="close-quick" title="关闭行详情">${icon("close")}</button>
+    </div>
+    <label class="qv-search">
+      ${icon("search")}
+      <input id="quickFilter" type="search" placeholder="筛选字段" value="${esc(state.resultView.quickFilter)}" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="qv-fields">
+      ${fields.length ? fields.map(field => `
+        <div class="qv-field ${field.column?.isPrimaryKey ? "pk" : ""}">
+          <div class="qv-key">
+            <span class="qv-name">${esc(columnName(field.column))}</span>
+            ${field.column?.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
+            ${columnType(field.column) ? `<em>${esc(columnType(field.column))}</em>` : ""}
+            <span class="pane-spacer"></span>
+            <button class="ibtn sm" type="button" data-action="copy-field" data-row="${rowIndex}" data-col="${field.index}" title="复制字段值">${icon("copy")}</button>
+          </div>
+          <pre class="qv-value ${field.value === null || field.value === undefined ? "null" : ""}">${esc(detailValueText(field.value))}</pre>
+        </div>`).join("") : `<div class="sec-empty">没有匹配的字段</div>`}
+    </div>`;
+}
+
+/** 重新计算筛选、排序、分页并刷新结果主体与分页条。 */
+function renderResultTable() {
+  const set = activeResultSet();
+  const main = document.getElementById("resultMain");
+  const foot = document.getElementById("resultFoot");
+  if (!set || !main || !foot) { return; }
+
+  const rows = filteredResultRows(set);
+  const columns = visibleColumnIndexes(set);
+  const pages = Math.max(1, Math.ceil(rows.length / state.resultView.pageSize));
+  state.resultView.page = Math.min(Math.max(1, state.resultView.page), pages);
+  const start = (state.resultView.page - 1) * state.resultView.pageSize;
+  const pageRows = rows.slice(start, start + state.resultView.pageSize);
+
+  if (!columns.length) {
+    main.innerHTML = `<div class="result-empty"><b>所有列已隐藏</b><span>在“列”菜单中重新勾选需要展示的字段。</span></div>`;
+  } else if (state.resultView.view === "json") {
+    main.innerHTML = renderResultJson(set, columns, pageRows);
+  } else {
+    main.innerHTML = renderResultGrid(set, columns, pageRows);
+  }
+  renderQuickView(set);
+
+  const total = rows.length;
+  const from = total ? start + 1 : 0;
+  const to = Math.min(start + state.resultView.pageSize, total);
+  foot.innerHTML = `
+    <span>显示 ${fmtNumber(from)}–${fmtNumber(to)} / ${fmtNumber(total)} 行</span>
+    ${state.resultView.view === "json" ? '<span class="muted">JSON 视图按当前页展示</span>' : ""}
+    <span class="pane-spacer"></span>
+    <label class="foot-pick">每页
+      <select id="resultPageSize">
+        ${[100, 500, 1000, 5000].map(size => `<option value="${size}" ${size === state.resultView.pageSize ? "selected" : ""}>${size}</option>`).join("")}
+      </select>
+    </label>
+    <button class="ibtn sm" type="button" data-action="result-page" data-dir="prev" ${state.resultView.page <= 1 ? "disabled" : ""} title="上一页">${icon("chevronRight", false)}</button>
+    <span class="foot-page">${state.resultView.page} / ${pages}</span>
+    <button class="ibtn sm" type="button" data-action="result-page" data-dir="next" ${state.resultView.page >= pages ? "disabled" : ""} title="下一页">${icon("chevronRight")}</button>`;
+
+  const count = document.getElementById("resultCount");
+  if (count) {
+    count.textContent = state.resultView.filter
+      ? `匹配 ${fmtNumber(total)} 行`
+      : `共 ${fmtNumber(total)} 行`;
+  }
+}
+
+/**
+ * 重绘结果表后恢复指定输入框的焦点与光标位置。
+ *
+ * 列筛选与行详情搜索都在输入过程中重绘结果，若不恢复焦点，连续输入
+ * 会被中断。
+ */
+function rerenderResultWithFocus(selector, caret) {
+  renderResultTable();
+  const input = document.querySelector(selector);
+  if (!input) { return; }
+  input.focus();
+  const position = Math.min(Number(caret) || 0, input.value.length);
+  input.setSelectionRange(position, position);
+}
+
+/* ── 执行历史 ─────────────────────────────────────────────── */
+
+/** 从 localStorage 读取执行历史；损坏或不存在时返回空数组。 */
+function loadHistory() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("sqlens.history") || "[]");
+    state.history = Array.isArray(parsed) ? parsed.slice(0, 200) : [];
+  } catch {
+    state.history = [];
+  }
+}
+
+/** 把执行历史写入 localStorage，失败时仅保留内存记录。 */
+function persistHistory() {
+  try {
+    localStorage.setItem("sqlens.history", JSON.stringify(state.history.slice(0, 200)));
+  } catch {
+    /* 隐私模式或配额不足时忽略 */
+  }
+}
+
+/** 追加一条执行历史，最多保留 200 条。 */
+function pushHistory(entry) {
+  state.history.unshift({
+    id: `h-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    ...entry,
+  });
+  if (state.history.length > 200) { state.history.length = 200; }
+  persistHistory();
+  if (state.consoleTab === "history") { renderHistory(); }
+}
+
+/** 渲染执行历史列表。 */
+function renderHistory() {
+  if (!state.history.length) {
+    dom.consoleBody.innerHTML = `
+      <div class="logs-empty">
+        ${icon("history")}
+        <b>暂无执行历史</b>
+        <span>每次执行 SQL 后会记录语句、耗时与结果行数。</span>
+      </div>`;
+    return;
+  }
+  dom.consoleBody.innerHTML = `
+    <div class="history-view">
+      ${state.history.map(item => `
+        <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="载入到编辑器">
+          <span class="history-time">${formatLogTime(item.at)}</span>
+          <span class="history-main">
+            <code class="history-sql">${esc(String(item.sql || "").replace(/\s+/g, " ").slice(0, 240))}</code>
+            <span class="history-meta">
+              <span>${esc(item.connection || "")}</span>
+              ${item.database ? `<span>${esc(item.database)}</span>` : ""}
+              <span>${item.error ? "失败" : `${fmtNumber(item.rows)} 行`}</span>
+              <span>${fmtNumber(item.ms)} ms</span>
+            </span>
+            ${item.error ? `<span class="history-error">${esc(item.error)}</span>` : ""}
+          </span>
+          <span class="history-actions">
+            <button class="ibtn" type="button" data-action="history-run" data-id="${esc(item.id)}" title="重新执行">${icon("play", true)}</button>
+            <button class="ibtn" type="button" data-action="history-copy" data-id="${esc(item.id)}" title="复制 SQL">${icon("copy")}</button>
+          </span>
+        </div>`).join("")}
+    </div>`;
+}
+
+/* ── 日志 ─────────────────────────────────────────────────── */
+
+/** 添加一条日志并去重。 */
+function addLog(entry) {
+  if (!entry) { return; }
+  const key = `${entry.timestamp}|${entry.type}|${entry.message}`;
+  if (state.logs.some(item => `${item.timestamp}|${item.type}|${item.message}` === key)) { return; }
+  state.logs.unshift(entry);
+  if (state.logs.length > 500) { state.logs.pop(); }
+  if (state.consoleTab === "logs") { renderLogs(); }
+}
+
+/** 渲染日志列表。 */
+function renderLogs() {
+  if (!state.logs.length) {
+    dom.consoleBody.innerHTML = `<div class="logs-empty">${icon("empty")}<b>暂无日志</b><span>连接、查询与错误信息会显示在这里。</span></div>`;
+    return;
+  }
+  dom.consoleBody.innerHTML = `
+    <div class="logs-view">
+      ${state.logs.map(entry => {
+        const type = String(entry.type || "info").toLowerCase();
+        const cls = type === "error" ? "err" : type === "sql" ? "sql" : "";
+        return `
+          <div class="log-row ${cls}">
+            <span class="log-time">${formatLogTime(entry.timestamp)}</span>
+            <span class="log-type">${esc(type)}</span>
+            <span class="log-msg">${esc(entry.message)}${entry.details ? `<pre class="log-detail">${esc(entry.details)}</pre>` : ""}</span>
+            ${entry.executionTime != null ? `<span class="log-ms">${fmtNumber(entry.executionTime)}ms</span>` : ""}
+          </div>`;
+      }).join("")}
+    </div>`;
+}
+
+/** 建立日志流；断开后自动重连。 */
+async function connectLogs() {
+  clearTimeout(logRetryTimer);
+  state.logsController?.abort();
+  state.logsController = new AbortController();
+  try {
+    const data = await api("/logs");
+    state.logs = [];
+    for (const entry of (data.logs || []).slice().reverse()) { addLog(entry); }
+    await stream("/logs/stream", {
+      signal: state.logsController.signal,
+      onEvent: addLog,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") { return; }
+  }
+  logRetryTimer = setTimeout(() => { void connectLogs(); }, 3000);
+}
+
+/** 清空服务端与本地的日志。 */
+async function clearLogs() {
+  await api("/logs", { method: "DELETE" });
+  state.logs = [];
+  renderLogs();
+}
+
+/* ── 收藏 SQL ─────────────────────────────────────────────── */
+
+/** 读取与 sqlens-vscode 共用的收藏列表。 */
+async function loadSavedQueries() {
+  state.savedLoading = true;
+  try {
+    const data = await api("/saved-queries");
+    state.savedQueries = data.groups || [];
+  } finally {
+    state.savedLoading = false;
+    renderRail();
+  }
+}
+
+/** 在已加载的收藏中查找一条查询。 */
+function findSavedQuery(connectionId, name) {
+  const group = state.savedQueries.find(item => item.connectionId === connectionId);
+  return group?.queries.find(query => query.name === name) || null;
+}
+
+/** 把收藏 SQL 读取到编辑器，并尽量切换到它所属的连接。 */
+async function openSavedQuery(connectionId, name) {
+  const query = findSavedQuery(connectionId, name);
+  if (!query) {
+    toast("收藏 SQL 不存在，可能已被其他编辑器删除", "err");
+    await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
+    return;
+  }
+
+  editor.setValue(query.sql, true);
+  toast(`已打开收藏「${query.name}」`, "ok");
+
+  const conn = state.connections.find(item => item.id === connectionId);
+  if (!conn || conn.id === state.activeId) { return; }
+  if (conn.connected) {
+    await selectConnection(conn.id);
+  } else {
+    toast(`该收藏属于「${conn.name}」，运行前请先连接`, "");
+  }
+}
+
+/** 用 SQL 开头几个词生成默认收藏名。 */
+function defaultQueryName(sql) {
+  const words = String(sql || "").trim().replace(/\s+/g, " ").split(" ").slice(0, 3).join(" ");
+  return (words.length > 40 ? words.slice(0, 40) : words) || "query";
+}
+
+/** 把当前编辑器中的 SQL 保存为共享收藏。 */
+function saveCurrentQuery() {
+  const conn = activeConnection();
+  if (!conn) { toast("请先选择连接", "err"); return; }
+  const sql = editor.getValue();
+  if (!sql.trim()) { toast("当前没有可收藏的 SQL", "err"); return; }
+
+  openPrompt({
+    title: "收藏 SQL",
+    label: `保存到「${conn.name}」`,
+    value: defaultQueryName(sql),
+    placeholder: "收藏名称",
+    confirmText: "收藏",
+    onConfirm: async name => {
+      const data = await api("/saved-queries", {
+        method: "POST",
+        body: { connectionId: conn.id, connectionName: conn.name, name, sql },
+      });
+      closeModal();
+      state.sectionCollapsed.delete("saved");
+      state.savedGroupCollapsed.delete(conn.id);
+      await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
+      toast(`已收藏「${data.query?.name || name}」`, "ok");
+    },
+  });
+}
+
+/** 重命名一条收藏；同名文件由服务端拒绝覆盖。 */
+function renameSavedQuery(connectionId, name) {
+  openPrompt({
+    title: "重命名收藏",
+    label: "收藏名称",
+    value: name,
+    placeholder: "收藏名称",
+    confirmText: "保存",
+    onConfirm: async nextName => {
+      if (nextName !== name) {
+        await api(`/saved-queries/${encodeURIComponent(connectionId)}/${encodeURIComponent(name)}`, {
+          method: "PATCH",
+          body: { name: nextName },
+        });
+        toast("收藏已重命名", "ok");
+      }
+      closeModal();
+      state.savedGroupCollapsed.delete(connectionId);
+      await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
+    },
+  });
+}
+
+/** 删除一条收藏，删除前要求确认。 */
+function deleteSavedQuery(connectionId, name) {
+  openConfirm({
+    title: "删除收藏",
+    message: `确定删除「${name}」？共享收藏文件会一并删除。`,
+    confirmText: "删除",
+    onConfirm: async () => {
+      await api(`/saved-queries/${encodeURIComponent(connectionId)}/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+      });
+      closeModal();
+      state.savedGroupCollapsed.delete(connectionId);
+      await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
+      toast("收藏已删除", "ok");
+    },
+  });
+}
+
+/**
+ * 打开单行输入弹窗。
+ *
+ * @param {{title:string,label:string,value?:string,placeholder?:string,confirmText?:string,onConfirm:(value:string)=>Promise<void>}} options
+ */
+function openPrompt(options) {
+  let busy = false;
+  dom.modal.innerHTML = `
+    <div class="modal-head">${esc(options.title)}
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <label class="prompt-field">
+        <span class="field-label">${esc(options.label || "")}</span>
+        <input class="text-input" id="promptInput" type="text" value="${esc(options.value || "")}" placeholder="${esc(options.placeholder || "")}" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="button" id="promptConfirm">${esc(options.confirmText || "确定")}</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+
+  const input = dom.modal.querySelector("#promptInput");
+  const confirm = dom.modal.querySelector("#promptConfirm");
+  const submit = async () => {
+    if (busy) { return; }
+    const value = input.value.trim();
+    if (!value) { input.focus(); return; }
+    busy = true;
+    confirm.disabled = true;
+    try {
+      await options.onConfirm(value);
+    } catch (error) {
+      busy = false;
+      confirm.disabled = false;
+      toast(error.message || String(error), "err");
+    }
+  };
+
+  confirm.addEventListener("click", () => { void submit(); });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void submit();
+    }
+  });
+  setTimeout(() => { input.focus(); input.select(); }, 0);
+}
+
+/**
+ * 打开确认弹窗。
+ *
+ * @param {{title:string,message:string,confirmText?:string,onConfirm:()=>Promise<void>}} options
+ */
+function openConfirm(options) {
+  let busy = false;
+  dom.modal.innerHTML = `
+    <div class="modal-head">${esc(options.title)}
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body"><p class="modal-note">${esc(options.message)}</p></div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn danger" type="button" id="confirmAction">${esc(options.confirmText || "确定")}</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+
+  const confirm = dom.modal.querySelector("#confirmAction");
+  confirm.addEventListener("click", async () => {
+    if (busy) { return; }
+    busy = true;
+    confirm.disabled = true;
+    try {
+      await options.onConfirm();
+    } catch (error) {
+      busy = false;
+      confirm.disabled = false;
+      toast(error.message || String(error), "err");
+    }
+  });
+  confirm.focus();
+}
+
+/* ── 设置 ─────────────────────────────────────────────────── */
+
+/** 打开设置弹窗。 */
+async function openSettings() {
+  let settings = state.settings;
+  try {
+    settings = await api("/settings");
+  } catch (error) {
+    toast(error.message || String(error), "err");
+    return;
+  }
+  state.settings = settings;
+  dom.modal.innerHTML = `
+    <div class="modal-head">设置
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">这些选项只影响 AI 工具调用；页面里手动执行的 SQL 不受只读限制。写操作默认关闭。</p>
+      ${switchField("readOnly", "AI 只读", "工具只允许执行 SELECT 等只读语句。", settings.readOnly)}
+      ${switchField("allowWrite", "允许写语句", "允许工具执行 INSERT、UPDATE、DELETE；UPDATE/DELETE 必须带 WHERE。", settings.allowWrite)}
+      ${switchField("allowDdl", "允许 DDL", "允许工具执行 CREATE、ALTER、DROP 等结构变更。", settings.allowDdl)}
+      ${switchField("maskSensitiveColumns", "掩码敏感列", "工具结果中的密码、token 等列自动替换为掩码。", settings.maskSensitiveColumns)}
+      ${numberField("maxRows", "默认行数上限", "工具与查询的默认最大返回行数。", settings.maxRows, 1)}
+      ${numberField("timeoutMs", "查询超时（毫秒）", "超过该时间后取消查询，最小 1000。", settings.timeoutMs, 1000)}
+      <div class="path-list">
+        <div>连接文件：<b>~/.config/sqlens/connections.json</b></div>
+        <div>插件设置：<b>~/.config/magpie/sqlens-page/</b></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="button" id="saveSettings">保存</button>
+    </div>`;
+  dom.modalScrim.hidden = false;
+  dom.modal.querySelector("#saveSettings").addEventListener("click", saveSettings);
+}
+
+/** 生成开关字段。 */
+function switchField(key, label, desc, checked) {
+  return `
+    <div class="field">
+      <div class="field-main">
+        <div class="field-label">${esc(label)}</div>
+        <div class="field-desc">${esc(desc)}</div>
+      </div>
+      <label class="switch"><input type="checkbox" data-key="${key}" ${checked ? "checked" : ""}><i></i></label>
+    </div>`;
+}
+
+/** 生成数字字段。 */
+function numberField(key, label, desc, value, min) {
+  return `
+    <div class="field">
+      <div class="field-main">
+        <div class="field-label">${esc(label)}</div>
+        <div class="field-desc">${esc(desc)}</div>
+      </div>
+      <input class="num-input" type="number" data-key="${key}" min="${min}" value="${esc(value)}">
+    </div>`;
+}
+
+/** 保存设置并关闭弹窗。 */
+async function saveSettings() {
+  const next = {};
+  for (const input of dom.modal.querySelectorAll("[data-key]")) {
+    const key = input.dataset.key;
+    next[key] = input.type === "checkbox" ? input.checked : Number(input.value);
+  }
+  try {
+    const data = await api("/settings", { method: "PUT", body: next });
+    state.settings = data.settings;
+    closeModal();
+    toast("设置已保存", "ok");
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  }
+}
+
+/** 关闭弹窗。 */
+function closeModal() {
+  dom.modalScrim.hidden = true;
+  dom.modal.innerHTML = "";
+}
+
+/* ── 编辑器 ───────────────────────────────────────────────── */
+
+/** 把代码插入编辑器。 */
+function insertCode(code) {
+  editor.insert(code);
+  editor.focus();
+  toast("已插入编辑器");
+}
+
+/** 预览表数据。 */
+async function previewTable(schema, table) {
+  const qualified = qualifiedTable(table, schema);
+  const limit = Number(dom.limitSelect.value) || 1000;
+  await runQuery(`SELECT * FROM ${qualified} LIMIT ${Math.min(limit, 200)};`, { keepEditor: true });
+}
+
+/* ── 结果复制与导出 ───────────────────────────────────────── */
+
+/** 返回当前结果集中可见且经过筛选排序后的列名。 */
+function outputColumns(set) {
+  return visibleColumnIndexes(set).map(index => columnName(set.columns[index]));
+}
+
+/**
+ * 返回当前结果集中可见且经过筛选排序后的二维数据。
+ *
+ * 列顺序严格跟随界面可见列，避免复制或导出时带出已隐藏字段。
+ */
+function outputRows(set) {
+  const indexes = visibleColumnIndexes(set);
+  return filteredResultRows(set).map(item => indexes.map(index => item.row[index]));
+}
+
+/** 把值转成便于复制或导出的纯文本；空值输出空串。 */
+function outputText(value) {
+  if (value === null || value === undefined) { return ""; }
+  if (typeof value === "object") {
+    try { return JSON.stringify(value); } catch { return String(value); }
+  }
+  return String(value);
+}
+
+/** 按分隔符转义单元格，兼容逗号、制表符、引号与换行。 */
+function delimitedCell(value, delimiter) {
+  const text = outputText(value);
+  return text.includes(delimiter) || /["\r\n]/.test(text)
+    ? `"${text.replace(/"/g, '""')}"`
+    : text;
+}
+
+/** 生成 CSV 文本；header 为 false 时省略表头。 */
+function serializeCsv(set, header = true) {
+  const columns = outputColumns(set);
+  const lines = header ? [columns.map(name => delimitedCell(name, ",")).join(",")] : [];
+  for (const row of outputRows(set)) {
+    lines.push(columns.map((_, index) => delimitedCell(row[index], ",")).join(","));
+  }
+  return lines.join("\r\n");
+}
+
+/** 生成 TSV 文本；header 为 false 时省略表头。 */
+function serializeTsv(set, header = true) {
+  const columns = outputColumns(set);
+  const lines = header ? [columns.map(name => delimitedCell(name, "\t")).join("\t")] : [];
+  for (const row of outputRows(set)) {
+    lines.push(columns.map((_, index) => delimitedCell(row[index], "\t")).join("\t"));
+  }
+  return lines.join("\n");
+}
+
+/** 生成 JSON 文本，列名作为对象键；单行输出对象，多行输出数组。 */
+function serializeJson(set) {
+  const columns = outputColumns(set);
+  const rows = outputRows(set).map(row => {
+    const record = {};
+    columns.forEach((name, index) => { record[name] = row[index] ?? null; });
+    return record;
+  });
+  return JSON.stringify(rows.length === 1 ? rows[0] : rows, null, 2);
+}
+
+/** 把值格式化为 SQL 字面量。 */
+function sqlLiteral(value) {
+  if (value === null || value === undefined) { return "NULL"; }
+  if (typeof value === "number" && Number.isFinite(value)) { return String(value); }
+  if (typeof value === "boolean") { return value ? "TRUE" : "FALSE"; }
+  if (typeof value === "object") {
+    return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
+  }
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/** 生成 INSERT 语句，表名优先使用左栏当前选中的表。 */
+function serializeInsert(set) {
+  const columns = outputColumns(set);
+  const conn = activeConnection();
+  const table = state.selectedTable
+    ? qualifiedTable(state.selectedTable.table, state.selectedTable.schema)
+    : "table_name";
+  const columnList = columns.map(name => quoteIdent(name, conn?.type)).join(", ");
+  return outputRows(set)
+    .map(row => `INSERT INTO ${table} (${columnList}) VALUES (${columns.map((_, index) => sqlLiteral(row[index])).join(", ")});`)
+    .join("\n");
+}
+
+/** 生成 XML 文本，列名转换为合法元素名。 */
+function serializeXml(set) {
+  const columns = outputColumns(set);
+  const tags = columns.map(name => String(name || "column").replace(/[^\w.-]/g, "_").replace(/^([^A-Za-z_])/, "_$1"));
+  const escapeXml = value => String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    "<results>",
+    ...outputRows(set).map(row => `  <row>${tags.map((tag, index) => `<${tag}>${escapeXml(outputText(row[index]))}</${tag}>`).join("")}</row>`),
+    "</results>",
+  ].join("\n");
+}
+
+/** 生成带空值判断的等值条件，避免 NULL 使用等号。 */
+function sqlEquals(column, value) {
+  return value === null || value === undefined
+    ? `${column} IS NULL`
+    : `${column} = ${sqlLiteral(value)}`;
+}
+
+/**
+ * 生成 UPDATE 语句。
+ *
+ * 优先使用结果集中的主键列作为 WHERE 条件；没有主键时退回第一列，
+ * 并在语句前给出注释提示，提醒执行前核对定位条件。
+ */
+function serializeUpdate(set) {
+  const indexes = visibleColumnIndexes(set);
+  const columns = indexes.map(index => columnName(set.columns[index]));
+  const conn = activeConnection();
+  const table = state.selectedTable
+    ? qualifiedTable(state.selectedTable.table, state.selectedTable.schema)
+    : "table_name";
+  const keyIndexes = indexes.filter(index => set.columns[index]?.isPrimaryKey);
+  const keys = keyIndexes.length ? keyIndexes : indexes.slice(0, 1);
+  const values = indexes.filter(index => !keys.includes(index));
+  const keyNames = keys.map(index => quoteIdent(columnName(set.columns[index]), conn?.type));
+  const hint = keyIndexes.length
+    ? ""
+    : "-- 未识别主键，以下语句使用第一列作为定位条件，请执行前核对。\n";
+  return hint + outputRows(set).map(row => {
+    const setList = values.map(index => {
+      const position = indexes.indexOf(index);
+      return `${quoteIdent(columnName(set.columns[index]), conn?.type)} = ${sqlLiteral(row[position])}`;
+    });
+    const where = keys.map(index => {
+      const position = indexes.indexOf(index);
+      return sqlEquals(quoteIdent(columnName(set.columns[index]), conn?.type), row[position]);
+    });
+    return `UPDATE ${table} SET ${setList.join(", ")} WHERE ${where.join(" AND ")};`;
+  }).join("\n");
+}
+
+/** 按格式生成当前筛选结果的文本。 */
+function serializeResult(format) {
+  const set = activeResultSet();
+  if (!set) { return ""; }
+  if (format === "csv") { return serializeCsv(set, true); }
+  if (format === "csv-noheader") { return serializeCsv(set, false); }
+  if (format === "tsv") { return serializeTsv(set, true); }
+  if (format === "tsv-noheader") { return serializeTsv(set, false); }
+  if (format === "json") { return serializeJson(set); }
+  if (format === "insert") { return serializeInsert(set); }
+  if (format === "update") { return serializeUpdate(set); }
+  if (format === "xml") { return serializeXml(set); }
+  if (format === "sql") { return serializeInsert(set); }
+  return serializeCsv(set, true);
+}
+
+/** 触发浏览器下载。 */
+function downloadText(filename, content, mime) {
+  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 复制当前筛选结果为指定格式。 */
+async function copyResult(format) {
+  const text = serializeResult(format);
+  if (!text) { toast("没有可复制的结果", "err"); return; }
+  const label = {
+    csv: "CSV",
+    "csv-noheader": "CSV（无表头）",
+    tsv: "TSV",
+    "tsv-noheader": "TSV（无表头）",
+    json: "JSON",
+    xml: "XML",
+    insert: "INSERT",
+    update: "UPDATE",
+  }[format] || "结果";
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`已复制 ${label}`, "ok");
+  } catch {
+    toast("复制失败，请检查剪贴板权限", "err");
+  }
+}
+
+/** 导出当前筛选结果为文件。 */
+function exportResult(format) {
+  const text = serializeResult(format);
+  if (!text) { toast("没有可导出的结果", "err"); return; }
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
+  const spec = {
+    csv: [`sqlens-${stamp}.csv`, "text/csv"],
+    tsv: [`sqlens-${stamp}.tsv`, "text/tab-separated-values"],
+    json: [`sqlens-${stamp}.json`, "application/json"],
+    xml: [`sqlens-${stamp}.xml`, "application/xml"],
+    sql: [`sqlens-${stamp}.sql`, "text/plain"],
+  }[format] || [`sqlens-${stamp}.csv`, "text/csv"];
+  downloadText(spec[0], text, spec[1]);
+  toast(`已导出 ${spec[0]}`, "ok");
+}
+
+/* ── 拖拽布局 ─────────────────────────────────────────────── */
+
+/** 绑定左侧与上下分隔条。 */
+function wireSplitters() {
+  const bind = (element, kind) => {
+    element.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      element.setPointerCapture(event.pointerId);
+      const app = document.getElementById("app");
+      const rect = app.getBoundingClientRect();
+      const workbench = document.getElementById("workbench").getBoundingClientRect();
+      document.body.classList.add(kind === "editor" ? "row-drag" : "col-drag");
+      const move = moveEvent => {
+        if (kind === "rail") {
+          const width = Math.min(380, Math.max(200, moveEvent.clientX - rect.left));
+          document.documentElement.style.setProperty("--rail-w", `${width}px`);
+        } else {
+          const height = Math.min(78, Math.max(24, ((moveEvent.clientY - workbench.top) / workbench.height) * 100));
+          document.documentElement.style.setProperty("--editor-h", `${height}%`);
+        }
+      };
+      const up = () => {
+        document.body.classList.remove("col-drag", "row-drag");
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        editor?.view.requestMeasure();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  };
+  bind($("gutterLeft"), "rail");
+  bind($("hsplit"), "editor");
+}
+
+/* ── 事件绑定 ─────────────────────────────────────────────── */
+
+/** 绑定左侧栏的委托事件。 */
+function wireRail() {
+  dom.railScroll.addEventListener("click", event => {
+    const target = event.target.closest("[data-action]");
+    if (!target) { return; }
+    const action = target.dataset.action;
+    if (action === "toggle-section") {
+      const section = target.dataset.section;
+      if (state.sectionCollapsed.has(section)) { state.sectionCollapsed.delete(section); }
+      else { state.sectionCollapsed.add(section); }
+      renderRail();
+      return;
+    }
+    if (action === "toggle-group") {
+      const group = target.dataset.group;
+      if (state.groupCollapsed.has(group)) { state.groupCollapsed.delete(group); }
+      else { state.groupCollapsed.add(group); }
+      renderRail();
+      return;
+    }
+    if (action === "toggle-saved-group") {
+      const connectionId = target.dataset.connectionId;
+      if (state.savedGroupCollapsed.has(connectionId)) { state.savedGroupCollapsed.delete(connectionId); }
+      else { state.savedGroupCollapsed.add(connectionId); }
+      renderRail();
+      return;
+    }
+    if (target.closest(".row-actions") || target.closest(".tree-actions")) { event.stopPropagation(); }
+    if (action === "connection") { void selectConnection(target.dataset.id); return; }
+    if (action === "connect") { void connectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
+    if (action === "disconnect") { void disconnectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
+    if (action === "refresh-connections") { void loadConnections().then(() => toast("连接已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
+    if (action === "refresh-saved-queries") { void loadSavedQueries().then(() => toast("收藏已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
+    if (action === "open-saved-query") { void openSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
+    if (action === "rename-saved-query") { renameSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
+    if (action === "delete-saved-query") { deleteSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
+    if (action === "toggle-schema") { void toggleSchema(target.dataset.schema); return; }
+    if (action === "toggle-table") { void toggleTable(target.dataset.schema, target.dataset.table); return; }
+    if (action === "insert-table") { editor.insert(qualifiedTable(target.dataset.table, target.dataset.schema)); editor.focus(); return; }
+    if (action === "preview-table") { void previewTable(target.dataset.schema, target.dataset.table); return; }
+    if (action === "insert-column") { editor.insert(target.dataset.column); editor.focus(); return; }
+  });
+
+  dom.railScroll.addEventListener("change", event => {
+    if (event.target.id === "dbSelect") { void switchDatabase(event.target.value); }
+  });
+
+  dom.railScroll.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") { return; }
+    const target = event.target.closest("[data-action]");
+    if (!target) { return; }
+    event.preventDefault();
+    target.click();
+  });
+
+  dom.railFilter.addEventListener("input", debounce(() => {
+    state.filter = dom.railFilter.value.trim().toLowerCase();
+    renderRail();
+  }, 120));
+
+  $("btnRefreshConnections").addEventListener("click", () => {
+    void loadConnections().then(() => toast("连接已刷新", "ok")).catch(error => toast(error.message, "err"));
+  });
+  $("btnSettings").addEventListener("click", () => { void openSettings(); });
+}
+
+/** 绑定编辑器与控制台事件。 */
+function wireWorkbench() {
+  $("btnRun").addEventListener("click", () => { void runQuery(); });
+  $("btnExplain").addEventListener("click", () => { void explainQuery(); });
+  $("btnCancel").addEventListener("click", () => { void cancelQuery(); });
+  $("btnFormat").addEventListener("click", () => { editor.format(); });
+  $("btnSaveQuery").addEventListener("click", () => { saveCurrentQuery(); });
+  dom.limitSelect.addEventListener("change", () => { /* 行数上限在下次执行时生效 */ });
+  $("btnClearConsole").addEventListener("click", () => {
+    if (state.consoleTab === "logs") {
+      void clearLogs().catch(error => toast(error.message, "err"));
+      return;
+    }
+    if (state.consoleTab === "history") {
+      state.history = [];
+      persistHistory();
+      renderHistory();
+      return;
+    }
+    state.query.result = null;
+    state.query.error = "";
+    state.query.sql = "";
+    dom.consoleMeta.textContent = "";
+    renderResult();
+  });
+  dom.tabResult.addEventListener("click", () => { setConsoleTab("result"); });
+  dom.tabHistory.addEventListener("click", () => { setConsoleTab("history"); });
+  dom.tabLogs.addEventListener("click", () => { setConsoleTab("logs"); });
+
+  dom.consoleBody.addEventListener("click", event => {
+    const target = event.target.closest("[data-action]");
+    if (!target) { return; }
+    const action = target.dataset.action;
+    if (action === "result-set") {
+      state.query.resultIndex = Number(target.dataset.index) || 0;
+      resetResultView();
+      renderResult();
+      return;
+    }
+    if (action === "result-menu") {
+      const menu = target.dataset.menu;
+      state.resultView.menu = state.resultView.menu === menu ? "" : menu;
+      renderResult();
+      // 阻止本次点击继续冒泡到 document，避免刚打开的菜单被立即关闭。
+      event.stopPropagation();
+      return;
+    }
+    if (action === "copy-sql") {
+      navigator.clipboard.writeText(state.query.sql || "")
+        .then(() => toast("已复制 SQL", "ok"))
+        .catch(() => toast("复制失败", "err"));
+      return;
+    }
+    if (action === "show-all-columns") {
+      state.resultView.hidden.clear();
+      renderResultTable();
+      return;
+    }
+    if (action === "copy-format") {
+      state.resultView.menu = "";
+      renderResult();
+      void copyResult(target.dataset.format || "csv");
+      return;
+    }
+    if (action === "export-format") {
+      state.resultView.menu = "";
+      renderResult();
+      exportResult(target.dataset.format || "csv");
+      return;
+    }
+    if (action === "toggle-filter-row") {
+      state.resultView.filterRow = !state.resultView.filterRow;
+      state.resultView.page = 1;
+      target.classList.toggle("on", state.resultView.filterRow);
+      renderResultTable();
+      return;
+    }
+    if (action === "view-mode") {
+      state.resultView.view = target.dataset.view === "json" ? "json" : "table";
+      dom.consoleBody.querySelectorAll("[data-action='view-mode']").forEach(button => {
+        button.classList.toggle("on", button.dataset.view === state.resultView.view);
+      });
+      renderResultTable();
+      return;
+    }
+    if (action === "clear-column-filters") {
+      state.resultView.columnFilters = {};
+      state.resultView.page = 1;
+      renderResult();
+      return;
+    }
+    if (action === "sort-column") {
+      const index = Number(target.dataset.index);
+      toggleSortColumn(index, event.shiftKey);
+      return;
+    }
+    if (action === "select-cell") {
+      state.resultView.selected = {
+        row: Number(target.dataset.row),
+        col: Number(target.dataset.col),
+      };
+      dom.consoleBody.querySelectorAll("td.sel").forEach(cell => cell.classList.remove("sel"));
+      target.classList.add("sel");
+      return;
+    }
+    if (action === "row-detail") {
+      const index = Number(target.dataset.index);
+      state.resultView.quickRow = state.resultView.quickRow === index ? null : index;
+      renderResultTable();
+      return;
+    }
+    if (action === "close-quick") {
+      state.resultView.quickRow = null;
+      renderResultTable();
+      return;
+    }
+    if (action === "copy-row-json") {
+      const set = activeResultSet();
+      const rowIndex = Number(target.dataset.row);
+      if (!set || !set.rows[rowIndex]) { return; }
+      const record = rowRecord(Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]], set, visibleColumnIndexes(set));
+      navigator.clipboard.writeText(JSON.stringify(record, null, 2))
+        .then(() => toast("已复制行 JSON", "ok"))
+        .catch(() => toast("复制失败", "err"));
+      return;
+    }
+    if (action === "copy-field") {
+      const set = activeResultSet();
+      const rowIndex = Number(target.dataset.row);
+      const columnIndex = Number(target.dataset.col);
+      if (!set || !set.rows[rowIndex]) { return; }
+      const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
+      navigator.clipboard.writeText(outputText(row[columnIndex]))
+        .then(() => toast("已复制字段值", "ok"))
+        .catch(() => toast("复制失败", "err"));
+      return;
+    }
+    if (action === "result-page") {
+      const pages = Math.max(1, Math.ceil(filteredResultRows(activeResultSet() || { rows: [] }).length / state.resultView.pageSize));
+      const next = state.resultView.page + (target.dataset.dir === "prev" ? -1 : 1);
+      state.resultView.page = Math.min(Math.max(1, next), pages);
+      renderResultTable();
+      return;
+    }
+    if (action === "history-load") {
+      const item = state.history.find(entry => entry.id === target.dataset.id);
+      if (!item) { return; }
+      editor.setValue(item.sql || "", true);
+      editor.focus();
+      setConsoleTab("result");
+      return;
+    }
+    if (action === "history-run") {
+      const item = state.history.find(entry => entry.id === target.dataset.id);
+      if (item) { void runQuery(item.sql || ""); }
+      return;
+    }
+    if (action === "history-copy") {
+      const item = state.history.find(entry => entry.id === target.dataset.id);
+      if (!item) { return; }
+      navigator.clipboard.writeText(item.sql || "")
+        .then(() => toast("已复制 SQL", "ok"))
+        .catch(() => toast("复制失败", "err"));
+      return;
+    }
+  });
+
+  // 结果筛选只刷新表格，输入框保持焦点。
+  dom.consoleBody.addEventListener("input", event => {
+    const action = event.target.dataset?.action;
+    if (event.target.id === "resultFilter") {
+      state.resultView.filter = event.target.value;
+      state.resultView.page = 1;
+      renderResultTable();
+      return;
+    }
+    if (action === "filter-value") {
+      const index = Number(event.target.dataset.index);
+      const current = columnFilter(index, activeResultSet()?.columns?.[index]);
+      state.resultView.columnFilters[index] = { ...current, value: event.target.value };
+      state.resultView.page = 1;
+      rerenderResultWithFocus(`[data-action='filter-value'][data-index='${index}']`, event.target.selectionStart);
+      return;
+    }
+    if (event.target.id === "quickFilter") {
+      state.resultView.quickFilter = event.target.value;
+      rerenderResultWithFocus("#quickFilter", event.target.selectionStart);
+    }
+  });
+
+  dom.consoleBody.addEventListener("change", event => {
+    if (event.target.id === "resultPageSize") {
+      state.resultView.pageSize = Number(event.target.value) || 100;
+      state.resultView.page = 1;
+      renderResultTable();
+      return;
+    }
+    if (event.target.dataset.action === "filter-operator") {
+      const index = Number(event.target.dataset.index);
+      const current = columnFilter(index, activeResultSet()?.columns?.[index]);
+      state.resultView.columnFilters[index] = { ...current, operator: event.target.value };
+      state.resultView.page = 1;
+      renderResultTable();
+      return;
+    }
+    if (event.target.dataset.action === "toggle-column") {
+      const index = Number(event.target.dataset.index);
+      if (event.target.checked) { state.resultView.hidden.delete(index); }
+      else { state.resultView.hidden.add(index); }
+      renderResultTable();
+    }
+  });
+
+  // 点击结果视图之外的区域时关闭结果菜单。
+  document.addEventListener("click", event => {
+    if (!state.resultView.menu) { return; }
+    if (event.target.closest?.(".result-menu-anchor")) { return; }
+    state.resultView.menu = "";
+    renderResult();
+  });
+}
+
+/** 打开当前结果行详情，按列名展示完整值。 */
+function openRowDetail(rowIndex) {
+  const set = activeResultSet();
+  if (!set || !set.rows[rowIndex]) { return; }
+  const row = Array.isArray(set.rows[rowIndex]) ? set.rows[rowIndex] : [set.rows[rowIndex]];
+  const fields = set.columns.map((column, index) => {
+    const value = row[index];
+    const text = value === null || value === undefined
+      ? "NULL"
+      : (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value));
+    return `
+      <div class="detail-field">
+        <span class="detail-key">${esc(columnName(column))}${columnType(column) ? `<em>${esc(columnType(column))}</em>` : ""}</span>
+        <pre class="detail-value ${value === null || value === undefined ? "null" : ""}">${esc(text)}</pre>
+      </div>`;
+  }).join("");
+  dom.modal.innerHTML = `
+    <div class="modal-head">行 ${rowIndex + 1}
+      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    </div>
+    <div class="modal-body"><div class="detail-grid">${fields}</div></div>`;
+  dom.modalScrim.hidden = false;
+}
+
+/** 绑定弹窗关闭。 */
+function wireModal() {
+  dom.modalScrim.addEventListener("click", event => {
+    if (event.target === dom.modalScrim || event.target.closest("[data-close]")) { closeModal(); }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !dom.modalScrim.hidden) { closeModal(); }
+  });
+}
+
+/* ── 启动 ─────────────────────────────────────────────────── */
+
+/** 初始化编辑器。 */
+function initEditor() {
+  editor = createEditor({
+    parent: dom.editorHost,
+    initial: "SELECT 1;",
+    onChange: () => scheduleDraftSave(),
+    onCursor: (line, column) => { dom.cursorPos.textContent = `行 ${line}，列 ${column}`; },
+    onRun: () => { void runQuery(); },
+  });
+}
+
+/** 初始化页面。 */
+async function boot() {
+  const initial = readInitialTheme();
+  if (!initial.token) {
+    toast("缺少页面令牌，请从 magpie 侧栏重新打开", "err");
+    setStatus("err", "未授权");
+    return;
+  }
+  setToken(initial.token);
+  if (!initial.theme) {
+    applyTheme({ dark: window.matchMedia?.("(prefers-color-scheme: dark)").matches, tokens: initial.tokens });
+  }
+  listenTheme(theme => {
+    applyTheme({ dark: theme.dark, tokens: theme.tokens });
+  });
+
+  initEditor();
+  wireRail();
+  wireWorkbench();
+  wireModal();
+  wireSplitters();
+  loadHistory();
+
+  setStatus("run", "加载中");
+  const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);
+  for (const result of results) {
+    if (result.status === "rejected") { toast(result.reason?.message || String(result.reason), "err"); }
+  }
+
+  // daemon 可能保留了已打开的连接，刷新页面后需要补载数据库结构。
+  if (!state.schemas.length && activeConnection()?.connected) {
+    await loadDatabaseContext().catch(error => toast(error.message, "err"));
+  }
+
+  if (state.settings === null) {
+    api("/settings").then(settings => { state.settings = settings; }).catch(() => undefined);
+  }
+  void connectLogs();
+  updateContext();
+  renderConsole();
+}
+
+void boot();
