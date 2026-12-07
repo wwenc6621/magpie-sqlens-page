@@ -173,6 +173,8 @@ let editor;
 let draftTimer = 0;
 let logRetryTimer = 0;
 let savedDraft = "";
+let addedRowSeq = 0;
+let gridSaving = false;
 
 const DRAFT_KEY = "sqlens.draft";
 
@@ -1384,10 +1386,53 @@ function matchesColumnFilter(value, filter, matchCase) {
   }
 }
 
+/** 当前结果集是否允许编辑。 */
+function resultEditable(set) {
+  if (!set || !set.rows.length) { return false; }
+  const conn = activeConnection();
+  return Boolean(conn?.connected);
+}
+
+/**
+ * 返回当前结果集的行编辑状态。
+ *
+ * 以结果集中的原始行号为键保存，切换筛选、排序或分页时仍能对应到
+ * 同一行，避免编辑内容错位。
+ */
+function rowEditState(index) {
+  return state.resultView.edits.get(index) || null;
+}
+
+/** 返回结果集中用于展示的行，包含新增行并标注编辑状态。 */
+function gridRows(set) {
+  const rows = set.rows.map((row, index) => {
+    const edit = rowEditState(index);
+    return {
+      row: edit ? edit.data : (Array.isArray(row) ? row : [row]),
+      original: Array.isArray(row) ? row : [row],
+      index,
+      status: edit ? edit.status : "unchanged",
+      changedCols: edit ? edit.changedCols : [],
+      addedKey: "",
+    };
+  });
+  for (const added of state.resultView.addedRows) {
+    rows.push({
+      row: added.data,
+      original: [],
+      index: rows.length,
+      status: "added",
+      changedCols: [],
+      addedKey: added.key,
+    });
+  }
+  return rows;
+}
+
 /** 返回经过关键字筛选、列筛选与多列排序后的行，保留原始行号。 */
 function filteredResultRows(set) {
   const keyword = state.resultView.filter.trim().toLowerCase();
-  let rows = set.rows.map((row, index) => ({ row: Array.isArray(row) ? row : [row], index }));
+  let rows = gridRows(set);
   if (keyword) {
     rows = rows.filter(item =>
       item.row.some(cell => cellText(cell).toLowerCase().includes(keyword)));
