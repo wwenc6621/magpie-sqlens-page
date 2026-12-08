@@ -26308,6 +26308,13 @@ ${match.trim().toUpperCase()} `);
     dom.railConnections.innerHTML = renderConnectionsSection(conn);
     dom.railSaved.innerHTML = renderSavedQueriesSection();
     dom.railSchema.innerHTML = renderSchemaSection(conn);
+    syncPaneCollapsed();
+  }
+  function syncPaneCollapsed() {
+    for (const pane of dom.railStack.querySelectorAll(".rail-pane")) {
+      const collapsed = Boolean(pane.querySelector(".sec.collapsed"));
+      pane.classList.toggle("is-collapsed", collapsed);
+    }
   }
   function isFileConnection(conn) {
     return /^(sqlite|duckdb)$/i.test(String(conn?.type || ""));

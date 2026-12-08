@@ -256,6 +256,20 @@ function renderRail() {
   dom.railConnections.innerHTML = renderConnectionsSection(conn);
   dom.railSaved.innerHTML = renderSavedQueriesSection();
   dom.railSchema.innerHTML = renderSchemaSection(conn);
+  syncPaneCollapsed();
+}
+
+/**
+ * 把分区折叠状态同步到外层栏位。
+ *
+ * 宿主内嵌浏览器的版本可能不支持 `:has()`，因此折叠态直接写成类名，
+ * 保证折叠后栏位仍保留标题行高度，而不是被压成 0。
+ */
+function syncPaneCollapsed() {
+  for (const pane of dom.railStack.querySelectorAll(".rail-pane")) {
+    const collapsed = Boolean(pane.querySelector(".sec.collapsed"));
+    pane.classList.toggle("is-collapsed", collapsed);
+  }
 }
 
 /** 判断连接是否直接使用本地文件。 */

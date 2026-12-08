@@ -321,11 +321,11 @@ svg { display: block; }
 .rail-pane[data-pane="saved"] { flex: 26 1 0; }
 .rail-pane[data-pane="schema"] { flex: 40 1 0; }
 /* 分区折叠后只保留标题高度，把剩余空间让给另外两块。 */
-.rail-pane:has(.sec.collapsed) {
+.rail-pane.is-collapsed {
   flex: 0 0 auto;
   min-height: 28px;
 }
-.rail-pane:has(.sec.collapsed) > .rail-scroll {
+.rail-pane.is-collapsed > .rail-scroll {
   flex: 0 0 auto;
   overflow: hidden;
 }
