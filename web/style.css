@@ -321,7 +321,14 @@ svg { display: block; }
 .rail-pane[data-pane="saved"] { flex: 26 1 0; }
 .rail-pane[data-pane="schema"] { flex: 40 1 0; }
 /* 分区折叠后只保留标题高度，把剩余空间让给另外两块。 */
-.rail-pane:has(.sec.collapsed) { flex: 0 0 auto; }
+.rail-pane:has(.sec.collapsed) {
+  flex: 0 0 auto;
+  min-height: 28px;
+}
+.rail-pane:has(.sec.collapsed) > .rail-scroll {
+  flex: 0 0 auto;
+  overflow: hidden;
+}
 
 .rail-scroll {
   flex: 1;
@@ -365,6 +372,8 @@ svg { display: block; }
 .sec-toggle:hover { background: var(--surface); color: var(--fg-2); }
 .sec-toggle svg { width: 10px; height: 10px; color: var(--faint); }
 .sec.collapsed .sec-body { display: none; }
+/* 折叠态不再参与剩余空间分配，仅保留标题行高度。 */
+.sec.collapsed { flex: 0 0 auto; }
 .sec-count {
   min-width: 16px;
   padding: 0 4px;
