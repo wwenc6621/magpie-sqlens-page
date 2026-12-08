@@ -38,7 +38,7 @@
   --r-s: 6px;
   --r-m: 9px;
   --r-l: 13px;
-  --rail-w: 600px;
+  --rail-w: 254px;
   --editor-h: 52%;
   --ease: cubic-bezier(.2, .7, .2, 1);
   color-scheme: light;
@@ -133,7 +133,7 @@ svg { display: block; }
   grid-template-columns: var(--rail-w) 5px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100vh;
-  min-width: 1024px;
+  min-width: 760px;
   overflow: hidden;
 }
 
@@ -276,7 +276,7 @@ svg { display: block; }
 .rail-filter {
   height: 32px;
   flex: none;
-  margin: 0 0 6px;
+  margin: 0 8px 6px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -297,33 +297,35 @@ svg { display: block; }
 .rail-filter input::placeholder { color: var(--muted); }
 .rail-filter input::-webkit-search-cancel-button { display: none; }
 
-.rail-columns {
+.rail-stack {
   flex: 1;
   min-height: 0;
   overflow: hidden;
   padding: 0 8px 8px;
   display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 8px;
+  flex-direction: column;
 }
 
-.rail-col {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
+/* 左侧自上而下三块：连接、收藏 SQL、Schema；每块独立滚动。 */
+.rail-pane {
   display: flex;
   flex-direction: column;
-  padding: 0 8px;
-  border-right: 1px solid var(--line);
+  min-height: 0;
+  padding: 2px 0 4px;
+  border-bottom: 1px solid var(--line);
 }
-.rail-col:last-child { border-right: 0; padding-right: 0; }
-.rail-col:first-child { padding-left: 0; }
+.rail-pane:first-child { padding-top: 0; }
+.rail-pane:last-child { padding-bottom: 0; border-bottom: 0; }
+.rail-pane[data-pane="connections"] { flex: 34 1 0; }
+.rail-pane[data-pane="saved"] { flex: 26 1 0; }
+.rail-pane[data-pane="schema"] { flex: 40 1 0; }
+/* 分区折叠后只保留标题高度，把剩余空间让给另外两块。 */
+.rail-pane:has(.sec.collapsed) { flex: 0 0 auto; }
 
 .rail-scroll {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
 }
@@ -1642,8 +1644,7 @@ table.grid {
 }
 
 @media (max-width: 1180px) {
-  :root { --rail-w: 520px; }
-  .sec { min-width: 130px; }
+  :root { --rail-w: 226px; }
 }
 
 /* ── 表操作菜单与表结构弹窗 ─────────────────────────────── */

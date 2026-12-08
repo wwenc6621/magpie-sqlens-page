@@ -38,20 +38,20 @@
           </button>
         </div>
       </header>
-      <div class="rail-columns" id="railColumns">
-        <div class="rail-col" data-col="connections">
-          <div class="rail-filter">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-              <circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>
-            </svg>
-            <input id="railFilter" type="search" placeholder="筛选连接、表与收藏" autocomplete="off" spellcheck="false">
-          </div>
+      <div class="rail-filter">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>
+        </svg>
+        <input id="railFilter" type="search" placeholder="筛选连接、表与收藏" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="rail-stack" id="railStack">
+        <div class="rail-pane" data-pane="connections">
           <div class="rail-scroll" id="railConnections"></div>
         </div>
-        <div class="rail-col" data-col="saved">
+        <div class="rail-pane" data-pane="saved">
           <div class="rail-scroll" id="railSaved"></div>
         </div>
-        <div class="rail-col" data-col="schema">
+        <div class="rail-pane" data-pane="schema">
           <div class="rail-scroll" id="railSchema"></div>
         </div>
       </div>

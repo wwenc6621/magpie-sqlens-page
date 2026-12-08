@@ -1,7 +1,7 @@
 /**
  * Sqlens 页面主逻辑。
  *
- * 三栏结构：左侧依次为连接、收藏 SQL 与 Schema，右侧 SQL 编辑器与结果控制台。页面只通过
+ * 三栏结构：左侧自上而下分为连接、收藏 SQL 与 Schema 三块，右侧 SQL 编辑器与结果控制台。页面只通过
  * 带令牌的 /api 访问本机 daemon，数据库凭据不会进入浏览器。
  */
 
@@ -13,7 +13,7 @@ const $ = id => document.getElementById(id);
 
 const dom = {
   rail: $("rail"),
-  railColumns: $("railColumns"),
+  railStack: $("railStack"),
   railConnections: $("railConnections"),
   railSaved: $("railSaved"),
   railSchema: $("railSchema"),
@@ -249,7 +249,7 @@ function matchesFilter(text) {
   return !state.filter || String(text || "").toLowerCase().includes(state.filter);
 }
 
-/** 渲染左侧三栏：连接、收藏 SQL 与 Schema 各占一栏，栏内独立滚动。 */
+/** 渲染左侧三栏：连接、收藏 SQL 与 Schema 自上而下各占一块，块内独立滚动。 */
 function renderRail() {
   const conn = activeConnection();
   dom.railMeta.textContent = `${state.connections.length} 连接`;
@@ -4574,8 +4574,7 @@ function wireSplitters() {
       document.body.classList.add(kind === "editor" ? "row-drag" : "col-drag");
       const move = moveEvent => {
         if (kind === "rail") {
-          // 左栏已拆为三列，最小宽度需容纳三栏标题，最大宽度避免挤压右侧工作台。
-          const width = Math.min(980, Math.max(420, moveEvent.clientX - rect.left));
+          const width = Math.min(380, Math.max(200, moveEvent.clientX - rect.left));
           document.documentElement.style.setProperty("--rail-w", `${width}px`);
         } else {
           const height = Math.min(78, Math.max(24, ((moveEvent.clientY - workbench.top) / workbench.height) * 100));
@@ -4600,7 +4599,7 @@ function wireSplitters() {
 
 /** 绑定左侧栏的委托事件。 */
 function wireRail() {
-  dom.railColumns.addEventListener("click", event => {
+  dom.railStack.addEventListener("click", event => {
     const target = event.target.closest("[data-action]");
     if (!target) { return; }
     const action = target.dataset.action;
@@ -4667,11 +4666,11 @@ function wireRail() {
     if (action === "insert-column") { editor.insert(target.dataset.column); editor.focus(); return; }
   });
 
-  dom.railColumns.addEventListener("change", event => {
+  dom.railStack.addEventListener("change", event => {
     if (event.target.id === "dbSelect") { void switchDatabase(event.target.value); }
   });
 
-  dom.railColumns.addEventListener("keydown", event => {
+  dom.railStack.addEventListener("keydown", event => {
     if (event.key !== "Enter" && event.key !== " ") { return; }
     const target = event.target.closest("[data-action]");
     if (!target) { return; }
@@ -5049,7 +5048,7 @@ function wireTableMenu() {
     if (event.target.closest?.(".tree-menu")) { return; }
     closeTableMenu();
   });
-  dom.railColumns.addEventListener("scroll", closeTableMenu, { passive: true, capture: true });
+  dom.railStack.addEventListener("scroll", closeTableMenu, { passive: true, capture: true });
   window.addEventListener("resize", closeTableMenu);
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") { closeTableMenu(); }

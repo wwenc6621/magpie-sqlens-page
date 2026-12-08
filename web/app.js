@@ -26099,7 +26099,7 @@ ${match.trim().toUpperCase()} `);
   var $ = (id) => document.getElementById(id);
   var dom = {
     rail: $("rail"),
-    railColumns: $("railColumns"),
+    railStack: $("railStack"),
     railConnections: $("railConnections"),
     railSaved: $("railSaved"),
     railSchema: $("railSchema"),
@@ -30404,7 +30404,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         document.body.classList.add(kind === "editor" ? "row-drag" : "col-drag");
         const move = (moveEvent) => {
           if (kind === "rail") {
-            const width = Math.min(980, Math.max(420, moveEvent.clientX - rect.left));
+            const width = Math.min(380, Math.max(200, moveEvent.clientX - rect.left));
             document.documentElement.style.setProperty("--rail-w", `${width}px`);
           } else {
             const height = Math.min(78, Math.max(24, (moveEvent.clientY - workbench.top) / workbench.height * 100));
@@ -30425,7 +30425,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     bind($("hsplit"), "editor");
   }
   function wireRail() {
-    dom.railColumns.addEventListener("click", (event) => {
+    dom.railStack.addEventListener("click", (event) => {
       const target = event.target.closest("[data-action]");
       if (!target) {
         return;
@@ -30578,12 +30578,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
     });
-    dom.railColumns.addEventListener("change", (event) => {
+    dom.railStack.addEventListener("change", (event) => {
       if (event.target.id === "dbSelect") {
         void switchDatabase(event.target.value);
       }
     });
-    dom.railColumns.addEventListener("keydown", (event) => {
+    dom.railStack.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") {
         return;
       }
@@ -30969,7 +30969,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
       closeTableMenu();
     });
-    dom.railColumns.addEventListener("scroll", closeTableMenu, { passive: true, capture: true });
+    dom.railStack.addEventListener("scroll", closeTableMenu, { passive: true, capture: true });
     window.addEventListener("resize", closeTableMenu);
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
