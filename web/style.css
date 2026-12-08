@@ -4,7 +4,8 @@
   --bg: #f4f4f6;
   --card: #ffffff;
   --card-2: #f9f9fb;
-  --rail-bg: #ededf0;
+  /* 左栏直接使用 magpie 注入的窗口底色，保证与框架背景一致。 */
+  --rail-bg: var(--bg);
   --surface: color-mix(in srgb, var(--fg) 4%, var(--bg));
   --surface-2: color-mix(in srgb, var(--fg) 7%, var(--bg));
   --surface-3: color-mix(in srgb, var(--fg) 10%, var(--bg));
@@ -49,7 +50,7 @@
     --bg: #1a1a1e;
     --card: #232327;
     --card-2: #1f1f23;
-    --rail-bg: #1e1e22;
+    --rail-bg: var(--bg);
     --line: #333339;
     --line-2: #2c2c32;
     --fg: #ededf1;
@@ -79,7 +80,7 @@
   --bg: #1a1a1e;
   --card: #232327;
   --card-2: #1f1f23;
-  --rail-bg: #1e1e22;
+  --rail-bg: var(--bg);
   --line: #333339;
   --line-2: #2c2c32;
   --fg: #ededf1;
