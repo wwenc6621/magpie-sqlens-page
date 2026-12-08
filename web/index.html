@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <title>Sqlens</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="react-theme.css">
+  <link rel="stylesheet" href="react-dist/index.css">
 </head>
 <body>
   <div class="app" id="app">
@@ -88,6 +90,7 @@
           <button class="btn ghost sm" id="btnExplain" type="button" title="查看执行计划">计划</button>
           <button class="btn ghost sm" id="btnFormat" type="button" title="整理缩进">整理</button>
           <button class="btn ghost sm" id="btnSaveQuery" type="button" title="收藏当前 SQL">收藏</button>
+          <button class="btn ghost sm" id="btnDashboard" type="button" title="打开仪表盘">仪表盘</button>
           <button class="btn ghost sm" id="btnCancel" type="button" title="取消当前查询" hidden>取消</button>
           <button class="btn primary sm" id="btnRun" type="button" title="运行选区或当前语句（⌘↵），全部执行（⇧⌘↵）">
             <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/></svg>
@@ -120,7 +123,12 @@
             </svg>
           </button>
         </header>
-        <div class="console-body" id="consoleBody"></div>
+        <div class="console-body" id="consoleBody">
+          <div id="reactResultsRoot" class="console-react" hidden>
+            <div id="root"></div>
+          </div>
+          <div id="legacyConsole" class="console-legacy"></div>
+        </div>
       </div>
     </section>
   </div>
@@ -129,6 +137,12 @@
   <div class="modal-scrim" id="modalScrim" hidden>
     <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
   </div>
+  <script>
+    window.__LOCALE__ = (new URLSearchParams(location.hash.replace(/^#/, '')).get('lang') || 'zh');
+    window.__MEDIA_BASE__ = 'assets/icons';
+    window.__PANEL_TYPE__ = 'dataGrid';
+  </script>
   <script src="app.js"></script>
+  <script type="module" src="react-dist/index.js"></script>
 </body>
 </html>

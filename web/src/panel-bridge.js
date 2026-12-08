@@ -1,0 +1,1305 @@
+/**
+ * React 结果面板与旧页面外壳之间的桥接层。
+ *
+ * 旧页面负责连接、Schema、编辑器和历史；React 只负责结果区。桥接层把
+ * React 发出的 VS Code 风格消息翻译为 daemon HTTP 请求，并把查询结果
+ * 重放给后挂载的面板，保证两套 UI 的时序互不依赖。
+ */
+
+import { api } from "./api.js";
+
+const DEFAULT_PAGE_SIZE = 1000;
+/** 图表最多渲染的行数，与 React 图表组件的上限保持一致。 */
+const CHART_MAX_ROWS = 500;
+/** 仪表盘表格卡片读取的行数，与卡片展示上限保持一致。 */
+const TABLE_ROW_CAP = 100;
+
+/** 每个结果页签的查询上下文；React 只发实例 id，其余字段由这里补齐。 */
+const contexts = new Map();
+const handlers = new Set();
+let lastResultMessage = null;
+/** 图表页签的展示配置，由 ChartView 在配置变化时回传。 */
+const chartConfigs = new Map();
+/** 当前仪表盘页签聚焦的仪表盘 id；为空时使用列表中的第一个。 */
+let currentDashboardId = "";
+/** 仪表盘页签固定实例 id，重复打开只激活已有页签。 */
+const DASHBOARD_INSTANCE_ID = "dashboard";
+
+/** 读取当前页面语言。 */
+function locale() {
+  return currentLocale();
+}
+
+/** 读取 URL fragment 中的页面参数。 */
+function pageParams() {
+  return new URLSearchParams(location.hash.replace(/^#/, ""));
+}
+
+/** 当前页面语言，供面板本地化与标题使用。 */
+function currentLocale() {
+  return (pageParams().get("lang") || "zh").toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+/** 生成稳定且可读的结果页签标题。 */
+function titleFor(message, context) {
+  if (message.tabTitle) { return String(message.tabTitle); }
+  if (context?.tableName) {
+    return context.schemaName ? `${context.schemaName}.${context.tableName}` : context.tableName;
+  }
+  return currentLocale() === "zh" ? "查询结果" : "Query Result";
+}
+
+/**
+ * 由 SQL 生成紧凑页签标题。
+ *
+ * 取第一行有效语句并压缩空白，超长时截断，与旧页面和源扩展保持一致。
+ */
+function sqlTitle(sql) {
+  const line = String(sql || "")
+    .split("\n")
+    .map(item => item.replace(/--[^\n]*/, "").trim())
+    .find(item => item.length > 0);
+  const text = (line || (locale() === "zh" ? "查询" : "Query")).replace(/\s+/g, " ");
+  return text.length > 28 ? `${text.slice(0, 28)}…` : text;
+}
+
+/** 生成表结构页签标题。 */
+function structureTitle(table) {
+  return locale() === "zh" ? `表结构 · ${table}` : `Structure: ${table}`;
+}
+
+/** 生成图表页签标题。 */
+function chartTitle(context) {
+  if (!context?.tableName) { return locale() === "zh" ? "图表" : "Chart"; }
+  return locale() === "zh" ? `图表 · ${context.tableName}` : `Chart · ${context.tableName}`;
+}
+
+/** 生成仪表盘页签标题。 */
+function dashboardTitle() {
+  return locale() === "zh" ? "仪表盘" : "Dashboard";
+}
+
+/** 生成 ER 图页签标题。 */
+function erDiagramTitle(schema) {
+  if (locale() !== "zh") { return schema ? `ER Diagram: ${schema}` : "ER Diagram"; }
+  return schema ? `ER 图 · ${schema}` : "ER 图";
+}
+
+/** 转义 HTML 文本与属性值，供桥接层自建的弹层使用。 */
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[ch]);
+}
+
+/** 把提示交给旧页面统一展示，避免桥接层直接操作 toast 节点。 */
+function notify(message, kind = "ok") {
+  window.dispatchEvent(new CustomEvent("sqlens:toast", { detail: { message, kind } }));
+}
+
+/** 通知旧页面刷新左栏 Schema，结构变更后保持树与结果一致。 */
+function notifySchemaChanged(connectionId, schemaName) {
+  window.dispatchEvent(new CustomEvent("sqlens:schema-changed", {
+    detail: { connectionId, schemaName },
+  }));
+}
+
+/**
+ * 请求旧页面切换到 React 结果区。
+ *
+ * 图表与仪表盘由桥接层直接建立页签，此时旧页面可能仍停留在旧结果视图；
+ * 通过事件让外壳把结果区切到 React，用户才能看到新页签。
+ */
+function showResults(kind) {
+  window.dispatchEvent(new CustomEvent("sqlens:show-results", { detail: { kind } }));
+}
+
+/** 把任意错误转换为可展示的文本。 */
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 向所有 React 订阅者广播消息。 */
+function emit(message) {
+  for (const handler of handlers) {
+    try {
+      handler(message);
+    } catch (error) {
+      console.error("[panel-bridge] subscriber failed", error);
+    }
+  }
+}
+
+/** 读取实例上下文；不存在时返回空对象，避免调用方逐处判空。 */
+function contextOf(instanceId) {
+  return contexts.get(instanceId) || {};
+}
+
+/** 合并并保存实例上下文。 */
+function remember(instanceId, patch) {
+  if (!instanceId) { return contextOf(instanceId); }
+  const next = { ...contextOf(instanceId), ...patch };
+  contexts.set(instanceId, next);
+  return next;
+}
+
+/** 把查询结果包装成 React 可识别的页签消息。 */
+function resultMessage(instanceId, result, context, extra = {}) {
+  return {
+    type: "queryResult",
+    instanceId,
+    tabKind: extra.tabKind || "dataGrid",
+    tabTitle: titleFor(extra, context),
+    activate: extra.activate !== false,
+    data: result,
+    tableName: context.tableName,
+    schemaName: context.schemaName,
+    pageSize: context.pageSize || DEFAULT_PAGE_SIZE,
+    hasMore: Boolean(context.hasMore),
+    querySql: context.querySql,
+    loadingRows: Boolean(extra.loadingRows),
+  };
+}
+
+/** 查询结果序列化后缓存，供 React 晚于查询挂载时重放。 */
+function cacheResult(message) {
+  lastResultMessage = message;
+  if (message.instanceId) {
+    remember(message.instanceId, {
+      kind: "dataGrid",
+      lastResult: message.data,
+      lastMessage: message,
+    });
+  }
+  emit(message);
+}
+
+/**
+ * 展示一份结果。
+ *
+ * 旧页面在查询完成、表预览、Redis 键读取后调用此方法。上下文包含
+ * 连接、表名与原始 SQL，供后续分页、编辑和 DDL 使用。
+ */
+function showQueryResult(payload) {
+  const instanceId = payload.instanceId;
+  const context = remember(instanceId, {
+    connectionId: payload.connectionId,
+    tableName: payload.tableName,
+    schemaName: payload.schemaName,
+    tabTitle: payload.tabTitle,
+    querySql: payload.querySql,
+    columns: payload.data?.columns || [],
+    pageSize: payload.pageSize || DEFAULT_PAGE_SIZE,
+    hasMore: Boolean(payload.hasMore),
+  });
+  const message = resultMessage(instanceId, payload.data, context, payload);
+  cacheResult(message);
+}
+
+/**
+ * 展示执行结果页签。
+ *
+ * 写语句、无结果集语句和执行失败都走这里：结果页签持久保留执行时间、
+ * 影响行数、服务端消息与错误，不随一次 toast 消失。
+ */
+function showExecutionResult(payload) {
+  const sql = String(payload.sql ?? payload.querySql ?? "");
+  const data = {
+    sql,
+    affectedRows: payload.data?.affectedRows ?? payload.affectedRows ?? 0,
+    executionTime: payload.data?.executionTime ?? payload.executionTime,
+    messages: payload.data?.messages ?? payload.messages ?? [],
+    ...(payload.data?.error ? { error: payload.data.error } : {}),
+  };
+  const failed = typeof data.error === "string" && data.error.length > 0;
+  const instanceId = payload.instanceId || `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+  const message = {
+    type: "execResult",
+    instanceId,
+    tabKind: "execResult",
+    tabTitle: payload.tabTitle || sqlTitle(sql),
+    icon: failed ? "close" : "checkCircle",
+    activate: payload.activate !== false,
+    querySql: sql,
+    data,
+  };
+  remember(instanceId, {
+    kind: "execResult",
+    connectionId: payload.connectionId,
+    lastMessage: message,
+  });
+  emit(message);
+}
+
+/**
+ * 展示执行计划页签。
+ *
+ * 每条连接只保留一个计划页签；再次执行 EXPLAIN 时通过 remount 触发面板
+ * 重新挂载，随后由 ready 重放最新计划。缓存消息本身不带 remount，避免
+ * 重放时反复重挂载。
+ */
+function showQueryPlan(payload) {
+  const instanceId = payload.instanceId || `query-plan-${payload.connectionId || "default"}`;
+  const base = {
+    type: "planData",
+    instanceId,
+    tabKind: "queryPlan",
+    tabTitle: payload.tabTitle || (locale() === "zh" ? "执行计划" : "Query Plan"),
+    activate: payload.activate !== false,
+    querySql: payload.sql,
+    data: {
+      sql: payload.sql,
+      driverType: payload.driverType,
+      plan: payload.plan,
+    },
+  };
+  remember(instanceId, {
+    kind: "queryPlan",
+    connectionId: payload.connectionId,
+    lastMessage: base,
+  });
+  emit(payload.remount === false ? base : { ...base, remount: true });
+}
+
+/**
+ * 打开表结构页签。
+ *
+ * 与源扩展一致：页签先建立，结构数据在收到 ready 后按实例拉取，这样
+ * 重新挂载、重命名和外部变更都能复用同一条加载路径。
+ */
+function showTableStructure(payload) {
+  const instanceId = payload.instanceId
+    || `table-structure-${payload.connectionId}-${payload.schemaName || "default"}-${payload.tableName}`;
+  const context = remember(instanceId, {
+    kind: "structureView",
+    connectionId: payload.connectionId,
+    tableName: payload.tableName,
+    schemaName: payload.schemaName,
+    driverType: payload.driverType,
+    tabTitle: payload.tabTitle || structureTitle(payload.tableName),
+    lastMessage: null,
+  });
+  emit({
+    type: "structureData",
+    instanceId,
+    tabKind: "structureView",
+    tabTitle: context.tabTitle,
+    activate: payload.activate !== false,
+    data: null,
+  });
+}
+
+/**
+ * 打开 ER 图页签。
+ *
+ * 与源扩展一致：页签先建立，扫描在收到 ready 后执行；重复点击同一个
+ * 连接与范围时只重新扫描并激活已有页签，不堆叠新页签。
+ */
+function showErDiagram(payload) {
+  const instanceId = payload.instanceId
+    || `er-diagram-${payload.connectionId}-${payload.schema || "all"}`;
+  const context = remember(instanceId, {
+    kind: "erDiagram",
+    connectionId: payload.connectionId,
+    schemaName: payload.schema,
+    driverType: payload.driverType,
+    tabTitle: payload.tabTitle || erDiagramTitle(payload.schema),
+    lastMessage: null,
+  });
+  // 面板收到 reload 后回到加载态并重新发送 ready；新页签挂载时本身也会
+  // 发送 ready，因此新建与重复打开可以共用同一条加载路径。
+  emit({
+    type: "reloadERDiagram",
+    instanceId,
+    tabKind: "erDiagram",
+    tabTitle: context.tabTitle,
+    activate: payload.activate !== false,
+  });
+  showResults("erDiagram");
+  console.info("[panel-bridge] open er diagram tab", instanceId);
+}
+
+/**
+ * 扫描并回发 ER 图数据。
+ *
+ * 扫描失败时回发 error，避免面板一直停留在加载态；错误文案带上表名，
+ * 便于定位是哪张表读取失败。
+ */
+async function loadErDiagram(instanceId) {
+  const context = contextOf(instanceId);
+  if (!context.connectionId) { return; }
+  const query = new URLSearchParams();
+  if (context.schemaName) { query.set("schema", context.schemaName); }
+  const suffix = query.toString() ? `?${query}` : "";
+  try {
+    const response = await api(
+      `/connections/${encodeURIComponent(context.connectionId)}/er-diagram${suffix}`,
+    );
+    emit({
+      type: "erDiagramData",
+      instanceId,
+      data: response.tables || [],
+    });
+    console.info("[panel-bridge] er diagram loaded", instanceId, (response.tables || []).length);
+  } catch (error) {
+    console.error("[panel-bridge] load er diagram failed", error);
+    emit({
+      type: "error",
+      instanceId,
+      data: { message: `加载 ER 图失败：${errorText(error)}` },
+    });
+  }
+}
+
+/** 组装图表页签消息；行数按图表上限截断，避免消息体过大。 */
+function chartMessage(instanceId, context, options = {}) {
+  const rows = Array.isArray(context.rows) ? context.rows : [];
+  return {
+    type: "chartData",
+    instanceId,
+    tabKind: "chart",
+    tabTitle: options.tabTitle || context.tabTitle || chartTitle(context),
+    activate: options.activate !== false,
+    data: {
+      columns: context.columns || [],
+      rows: rows.slice(0, CHART_MAX_ROWS),
+      tableName: context.tableName,
+      querySql: context.querySql,
+    },
+  };
+}
+
+/**
+ * 打开或刷新数据网格对应的图表页签。
+ *
+ * 每个来源页签固定一个图表实例，重复点击只刷新同一页签；图表元数据
+ * 保存在实例上下文中，供后续添加到仪表盘使用。
+ */
+function visualizeResult(message) {
+  const sourceId = message.instanceId;
+  const source = contextOf(sourceId);
+  const result = source.lastResult || {};
+  const columns = Array.isArray(result.columns) && result.columns.length
+    ? result.columns
+    : (source.columns || []);
+  const rows = Array.isArray(result.rows) ? result.rows : [];
+  if (!columns.length || rows.length === 0) {
+    notify(locale() === "zh" ? "当前结果没有可可视化的数据" : "Nothing to visualize here.", "err");
+    return;
+  }
+
+  const chartId = `chart-${sourceId}`;
+  const context = remember(chartId, {
+    kind: "chart",
+    sourceInstanceId: sourceId,
+    connectionId: source.connectionId,
+    tableName: source.tableName,
+    schemaName: source.schemaName,
+    querySql: source.querySql,
+    columns,
+    rows,
+    tabTitle: chartTitle(source),
+  });
+  emit({ ...chartMessage(chartId, context), remount: true });
+  showResults("chart");
+  console.info("[panel-bridge] open chart tab", chartId, rows.length);
+}
+
+/**
+ * 记录图表当前的展示配置。
+ *
+ * 配置只保存在桥接层，供“添加到仪表盘”复用；不广播给其他面板。
+ */
+function rememberChartConfig(message) {
+  if (!message.instanceId) { return; }
+  chartConfigs.set(message.instanceId, message.data?.config || null);
+}
+
+/**
+ * 读取并回发表结构。
+ *
+ * 表注释不在结构接口中，单独从表列表补齐；表列表失败不影响结构主体。
+ */
+async function loadStructure(instanceId, options = {}) {
+  const context = contextOf(instanceId);
+  if (!context.connectionId || !context.tableName) { return; }
+  const query = new URLSearchParams({ table: context.tableName });
+  if (context.schemaName) { query.set("schema", context.schemaName); }
+  try {
+    const [structure, tables] = await Promise.all([
+      api(`/connections/${encodeURIComponent(context.connectionId)}/tables/structure?${query}`),
+      (async () => {
+        const listQuery = new URLSearchParams();
+        if (context.schemaName) { listQuery.set("schema", context.schemaName); }
+        const response = await api(`/connections/${encodeURIComponent(context.connectionId)}/tables?${listQuery}`);
+        return response.tables || [];
+      })().catch(() => []),
+    ]);
+    const tableComment = tables.find(item => item.name === context.tableName)?.comment || "";
+    const message = {
+      type: "structureData",
+      instanceId,
+      tabKind: "structureView",
+      tabTitle: options.tabTitle || context.tabTitle,
+      activate: options.activate === true,
+      data: {
+        tableName: context.tableName,
+        schemaName: context.schemaName,
+        tableComment,
+        columns: structure.columns || [],
+        indexes: structure.indexes || [],
+        foreignKeys: structure.foreignKeys || [],
+        ddl: structure.ddl || "",
+      },
+    };
+    remember(instanceId, { lastMessage: message, tabTitle: message.tabTitle });
+    emit(message);
+  } catch (error) {
+    console.error("[panel-bridge] load structure failed", error);
+    notify(`读取表结构失败：${errorText(error)}`, "err");
+    emit({
+      type: "structureData",
+      instanceId,
+      data: {
+        tableName: context.tableName,
+        schemaName: context.schemaName,
+        columns: [],
+        indexes: [],
+        foreignKeys: [],
+        ddl: "",
+      },
+    });
+  }
+}
+
+/**
+ * 执行结构编辑生成的多条语句。
+ *
+ * 逐条执行由 daemon 负责；全部成功后重新拉取结构并刷新左栏，重命名时
+ * 同步更新页签标题。
+ */
+async function executeDdl(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  const sql = String(message.data?.sql || "");
+  const renameTo = message.data?.renameTo;
+  if (!context.connectionId) {
+    notify("当前页签缺少连接信息", "err");
+    return;
+  }
+  try {
+    await api(`/connections/${encodeURIComponent(context.connectionId)}/execute`, {
+      method: "POST",
+      body: { sql },
+    });
+    if (renameTo) {
+      remember(instanceId, {
+        tableName: renameTo,
+        tabTitle: structureTitle(renameTo),
+      });
+    }
+    notify(locale() === "zh" ? "结构已更新" : "Structure updated", "ok");
+    await loadStructure(instanceId, { tabTitle: contextOf(instanceId).tabTitle });
+    notifySchemaChanged(context.connectionId, context.schemaName);
+  } catch (error) {
+    notify(`结构变更失败：${errorText(error)}`, "err");
+  }
+}
+
+/** 读取仪表盘列表；接口异常时返回空列表，由调用方决定提示方式。 */
+async function listDashboards() {
+  const data = await api("/dashboards");
+  return Array.isArray(data?.dashboards) ? data.dashboards : [];
+}
+
+/**
+ * 确定当前仪表盘。
+ *
+ * 优先使用最近一次添加或打开的仪表盘；该仪表盘已被删除时回退到列表
+ * 中的第一个，保持页面始终有可展示的对象。
+ */
+async function currentDashboard() {
+  const list = await listDashboards();
+  return list.find(item => item.id === currentDashboardId) || list[0] || null;
+}
+
+/**
+ * 打开仪表盘页签。
+ *
+ * 仪表盘使用固定实例 id，重复点击只激活已有页签；首次打开后立即执行
+ * 全部卡片查询，并把结果推给 React 面板。
+ */
+async function openDashboard() {
+  const existing = contextOf(DASHBOARD_INSTANCE_ID).kind === "dashboard";
+  remember(DASHBOARD_INSTANCE_ID, {
+    kind: "dashboard",
+    tabTitle: dashboardTitle(),
+  });
+  if (existing) {
+    // 已打开的仪表盘直接刷新并激活，避免先清空再加载造成闪烁。
+    await refreshDashboard({ activate: true });
+  } else {
+    // 首次打开先建立页签，面板挂载后的 ready 会触发首次查询。
+    emit({
+      type: "dashboardData",
+      instanceId: DASHBOARD_INSTANCE_ID,
+      tabKind: "dashboard",
+      tabTitle: dashboardTitle(),
+      activate: true,
+      remount: true,
+      data: { dashboard: null, results: {} },
+    });
+  }
+  console.info("[panel-bridge] open dashboard tab", existing ? "activate" : "create");
+  showResults("dashboard");
+}
+
+/**
+ * 执行仪表盘中的全部卡片查询并回发结果。
+ *
+ * 单个卡片失败只写入该卡片的 error，不影响其他卡片；仪表盘不存在时
+ * 自动创建默认仪表盘，保证首次打开可用。
+ */
+async function refreshDashboard(options = {}) {
+  try {
+    let dashboard = await currentDashboard();
+    if (!dashboard) {
+      const created = await api("/dashboards", {
+        method: "POST",
+        body: { name: dashboardTitle() },
+      });
+      dashboard = created?.dashboard || null;
+      if (dashboard) { currentDashboardId = dashboard.id; }
+    }
+    if (!dashboard) {
+      emit({
+        type: "dashboardData",
+        instanceId: DASHBOARD_INSTANCE_ID,
+        data: { dashboard: null, results: {} },
+      });
+      return;
+    }
+
+    const results = {};
+    for (const widget of dashboard.widgets || []) {
+      const maxRows = widget.kind === "table" ? TABLE_ROW_CAP : CHART_MAX_ROWS;
+      try {
+        const response = await api("/query", {
+          method: "POST",
+          body: { connectionId: widget.connectionId, sql: widget.sql, maxRows },
+        });
+        results[widget.id] = {
+          columns: response.result?.columns || [],
+          rows: response.result?.rows || [],
+        };
+      } catch (error) {
+        console.error("[panel-bridge] dashboard widget failed", widget.id, error);
+        results[widget.id] = { columns: [], rows: [], error: errorText(error) };
+      }
+    }
+
+    emit({
+      type: "dashboardData",
+      instanceId: DASHBOARD_INSTANCE_ID,
+      tabKind: "dashboard",
+      tabTitle: dashboardTitle(),
+      activate: options.activate === true,
+      data: { dashboard, results },
+    });
+    console.info("[panel-bridge] refresh dashboard", dashboard.id, Object.keys(results).length);
+  } catch (error) {
+    console.error("[panel-bridge] refresh dashboard failed", error);
+    notify(`读取仪表盘失败：${errorText(error)}`, "err");
+  }
+}
+
+/** 删除仪表盘中的一张卡片并立即刷新。 */
+async function removeDashboardWidget(message) {
+  const widgetId = message.widgetId || message.data?.widgetId;
+  try {
+    const dashboard = await currentDashboard();
+    if (dashboard && widgetId) {
+      await api(`/dashboards/${encodeURIComponent(dashboard.id)}/widgets/${encodeURIComponent(widgetId)}`, {
+        method: "DELETE",
+      });
+      console.info("[panel-bridge] remove dashboard widget", dashboard.id, widgetId);
+    }
+    await refreshDashboard();
+  } catch (error) {
+    console.error("[panel-bridge] remove dashboard widget failed", error);
+    notify(`删除卡片失败：${errorText(error)}`, "err");
+  }
+}
+
+/**
+ * 解析页签可添加的查询来源。
+ *
+ * 图表页签使用图表上下文与最新配置；数据网格使用查询上下文。缺少 SQL
+ * 或连接时返回空对象，由调用方提示用户。
+ */
+function dashboardSource(instanceId) {
+  const context = contextOf(instanceId);
+  if (context.kind === "chart") {
+    const config = chartConfigs.get(instanceId);
+    return {
+      connectionId: context.connectionId,
+      sql: context.querySql,
+      tableName: context.tableName,
+      chartConfig: config || null,
+    };
+  }
+  return {
+    connectionId: context.connectionId,
+    sql: context.querySql,
+    tableName: context.tableName,
+    chartConfig: null,
+  };
+}
+
+/** 关闭桥接层自建的弹层，交给旧页面统一的关闭逻辑。 */
+function closeBridgeModal() {
+  const scrim = document.getElementById("modalScrim");
+  const modal = document.getElementById("modal");
+  if (scrim) { scrim.hidden = true; }
+  if (modal) { modal.innerHTML = ""; }
+}
+
+/** 把卡片写入指定仪表盘，成功后打开仪表盘页签。 */
+async function appendDashboardWidget(dashboardId, source) {
+  const config = source.chartConfig;
+  const body = {
+    title: source.tableName || (config ? (locale() === "zh" ? "图表" : "Chart") : (locale() === "zh" ? "查询" : "Query")),
+    connectionId: source.connectionId,
+    sql: source.sql,
+    kind: config?.kind || "table",
+    x: config?.x,
+    y: config?.y,
+  };
+  const response = await api(`/dashboards/${encodeURIComponent(dashboardId)}/widgets`, {
+    method: "POST",
+    body,
+  });
+  currentDashboardId = dashboardId;
+  closeBridgeModal();
+  notify(locale() === "zh" ? "已添加到仪表盘" : "Added to dashboard", "ok");
+  console.info("[panel-bridge] add dashboard widget", dashboardId, body.title);
+  if (response?.dashboard?.id) { currentDashboardId = response.dashboard.id; }
+  await openDashboard();
+}
+
+/** 弹层右上角的关闭图标，避免依赖旧页面的图标函数。 */
+const CLOSE_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>';
+
+/**
+ * 把当前页签的查询添加到仪表盘。
+ *
+ * 先让用户选择已有仪表盘或新建；新建时在同一弹层内输入名称，避免使用
+ * 浏览器原生输入框打断页面交互。
+ */
+async function addToDashboard(message) {
+  const source = dashboardSource(message.instanceId);
+  if (!source.sql || !source.connectionId) {
+    notify(locale() === "zh" ? "当前页签没有可添加的查询" : "Nothing to add to a dashboard from this tab.", "err");
+    return;
+  }
+
+  let dashboards = [];
+  try {
+    dashboards = await listDashboards();
+  } catch (error) {
+    notify(`读取仪表盘失败：${errorText(error)}`, "err");
+    return;
+  }
+
+  const scrim = document.getElementById("modalScrim");
+  const modal = document.getElementById("modal");
+  if (!scrim || !modal) {
+    notify(locale() === "zh" ? "页面弹层不可用" : "Modal is unavailable", "err");
+    return;
+  }
+
+  /** 渲染仪表盘选择列表。 */
+  const renderChoices = () => {
+    modal.innerHTML = `
+      <div class="modal-head">${escapeHtml(locale() === "zh" ? "添加到仪表盘" : "Add to Dashboard")}
+        <button class="ibtn" type="button" data-close title="关闭">${CLOSE_ICON}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">${escapeHtml(locale() === "zh" ? "选择已有仪表盘，或新建一个。" : "Choose an existing dashboard or create a new one.")}</p>
+        <div class="dash-pick-list">
+          ${dashboards.map(item => `
+            <button class="btn ghost dash-pick" type="button" data-dashboard="${escapeHtml(item.id)}">
+              <span>${escapeHtml(item.name)}</span>
+              <span class="dash-pick-count">${(item.widgets || []).length}</span>
+            </button>`).join("")}
+          <button class="btn ghost dash-pick" type="button" data-new="1">
+            <span>${escapeHtml(locale() === "zh" ? "新建仪表盘…" : "New Dashboard…")}</span>
+          </button>
+        </div>
+      </div>`;
+    modal.querySelectorAll("[data-dashboard]").forEach(button => {
+      button.addEventListener("click", () => {
+        void appendDashboardWidget(button.dataset.dashboard, source).catch(error => {
+          console.error("[panel-bridge] add dashboard widget failed", error);
+          notify(`添加失败：${errorText(error)}`, "err");
+        });
+      });
+    });
+    modal.querySelector("[data-new]")?.addEventListener("click", renderCreateForm);
+  };
+
+  /** 渲染新建仪表盘表单。 */
+  const renderCreateForm = () => {
+    modal.innerHTML = `
+      <div class="modal-head">${escapeHtml(locale() === "zh" ? "新建仪表盘" : "New Dashboard")}
+        <button class="ibtn" type="button" data-close title="关闭">${CLOSE_ICON}</button>
+      </div>
+      <div class="modal-body">
+        <label class="prompt-field">
+          <span class="field-label">${escapeHtml(locale() === "zh" ? "名称" : "Name")}</span>
+          <input class="text-input" id="dashboardName" type="text" value="${escapeHtml(dashboardTitle())}" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-back>${escapeHtml(locale() === "zh" ? "返回" : "Back")}</button>
+        <button class="btn primary" type="button" id="dashboardCreate">${escapeHtml(locale() === "zh" ? "创建并添加" : "Create and Add")}</button>
+      </div>`;
+    const input = modal.querySelector("#dashboardName");
+    const confirm = modal.querySelector("#dashboardCreate");
+    modal.querySelector("[data-back]")?.addEventListener("click", renderChoices);
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      confirm.disabled = true;
+      try {
+        const created = await api("/dashboards", { method: "POST", body: { name } });
+        const dashboard = created?.dashboard;
+        if (!dashboard) { throw new Error("服务端没有返回仪表盘"); }
+        await appendDashboardWidget(dashboard.id, source);
+      } catch (error) {
+        confirm.disabled = false;
+        console.error("[panel-bridge] create dashboard failed", error);
+        notify(`新建仪表盘失败：${errorText(error)}`, "err");
+      }
+    };
+    confirm.addEventListener("click", () => { void submit(); });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void submit();
+      }
+    });
+    setTimeout(() => { input.focus(); input.select(); }, 0);
+  };
+
+  renderChoices();
+  scrim.hidden = false;
+}
+
+/**
+ * 清空全部结果页签与上下文。
+ *
+ * 清空结果时需要同时通知 React 关闭页签，否则旧结果已从页面状态移除，
+ * 结果区仍会保留一个可交互的旧页签。
+ */
+function clearResults() {
+  for (const instanceId of [...contexts.keys()]) {
+    const kind = contextOf(instanceId).kind;
+    // 清空结果只关闭结果页签，结构页签由用户自行管理。
+    if (kind === "dataGrid" || kind === "execResult") {
+      emit({ type: "closePanelTab", instanceId });
+    }
+  }
+  for (const [instanceId, context] of [...contexts.entries()]) {
+    if (context.kind === "dataGrid" || context.kind === "execResult") {
+      contexts.delete(instanceId);
+    }
+  }
+  lastResultMessage = null;
+}
+
+/** 聚焦编辑器；表页签的“新查询”按钮使用该入口。 */
+function activate() {
+  document.getElementById("editorHost")?.scrollIntoView({ block: "nearest" });
+}
+
+/** 把文本写入剪贴板，优先使用异步 API，失败时回退到隐藏文本域。 */
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    textarea.remove();
+    return ok;
+  }
+}
+
+/** 触发浏览器下载。 */
+function downloadText(filename, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 以 data URL 触发浏览器下载，供图表与 ER 图导出 PNG 使用。 */
+function downloadBase64(filename, dataUrl) {
+  if (!dataUrl) { return; }
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = filename || "diagram.png";
+  link.click();
+  console.info("[panel-bridge] download image", link.download);
+}
+
+/** 把结果行转换为 CSV / TSV 文本。 */
+function delimited(columns, rows, format, includeHeader) {
+  const delimiter = format === "tsv" ? "\t" : ",";
+  const escape = value => {
+    const text = value === null || value === undefined
+      ? ""
+      : typeof value === "object" ? JSON.stringify(value) : String(value);
+    return text.includes(delimiter) || /["\r\n]/.test(text)
+      ? `"${text.replace(/"/g, '""')}"`
+      : text;
+  };
+  const lines = includeHeader ? [columns.map(escape).join(delimiter)] : [];
+  for (const row of rows) {
+    lines.push(columns.map((_, index) => escape(row[index])).join(delimiter));
+  }
+  return lines.join(delimiter === "\t" ? "\n" : "\r\n");
+}
+
+/** 生成导出文件内容。 */
+function exportPayload(format, columns, rows, tableName) {
+  const base = tableName || "query-result";
+  if (format === "json") {
+    const records = rows.map(row => {
+      const record = {};
+      columns.forEach((name, index) => { record[name] = row[index] ?? null; });
+      return record;
+    });
+    return { filename: `${base}.json`, text: JSON.stringify(records, null, 2), mime: "application/json" };
+  }
+  if (format === "sql") {
+    const target = tableName || "table_name";
+    const literal = value => {
+      if (value === null || value === undefined) { return "NULL"; }
+      if (typeof value === "number") { return String(value); }
+      if (typeof value === "boolean") { return value ? "TRUE" : "FALSE"; }
+      if (typeof value === "object") { return `'${JSON.stringify(value).replace(/'/g, "''")}'`; }
+      return `'${String(value).replace(/'/g, "''")}'`;
+    };
+    const text = rows.map(row =>
+      `INSERT INTO ${target} (${columns.join(", ")}) VALUES (${row.map(literal).join(", ")});`,
+    ).join("\n");
+    return { filename: `${base}.sql`, text, mime: "text/plain" };
+  }
+  return {
+    filename: `${base}.${format}`,
+    text: delimited(columns, rows, format === "tsv" ? "tsv" : "csv", true),
+    mime: format === "tsv" ? "text/tab-separated-values" : "text/csv",
+  };
+}
+
+/** 读取结果行；React 导出时直接携带当前结果。 */
+function rowsForExport(message, context) {
+  const payload = message.data || {};
+  if (Array.isArray(payload.rows) && Array.isArray(payload.columns)) {
+    return { columns: payload.columns, rows: payload.rows };
+  }
+  const result = context.lastResult || { columns: [], rows: [] };
+  return {
+    columns: result.columns.map(column => column.name),
+    rows: result.rows || [],
+  };
+}
+
+/** 读取一页数据并回发 pageData。 */
+async function fetchPage(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  if (!context.tableName) {
+    emit({ type: "error", instanceId, data: { message: "当前结果没有可翻页的表名" } });
+    return;
+  }
+  const data = message.data || {};
+  const pageSize = context.pageSize || DEFAULT_PAGE_SIZE;
+  try {
+    const response = await api("/grid/page", {
+      method: "POST",
+      body: {
+        connectionId: context.connectionId,
+        table: context.tableName,
+        schema: context.schemaName,
+        page: data.page || 0,
+        pageSize,
+        sortStates: data.sortStates || [],
+        whereFilter: data.whereFilter,
+        columnFilters: data.columnFilters || [],
+        columns: context.columns || [],
+      },
+    });
+    remember(instanceId, { hasMore: response.hasMore, columns: response.result?.columns || context.columns });
+    emit({
+      type: "pageData",
+      instanceId,
+      data: response.result,
+      page: response.page,
+      hasMore: response.hasMore,
+      pageSize,
+      sortStates: data.sortStates || [],
+      querySql: response.querySql,
+    });
+  } catch (error) {
+    emit({ type: "error", instanceId, data: { message: errorText(error) } });
+  }
+}
+
+/** 统计筛选后的总行数并回发 totalRowsCount。 */
+async function countRows(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  if (!context.tableName) { return; }
+  const data = message.data || {};
+  try {
+    const response = await api("/grid/count", {
+      method: "POST",
+      body: {
+        connectionId: context.connectionId,
+        table: context.tableName,
+        schema: context.schemaName,
+        whereFilter: data.whereFilter,
+        columnFilters: data.columnFilters || [],
+        columns: context.columns || [],
+      },
+    });
+    emit({
+      type: "totalRowsCount",
+      instanceId,
+      data: { totalRows: response.totalRows },
+      querySql: response.querySql,
+    });
+  } catch (error) {
+    emit({ type: "error", instanceId, data: { message: errorText(error) } });
+  }
+}
+
+/** 预览网格变更 SQL。 */
+async function previewSql(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  try {
+    const response = await api("/grid/preview", {
+      method: "POST",
+      body: {
+        connectionId: context.connectionId,
+        table: context.tableName,
+        schema: context.schemaName,
+        querySql: context.querySql,
+        columns: context.columns || [],
+        rows: message.data?.rows || [],
+      },
+    });
+    emit({ type: "previewSQLResult", instanceId, data: response });
+  } catch (error) {
+    emit({ type: "previewSQLError", instanceId, data: { message: errorText(error) }, querySql: context.querySql });
+  }
+}
+
+/** 应用网格变更并刷新当前页。 */
+async function saveChanges(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  try {
+    await api("/grid/apply", {
+      method: "POST",
+      body: {
+        connectionId: context.connectionId,
+        table: context.tableName,
+        schema: context.schemaName,
+        querySql: context.querySql,
+        columns: context.columns || [],
+        rows: message.data?.rows || [],
+      },
+    });
+    if (context.tableName) {
+      await fetchPage({ instanceId, data: { page: 0 } });
+    } else if (context.querySql) {
+      const response = await api("/query", {
+        method: "POST",
+        body: { connectionId: context.connectionId, sql: context.querySql, maxRows: context.pageSize },
+      });
+      remember(instanceId, { columns: response.result?.columns || [] });
+      cacheResult(resultMessage(instanceId, response.result, contextOf(instanceId)));
+    }
+  } catch (error) {
+    emit({ type: "error", instanceId, data: { message: errorText(error) }, querySql: context.querySql });
+  }
+}
+
+/** 复制整表或当前筛选结果。 */
+async function copyTableData(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  if (!context.tableName) {
+    emit({ type: "copyResult", instanceId, success: false, message: "当前结果没有可复制的表名" });
+    return;
+  }
+  const data = message.data || {};
+  try {
+    const response = await api("/grid/copy", {
+      method: "POST",
+      body: {
+        connectionId: context.connectionId,
+        table: context.tableName,
+        schema: context.schemaName,
+        format: data.format,
+        includeHeader: data.includeHeader,
+        sortStates: data.sortStates || [],
+        whereFilter: data.whereFilter,
+        columnFilters: data.columnFilters || [],
+        columns: context.columns || [],
+      },
+    });
+    const ok = await writeClipboard(response.text);
+    emit({
+      type: "copyResult",
+      instanceId,
+      success: ok,
+      message: ok ? `Copied ${response.rowCount.toLocaleString()} rows` : "Copy failed",
+    });
+  } catch (error) {
+    emit({ type: "copyResult", instanceId, success: false, message: errorText(error) });
+  }
+}
+
+/** 导出当前结果；浏览器侧生成文件，不经过服务端保存对话框。 */
+async function exportResults(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  const { columns, rows } = rowsForExport(message, context);
+  const payload = exportPayload(message.data?.format || "csv", columns, rows, context.tableName);
+  downloadText(payload.filename, payload.text, payload.mime);
+  emit({ type: "copyResult", instanceId, success: true, message: `Exported ${payload.filename}` });
+}
+
+/** 处理 React 发来的消息。 */
+async function post(message) {
+  if (!message || typeof message !== "object") { return; }
+  switch (message.type) {
+    case "ready": {
+      // 面板实例重新挂载时优先回放自己的结果；旧外壳的全局 ready 则
+      // 回放最近一次结果，保证首次挂载也能拿到数据。
+      const context = message.instanceId ? contextOf(message.instanceId) : null;
+      if (message.instanceId && context?.kind === "structureView") {
+        // 结构页签每次挂载都重新读取，避免展示过期结构。
+        await loadStructure(message.instanceId, { activate: false });
+      } else if (message.instanceId && context?.kind === "chart") {
+        // 图表页签重新挂载时重放最近一次结果，不重复触发重挂载。
+        emit(chartMessage(message.instanceId, context, { activate: false }));
+      } else if (message.instanceId && context?.kind === "dashboard") {
+        // 仪表盘重新挂载后重新执行全部卡片，展示最新数据。
+        await refreshDashboard();
+      } else if (message.instanceId && context?.kind === "erDiagram") {
+        // ER 图每次挂载或重试都重新扫描，避免展示过期结构。
+        await loadErDiagram(message.instanceId);
+      } else if (message.instanceId && context?.lastMessage) {
+        emit(context.lastMessage);
+      } else if (message.instanceId && context?.lastResult) {
+        emit(resultMessage(message.instanceId, context.lastResult, context, { activate: true }));
+      } else if (lastResultMessage) {
+        emit(lastResultMessage);
+      }
+      return;
+    }
+    case "fetchPage":
+      await fetchPage(message);
+      return;
+    case "countRows":
+      await countRows(message);
+      return;
+    case "previewSQL":
+      await previewSql(message);
+      return;
+    case "saveChanges":
+      await saveChanges(message);
+      return;
+    case "copyTableData":
+      await copyTableData(message);
+      return;
+    case "exportQueryResults":
+      await exportResults(message);
+      return;
+    case "reload": {
+      const context = contextOf(message.instanceId);
+      if (context.tableName) {
+        await fetchPage({ ...message, data: { page: 0 } });
+      } else if (context.querySql) {
+        const response = await api("/query", {
+          method: "POST",
+          body: { connectionId: context.connectionId, sql: context.querySql, maxRows: context.pageSize },
+        });
+        remember(message.instanceId, { columns: response.result?.columns || [] });
+        cacheResult(resultMessage(message.instanceId, response.result, contextOf(message.instanceId)));
+      }
+      return;
+    }
+    case "getDDL": {
+      const context = contextOf(message.instanceId);
+      if (!context.tableName) {
+        emit({ type: "ddlData", instanceId: message.instanceId, data: { ddl: "" } });
+        return;
+      }
+      try {
+        const query = new URLSearchParams({ table: context.tableName });
+        if (context.schemaName) { query.set("schema", context.schemaName); }
+        const response = await api(`/connections/${encodeURIComponent(context.connectionId)}/tables/ddl?${query}`);
+        emit({ type: "ddlData", instanceId: message.instanceId, data: { ddl: response.ddl } });
+      } catch (error) {
+        emit({ type: "error", instanceId: message.instanceId, data: { message: errorText(error) } });
+      }
+      return;
+    }
+    case "getDriverType": {
+      const context = contextOf(message.instanceId);
+      emit({
+        type: "driverType",
+        instanceId: message.instanceId,
+        data: { type: context.driverType || "mysql" },
+      });
+      return;
+    }
+    case "getTableList": {
+      const context = contextOf(message.instanceId);
+      if (!context.connectionId) { return; }
+      try {
+        const query = new URLSearchParams();
+        const schemaName = message.data?.schemaName || context.schemaName;
+        if (schemaName) { query.set("schema", schemaName); }
+        const response = await api(`/connections/${encodeURIComponent(context.connectionId)}/tables?${query}`);
+        emit({
+          type: "tableList",
+          instanceId: message.instanceId,
+          data: { tables: response.tables || [] },
+        });
+      } catch (error) {
+        emit({
+          type: "error",
+          instanceId: message.instanceId,
+          data: { message: `读取表列表失败：${errorText(error)}` },
+        });
+      }
+      return;
+    }
+    case "executeDDL":
+      await executeDdl(message);
+      return;
+    case "openNewTab":
+      activate();
+      return;
+    case "saveGridQuery":
+      document.getElementById("btnSaveQuery")?.click();
+      return;
+    case "visualizeResult":
+      visualizeResult(message);
+      return;
+    case "chartState":
+      rememberChartConfig(message);
+      return;
+    case "addToDashboard":
+      await addToDashboard(message);
+      return;
+    case "dashboardRefresh":
+      await refreshDashboard();
+      return;
+    case "dashboardRemoveWidget":
+      await removeDashboardWidget(message);
+      return;
+    case "saveImage":
+      downloadBase64(message.data?.fileName, message.data?.base64);
+      return;
+    case "closePanelTab":
+      contexts.delete(message.instanceId);
+      chartConfigs.delete(message.instanceId);
+      if (lastResultMessage?.instanceId === message.instanceId) {
+        lastResultMessage = null;
+      }
+      return;
+    case "panelActiveTabChanged":
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * 安装全局桥接对象。
+ *
+ * 旧页面只依赖该对象派发结果，不直接操作 React 根节点，因此历史与日志
+ * 页签仍可完全复用旧渲染逻辑。
+ */
+function install() {
+  window.__SQLENS_PANEL__ = {
+    postMessage: message => { void post(message); },
+    post: message => { void post(message); },
+    getState: instanceId => {
+      const key = instanceId ? `sqlens.reactPanel.${instanceId}` : "sqlens.reactPanel.global";
+      try {
+        return JSON.parse(sessionStorage.getItem(key) || "null");
+      } catch {
+        return undefined;
+      }
+    },
+    setState: (state, instanceId) => {
+      const key = instanceId ? `sqlens.reactPanel.${instanceId}` : "sqlens.reactPanel.global";
+      try {
+        sessionStorage.setItem(key, JSON.stringify(state));
+      } catch {
+        /* 存储不可用时忽略 */
+      }
+    },
+    subscribe: handler => {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+    emit,
+    activate,
+    showQueryResult,
+    showExecutionResult,
+    showQueryPlan,
+    showTableStructure,
+    showErDiagram,
+    openDashboard,
+    clear: clearResults,
+    clearResults,
+  };
+}
+
+install();
+
+export {
+  showQueryResult,
+  showExecutionResult,
+  showQueryPlan,
+  showTableStructure,
+  showErDiagram,
+  openDashboard,
+  activate,
+  clearResults,
+  emit,
+};

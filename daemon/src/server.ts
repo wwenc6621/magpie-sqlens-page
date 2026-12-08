@@ -9,6 +9,8 @@ import { HistoryService } from './services/history';
 import { GridService } from './services/grid';
 import { ConnectionTransferService } from './services/connectionTransfer';
 import { TableAdminService } from './services/tableAdmin';
+import { DashboardService } from './services/dashboard';
+import { ERDiagramService } from './services/erDiagram';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
 import { loadSharedConnections, saveSharedConnections } from './core/connection/SharedConnectionFile';
@@ -26,8 +28,10 @@ const connectionAdmin = new ConnectionAdminService(
 const queries = new QueryService(connections);
 const savedQueries = new SavedQueryService();
 const history = new HistoryService();
-const grid = new GridService(connections);
+const grid = new GridService(connections, settings);
 const tableAdmin = new TableAdminService(connections);
+const dashboards = new DashboardService();
+const erDiagram = new ERDiagramService(connections);
 const connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections,
@@ -198,6 +202,54 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
+  if (method === 'GET' && path === '/dashboards') {
+    sendJson(res, 200, { dashboards: dashboards.list() });
+    return;
+  }
+
+  if (method === 'POST' && path === '/dashboards') {
+    const body = await readJson(req);
+    sendJson(res, 200, { dashboard: dashboards.create(body.name) });
+    return;
+  }
+
+  const dashboardWidgetsMatch = /^\/dashboards\/([^/]+)\/widgets$/.exec(path);
+  if (method === 'POST' && dashboardWidgetsMatch) {
+    const id = decodeURIComponent(dashboardWidgetsMatch[1]);
+    const body = await readJson(req);
+    const dashboard = dashboards.addWidget(id, body);
+    if (!dashboard) {
+      sendJson(res, 404, { error: 'Dashboard not found' });
+      return;
+    }
+    sendJson(res, 200, { dashboard });
+    return;
+  }
+
+  const dashboardWidgetMatch = /^\/dashboards\/([^/]+)\/widgets\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && dashboardWidgetMatch) {
+    const id = decodeURIComponent(dashboardWidgetMatch[1]);
+    const widgetId = decodeURIComponent(dashboardWidgetMatch[2]);
+    const dashboard = dashboards.removeWidget(id, widgetId);
+    if (!dashboard) {
+      sendJson(res, 404, { error: 'Dashboard not found' });
+      return;
+    }
+    sendJson(res, 200, { dashboard });
+    return;
+  }
+
+  const dashboardMatch = /^\/dashboards\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && dashboardMatch) {
+    const id = decodeURIComponent(dashboardMatch[1]);
+    if (!dashboards.remove(id)) {
+      sendJson(res, 404, { error: 'Dashboard not found' });
+      return;
+    }
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
   if (method === 'POST' && path === '/saved-queries') {
     const body = await readJson(req);
     const connectionId = String(body.connectionId ?? '').trim();
@@ -298,6 +350,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       table,
       schema: url.searchParams.get('schema') || undefined,
     }));
+    return;
+  }
+
+  const erDiagramMatch = /^\/connections\/([^/]+)\/er-diagram$/.exec(path);
+  if (method === 'GET' && erDiagramMatch) {
+    const id = decodeURIComponent(erDiagramMatch[1]);
+    // ER 图需要逐表读取列与外键，耗时随表数量增长；页面收到 ready 后才发起。
+    sendJson(res, 200, await erDiagram.load(id, url.searchParams.get('schema') || undefined));
     return;
   }
 
@@ -443,9 +503,55 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
+  if (method === 'POST' && path === '/explain') {
+    const body = await readJson(req);
+    const explain = await queries.explain(
+      typeof body.connectionId === 'string' ? body.connectionId : undefined,
+      String(body.sql ?? ''),
+      { timeoutMs: settings.get().timeoutMs },
+    );
+    sendJson(res, 200, explain);
+    return;
+  }
+
+  const executeMatch = /^\/connections\/([^/]+)\/execute$/.exec(path);
+  if (method === 'POST' && executeMatch) {
+    const id = decodeURIComponent(executeMatch[1]);
+    const body = await readJson(req);
+    // 结构编辑一次生成多条 DDL，按顺序执行并返回全部结果。
+    const results = await queries.runMultiple(
+      id,
+      String(body.sql ?? ''),
+      {
+        maxRows: typeof body.maxRows === 'number' ? body.maxRows : settings.get().maxRows,
+        timeoutMs: settings.get().timeoutMs,
+      },
+    );
+    sendJson(res, 200, { results });
+    return;
+  }
+
   if (method === 'POST' && path === '/grid/preview') {
     const body = await readJson(req);
     sendJson(res, 200, grid.preview(body as never));
+    return;
+  }
+
+  if (method === 'POST' && path === '/grid/page') {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.page(body as never));
+    return;
+  }
+
+  if (method === 'POST' && path === '/grid/count') {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.count(body as never));
+    return;
+  }
+
+  if (method === 'POST' && path === '/grid/copy') {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.copy(body as never));
     return;
   }
 

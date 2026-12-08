@@ -9,7 +9,7 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
 
 // daemon/src/server.ts
 import http from "node:http";
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 
 // daemon/src/core/drivers/DatabaseDriver.ts
 var BaseDriver = class {
@@ -6614,6 +6614,33 @@ function firstToken(text) {
 }
 
 // daemon/src/services/query.ts
+function serializeCell(value) {
+  if (value === null || value === void 0) {
+    return null;
+  }
+  if (Buffer.isBuffer(value)) {
+    return value.toString("utf8");
+  }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return value;
+}
+function serializeQueryResult(result) {
+  const serializeRows = (rows) => rows.map((row) => row.map(serializeCell));
+  return {
+    ...result,
+    rows: serializeRows(result.rows),
+    ...result.resultSets ? { resultSets: result.resultSets.map((set) => ({ columns: set.columns, rows: serializeRows(set.rows) })) } : {}
+  };
+}
 var QueryService = class {
   constructor(connections2) {
     this.connections = connections2;
@@ -6664,7 +6691,125 @@ var QueryService = class {
         result = { ...result, rows: masked.rows };
       }
     }
-    return result;
+    return serializeQueryResult(result);
+  }
+  /**
+   * 依次执行多条语句。
+   *
+   * 结构编辑生成的 DDL 往往包含多条语句，逐条执行可精确到失败的那一步；
+   * 任一条失败立即中止并抛出原始错误，由页面提示用户。
+   */
+  async runMultiple(connectionId, sql, options = {}) {
+    const entry = this.connections.getDriver(connectionId);
+    const text = String(sql ?? "").trim();
+    if (!text) {
+      throw new Error("SQL is empty");
+    }
+    if (options.guard) {
+      const verdict = this.guard.validate(text, {
+        readOnly: options.guard.readOnly,
+        allowWrite: options.guard.allowWrite,
+        allowDdl: options.guard.allowDdl,
+        driverType: entry.driver.driverType
+      });
+      if (!verdict.ok) {
+        throw new Error(verdict.reason || "Statement blocked by security policy");
+      }
+    }
+    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6e4;
+    const started = Date.now();
+    let results;
+    try {
+      results = await this.withTimeout(
+        entry.driver.queryMultiple(text),
+        timeoutMs,
+        () => entry.driver.cancelQuery()
+      );
+    } catch (error) {
+      this.logger.logError(`Batch execution failed on ${entry.config.name}`, error);
+      throw error;
+    }
+    this.logger.logSQL(text, Date.now() - started);
+    return results.map((result) => serializeQueryResult(result));
+  }
+  /**
+   * 生成执行计划。
+   *
+   * 各驱动的 EXPLAIN 语法不同：PostgreSQL 与 MySQL 优先取 JSON 计划，
+   * 失败时回退到文本；MSSQL、MongoDB 与 Elasticsearch 调用驱动专用方法；
+   * SQLite 使用 EXPLAIN QUERY PLAN，供计划面板绘制树形结构。
+   */
+  async explain(connectionId, sql, options = {}) {
+    const entry = this.connections.getDriver(connectionId);
+    const text = String(sql ?? "").trim();
+    if (!text) {
+      throw new Error("SQL is empty");
+    }
+    const driverType = entry.driver.driverType;
+    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6e4;
+    const started = Date.now();
+    const runSql = (statement) => this.withTimeout(entry.driver.query(statement), timeoutMs, () => entry.driver.cancelQuery());
+    const textPlan = (result) => result.rows.map((row) => row.map((value) => String(value)).join(" | ")).join("\n");
+    try {
+      let plan;
+      switch (driverType) {
+        case "postgresql": {
+          try {
+            const result = await runSql(`EXPLAIN (FORMAT JSON) ${text}`);
+            plan = { format: "json", raw: result.rows[0]?.[0] };
+          } catch {
+            const result = await runSql(`EXPLAIN ${text}`);
+            plan = { format: "text", raw: result.rows.map((row) => row[0]).join("\n") };
+          }
+          break;
+        }
+        case "mysql":
+        case "mariadb": {
+          try {
+            const result = await runSql(`EXPLAIN FORMAT=JSON ${text}`);
+            plan = { format: "json", raw: result.rows[0]?.[0] || result.rows[0]?.[1] };
+          } catch {
+            const result = await runSql(`EXPLAIN ${text}`);
+            plan = { format: "text", raw: result.rows.map((row) => JSON.stringify(row)).join("\n") };
+          }
+          break;
+        }
+        case "mssql": {
+          const result = await entry.driver.explainQuery(text);
+          plan = { format: "text", raw: textPlan(result) };
+          break;
+        }
+        case "mongodb": {
+          const result = await entry.driver.explainQuery(text);
+          plan = { format: "json", raw: result.rows[0]?.[0] };
+          break;
+        }
+        case "elasticsearch": {
+          const index = text.match(/^\s*(?:GET|POST)\s+\/?([^/\s?]+)\/_search/i)?.[1] || "_all";
+          const body = text.match(/\{[\s\S]*\}\s*$/)?.[0] || "";
+          const result = await entry.driver.explainSearch(index, body);
+          plan = { format: "json", raw: result.rows[0]?.[0] };
+          break;
+        }
+        case "sqlite": {
+          const result = await runSql(`EXPLAIN QUERY PLAN ${text}`);
+          plan = { format: "sqlite", raw: result.rows };
+          break;
+        }
+        case "clickhouse": {
+          const result = await runSql(`EXPLAIN ${text}`);
+          plan = { format: "text", raw: textPlan(result) };
+          break;
+        }
+        default:
+          throw new Error(`\u5F53\u524D\u8FDE\u63A5\u7C7B\u578B ${driverType} \u6682\u4E0D\u652F\u6301\u6267\u884C\u8BA1\u5212`);
+      }
+      this.logger.logSQL(`EXPLAIN ${text}`, Date.now() - started);
+      return { driverType, plan };
+    } catch (error) {
+      this.logger.logError(`EXPLAIN failed on ${entry.config.name}`, error);
+      throw error;
+    }
   }
   /** 取消指定连接上正在执行的语句。 */
   async cancel(connectionId) {
@@ -7139,6 +7284,74 @@ var HistoryService = class {
 };
 
 // daemon/src/services/grid.ts
+function escapeLikePattern(value) {
+  return value.replace(/[!%_]/g, (match) => `!${match}`);
+}
+function buildColumnFilterSql(driver, columns, filters) {
+  if (!Array.isArray(filters)) {
+    return [];
+  }
+  const clauses = [];
+  for (const filter of filters) {
+    const colName = columns[filter.column];
+    if (!colName) {
+      continue;
+    }
+    const col = driver.escapeIdentifier(colName);
+    const op = filter.operator || "like";
+    const value = String(filter.value ?? "").trim();
+    const like = (pattern) => `${col} LIKE ${driver.escapeValue(pattern)} ESCAPE ${driver.escapeValue("!")}`;
+    if (op === "null") {
+      clauses.push(`${col} IS NULL`);
+    } else if (op === "notNull") {
+      clauses.push(`${col} IS NOT NULL`);
+    } else if (op === "empty") {
+      clauses.push(`(${col} IS NULL OR ${col} = ${driver.escapeValue("")})`);
+    } else if (op === "notEmpty") {
+      clauses.push(`(${col} IS NOT NULL AND ${col} <> ${driver.escapeValue("")})`);
+    } else {
+      if (!value) {
+        continue;
+      }
+      if (op === "like") {
+        clauses.push(like(`%${escapeLikePattern(value)}%`));
+      } else if (op === "startsWith") {
+        clauses.push(like(`${escapeLikePattern(value)}%`));
+      } else if (op === "endsWith") {
+        clauses.push(like(`%${escapeLikePattern(value)}`));
+      } else if (op === "eq") {
+        clauses.push(`${col} = ${driver.escapeValue(value)}`);
+      } else if (op === "neq") {
+        clauses.push(`${col} <> ${driver.escapeValue(value)}`);
+      } else if (op === "gt") {
+        clauses.push(`${col} > ${driver.escapeValue(value)}`);
+      } else if (op === "gte") {
+        clauses.push(`${col} >= ${driver.escapeValue(value)}`);
+      } else if (op === "lt") {
+        clauses.push(`${col} < ${driver.escapeValue(value)}`);
+      } else if (op === "lte") {
+        clauses.push(`${col} <= ${driver.escapeValue(value)}`);
+      }
+    }
+  }
+  return clauses;
+}
+function appendWhereClauses(sql, whereFilter, columnFilterClauses) {
+  const clauses = [];
+  if (whereFilter && whereFilter.trim()) {
+    clauses.push(`(${whereFilter})`);
+  }
+  clauses.push(...columnFilterClauses.map((clause) => `(${clause})`));
+  return clauses.length > 0 ? `${sql} WHERE ${clauses.join(" AND ")}` : sql;
+}
+function csvEscape(value) {
+  const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return text.includes(",") || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function tsvEscape(value) {
+  const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return text.includes("	") || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
 function extractSingleTableFromQuery(sql) {
   if (!sql) {
     return void 0;
@@ -7169,10 +7382,145 @@ function resolveGridEditTarget(tableName, schemaName, querySql) {
   return { tableName: parsed, schemaName };
 }
 var GridService = class {
-  constructor(connections2) {
+  constructor(connections2, settings2) {
     this.connections = connections2;
+    this.settings = settings2;
   }
   logger = Logger.getInstance();
+  /**
+   * 读取一页网格数据。
+   *
+   * 优先使用驱动自身的分页查询（Elasticsearch、MongoDB 等），该路径与
+   * 源扩展一致，不追加筛选和排序；SQL 驱动则按表名生成 SELECT，并用
+   * limit + 1 判断是否还有下一页。
+   */
+  async page(request) {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    const pageSize = this.pageSize(request.pageSize);
+    const page = Math.max(0, Math.floor(Number(request.page) || 0));
+    const pageAware = driver;
+    if (typeof pageAware.pageQuery === "function") {
+      const querySql = pageAware.pageQuery(table, pageSize + 1, schema, page * pageSize);
+      const result2 = serializeQueryResult(await driver.query(querySql));
+      const hasMore2 = result2.rows.length > pageSize;
+      const pageResult2 = hasMore2 ? { ...result2, rows: result2.rows.slice(0, pageSize) } : result2;
+      this.logger.logInfo(`[grid] page via driver: ${driver.driverType} ${this.displayName(table, schema)} page=${page}`);
+      return { page, hasMore: hasMore2, pageSize, querySql, result: pageResult2 };
+    }
+    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
+    const columnNames = columns.map((column) => column.name);
+    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
+    if (sortStates.length > 0) {
+      const orderParts = sortStates.map((state) => {
+        const colName = columnNames[state.column];
+        if (!colName) {
+          return null;
+        }
+        return `${driver.escapeIdentifier(colName)} ${state.direction === "desc" ? "DESC" : "ASC"}`;
+      }).filter(Boolean).join(", ");
+      if (orderParts) {
+        sql += ` ORDER BY ${orderParts}`;
+      }
+    }
+    sql += ` ${driver.paginationSQL(pageSize + 1, page * pageSize)}`;
+    const result = serializeQueryResult(await driver.query(sql));
+    const hasMore = result.rows.length > pageSize;
+    const pageResult = hasMore ? { ...result, rows: result.rows.slice(0, pageSize) } : result;
+    this.logger.logInfo(`[grid] page: ${driver.driverType} ${this.displayName(table, schema)} page=${page} size=${pageSize}`);
+    return { page, hasMore, pageSize, querySql: sql, result: pageResult };
+  }
+  /**
+   * 统计筛选后的总行数。
+   *
+   * 与源扩展一致，只统计物理表；查询结果页签不提供总数。
+   */
+  async count(request) {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    let sql = `SELECT COUNT(*) AS total FROM ${this.qualified(driver, table, schema)}`;
+    const columnFilterClauses = buildColumnFilterSql(
+      driver,
+      columns.map((column) => column.name),
+      request.columnFilters
+    );
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const result = serializeQueryResult(await driver.query(sql));
+    const firstRow = result.rows[0];
+    const totalRows = Array.isArray(firstRow) ? Number(firstRow[0] ?? 0) : Number(firstRow?.total ?? firstRow?.TOTAL ?? 0);
+    this.logger.logInfo(`[grid] count: ${driver.driverType} ${this.displayName(table, schema)} total=${totalRows}`);
+    return { totalRows, querySql: sql };
+  }
+  /**
+   * 导出整表筛选结果用于复制。
+   *
+   * 复制走服务端是为了拿到全部筛选结果，而不是页面当前页；返回文本
+   * 由页面写入剪贴板，服务端不接触系统剪贴板。
+   */
+  async copy(request) {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    const format = request.format === "tsv" ? "tsv" : "csv";
+    const includeHeader = request.includeHeader !== false;
+    const separator = format === "tsv" ? "	" : ",";
+    const escapeCell = format === "tsv" ? tsvEscape : csvEscape;
+    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
+    const columnNames = columns.map((column) => column.name);
+    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
+    if (sortStates.length > 0) {
+      const orderParts = sortStates.map((state) => {
+        const colName = columnNames[state.column];
+        if (!colName) {
+          return null;
+        }
+        return `${driver.escapeIdentifier(colName)} ${state.direction === "desc" ? "DESC" : "ASC"}`;
+      }).filter(Boolean).join(", ");
+      if (orderParts) {
+        sql += ` ORDER BY ${orderParts}`;
+      }
+    }
+    const result = await driver.query(sql);
+    const header = columnNames.map((name) => escapeCell(name)).join(separator);
+    const body = result.rows.map((row) => row.map(escapeCell).join(separator)).join("\n");
+    const text = includeHeader ? `${header}
+${body}` : body;
+    this.logger.logInfo(`[grid] copy: ${driver.driverType} ${this.displayName(table, schema)} rows=${result.rows.length} format=${format}`);
+    return { text, rowCount: result.rows.length, querySql: sql };
+  }
+  /**
+   * 校验网格查询请求并解析驱动、表名与列信息。
+   *
+   * 分页、计数和复制都只针对物理表，因此表名缺失时直接拒绝；列信息
+   * 用于列筛选与排序，缺失时允许继续，但相关条件会被忽略。
+   */
+  prepareQuery(request) {
+    const table = String(request.table ?? "").trim();
+    if (!table) {
+      throw new Error("table is required");
+    }
+    const schema = request.schema ? String(request.schema) : void 0;
+    const columns = Array.isArray(request.columns) ? request.columns : [];
+    const { driver } = this.connections.getDriver(request.connectionId);
+    return { driver, table, schema, columns };
+  }
+  /** 读取请求页大小，非法值回退到设置或 1000。 */
+  pageSize(value) {
+    const requested = Number(value);
+    if (Number.isFinite(requested) && requested > 0) {
+      return Math.floor(requested);
+    }
+    const configured = Number(this.settings.get().defaultRowsPerPage);
+    return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1e3;
+  }
+  /** 生成带 schema 的转义表名。 */
+  qualified(driver, table, schema) {
+    return schema ? `${driver.escapeIdentifier(schema)}.${driver.escapeIdentifier(table)}` : driver.escapeIdentifier(table);
+  }
+  /** 生成日志中的表显示名。 */
+  displayName(table, schema) {
+    return schema ? `${schema}.${table}` : table;
+  }
   /**
    * 生成变更预览 SQL。
    *
@@ -9616,6 +9964,296 @@ ${lines.join(",\n")}
   }
 };
 
+// daemon/src/services/dashboard.ts
+import { existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync5, renameSync as renameSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { homedir as homedir6 } from "node:os";
+import { dirname as dirname4, join as join6 } from "node:path";
+import { randomBytes as randomBytes3 } from "node:crypto";
+var WIDGET_KINDS = ["table", "bar", "line", "pie"];
+function defaultDashboardFile() {
+  return join6(
+    process.env.SQLENS_PAGE_CONFIG || join6(process.env.XDG_CONFIG_HOME || join6(homedir6(), ".config"), "magpie", "sqlens-page"),
+    "dashboards.json"
+  );
+}
+function newId(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${randomBytes3(3).toString("hex")}`;
+}
+function toText3(value) {
+  return typeof value === "string" ? value : "";
+}
+function toWidgetKind(value) {
+  return WIDGET_KINDS.includes(value) ? value : "table";
+}
+function toMeasures(value) {
+  if (!Array.isArray(value)) {
+    return void 0;
+  }
+  const items = value.map((item) => toText3(item).trim()).filter(Boolean);
+  return items.length > 0 ? items : void 0;
+}
+function normalizeWidget(raw) {
+  const widget = {
+    id: toText3(raw.id) || newId("w"),
+    title: toText3(raw.title).trim() || "Query",
+    connectionId: toText3(raw.connectionId),
+    sql: toText3(raw.sql),
+    kind: toWidgetKind(raw.kind)
+  };
+  const x = toText3(raw.x).trim();
+  if (x) {
+    widget.x = x;
+  }
+  const y = toMeasures(raw.y);
+  if (y) {
+    widget.y = y;
+  }
+  return widget;
+}
+function normalizeDashboard(raw) {
+  const widgets = Array.isArray(raw.widgets) ? raw.widgets.filter((item) => Boolean(item) && typeof item === "object").map((item) => normalizeWidget(item)).filter((item) => item.sql.length > 0) : [];
+  return {
+    id: toText3(raw.id) || newId("dash"),
+    name: toText3(raw.name).trim() || "Dashboard",
+    widgets
+  };
+}
+var DashboardService = class {
+  filePath;
+  logger = Logger.getInstance();
+  /**
+   * 创建仪表盘服务实例。
+   *
+   * @param filePath 仪表盘文件路径，测试时可注入临时文件
+   */
+  constructor(filePath = defaultDashboardFile()) {
+    this.filePath = filePath;
+  }
+  /** 返回仪表盘文件路径，便于日志与排查。 */
+  getFilePath() {
+    return this.filePath;
+  }
+  /** 读取全部仪表盘；文件缺失或损坏时返回空列表。 */
+  list() {
+    if (!existsSync4(this.filePath)) {
+      return [];
+    }
+    try {
+      const raw = JSON.parse(readFileSync5(this.filePath, "utf8"));
+      const items = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray(raw.dashboards) ? raw.dashboards : [];
+      return items.filter((item) => Boolean(item) && typeof item === "object").map((item) => normalizeDashboard(item));
+    } catch (error) {
+      this.logger.logError(`\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${this.filePath}`, error);
+      return [];
+    }
+  }
+  /** 按 id 读取单个仪表盘。 */
+  get(id) {
+    return this.list().find((item) => item.id === id);
+  }
+  /**
+   * 新建仪表盘。
+   *
+   * 名称留空时使用默认名称；创建后立即落盘。
+   */
+  create(name) {
+    const list = this.list();
+    const dashboard = {
+      id: newId("dash"),
+      name: toText3(name).trim() || "Dashboard",
+      widgets: []
+    };
+    list.push(dashboard);
+    this.persist(list);
+    this.logger.logInfo(`\u65B0\u5EFA\u4EEA\u8868\u76D8\uFF1A${dashboard.name}\uFF08${dashboard.id}\uFF09`);
+    return dashboard;
+  }
+  /**
+   * 向仪表盘追加一张卡片。
+   *
+   * 追加不覆盖已有卡片；仪表盘不存在时返回 undefined，由路由转为 404。
+   */
+  addWidget(dashboardId, input) {
+    const list = this.list();
+    const dashboard = list.find((item) => item.id === dashboardId);
+    if (!dashboard) {
+      return void 0;
+    }
+    const widget = normalizeWidget({ ...input, id: void 0 });
+    dashboard.widgets.push(widget);
+    this.persist(list);
+    this.logger.logInfo(`\u4EEA\u8868\u76D8 ${dashboardId} \u6DFB\u52A0\u5361\u7247\uFF1A${widget.title}`);
+    return dashboard;
+  }
+  /**
+   * 删除仪表盘中的一张卡片。
+   *
+   * 卡片不存在时保持原状并返回当前仪表盘，便于页面幂等刷新。
+   */
+  removeWidget(dashboardId, widgetId) {
+    const list = this.list();
+    const dashboard = list.find((item) => item.id === dashboardId);
+    if (!dashboard) {
+      return void 0;
+    }
+    const before = dashboard.widgets.length;
+    dashboard.widgets = dashboard.widgets.filter((item) => item.id !== widgetId);
+    if (dashboard.widgets.length !== before) {
+      this.persist(list);
+      this.logger.logInfo(`\u4EEA\u8868\u76D8 ${dashboardId} \u5220\u9664\u5361\u7247\uFF1A${widgetId}`);
+    }
+    return dashboard;
+  }
+  /** 删除整个仪表盘。 */
+  remove(dashboardId) {
+    const list = this.list();
+    const next = list.filter((item) => item.id !== dashboardId);
+    if (next.length === list.length) {
+      return false;
+    }
+    this.persist(next);
+    this.logger.logInfo(`\u5220\u9664\u4EEA\u8868\u76D8\uFF1A${dashboardId}`);
+    return true;
+  }
+  /** 原子写入仪表盘文件，失败时记录日志并抛出，由路由统一转为 500。 */
+  persist(items) {
+    mkdirSync4(dirname4(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.tmp`;
+    try {
+      writeFileSync4(tmp, JSON.stringify({ version: 1, dashboards: items }, null, 2), { mode: 384 });
+      renameSync4(tmp, this.filePath);
+    } catch (error) {
+      this.logger.logError(`\u5199\u5165\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${this.filePath}`, error);
+      throw error;
+    }
+  }
+};
+
+// daemon/src/services/erDiagram.ts
+var ER_DIAGRAM_TYPES = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql", "sqlite", "mssql"]);
+var TYPE_LABELS = {
+  mysql: "MySQL",
+  mariadb: "MariaDB",
+  postgresql: "PostgreSQL",
+  sqlite: "SQLite",
+  mssql: "SQL Server",
+  redis: "Redis",
+  mongodb: "MongoDB",
+  clickhouse: "ClickHouse",
+  elasticsearch: "Elasticsearch"
+};
+var ERDiagramService = class {
+  /**
+   * 创建 ER 图服务。
+   *
+   * @param connections 连接服务，用于取得已打开的驱动
+   */
+  constructor(connections2) {
+    this.connections = connections2;
+  }
+  logger = Logger.getInstance();
+  /**
+   * 扫描指定连接的 ER 图数据。
+   *
+   * @param connectionId 连接 id
+   * @param schema 可选范围：MySQL 为数据库名，PostgreSQL、SQL Server 为 schema 名
+   */
+  async load(connectionId, schema) {
+    const entry = this.connections.getDriver(connectionId);
+    const driver = entry.driver;
+    const driverType = driver.driverType;
+    if (!ER_DIAGRAM_TYPES.has(driverType)) {
+      const label = TYPE_LABELS[driverType] || driverType;
+      throw new Error(`${label} \u4E0D\u652F\u6301 ER \u56FE\uFF0C\u8BF7\u9009\u62E9\u5173\u7CFB\u578B\u6570\u636E\u5E93\u8FDE\u63A5`);
+    }
+    const scope = schema?.trim() || void 0;
+    const started = Date.now();
+    this.logger.logInfo(
+      `\u5F00\u59CB\u626B\u63CF ER \u56FE\uFF1A${entry.config.name}\uFF08${driverType}${scope ? `\uFF0C\u8303\u56F4 ${scope}` : ""}\uFF09`
+    );
+    try {
+      const tables = await this.listTables(driver, scope);
+      const result = [];
+      for (const table of tables) {
+        result.push(await this.readTable(driver, table));
+      }
+      this.logger.logInfo(
+        `ER \u56FE\u626B\u63CF\u5B8C\u6210\uFF1A${entry.config.name}\uFF0C${result.length} \u5F20\u8868\uFF0C\u8017\u65F6 ${Date.now() - started} ms`
+      );
+      return { tables: result, driverType, schema: scope };
+    } catch (error) {
+      this.logger.logError(`ER \u56FE\u626B\u63CF\u5931\u8D25\uFF1A${entry.config.name}`, error);
+      throw error;
+    }
+  }
+  /**
+   * 按驱动类型列出参与绘图的对象。
+   *
+   * PostgreSQL 与 SQL Server 逐 schema 读取；MySQL 的 schema 即数据库；
+   * SQLite 只有 main。
+   */
+  async listTables(driver, schema) {
+    if (driver.driverType === "postgresql" || driver.driverType === "mssql") {
+      const names = schema ? [schema] : await this.schemaNames(driver);
+      if (!names.length) {
+        return driver.getTables(schema);
+      }
+      const tables = [];
+      for (const name of names) {
+        const items = await driver.getTables(name);
+        tables.push(...items.map((item) => ({ ...item, schema: item.schema || name })));
+      }
+      return tables;
+    }
+    return driver.getTables(schema);
+  }
+  /** 读取非系统 schema 名称；驱动未提供时返回空列表。 */
+  async schemaNames(driver) {
+    const schemas = await driver.getSchemas();
+    return schemas.map((item) => typeof item === "string" ? item : item?.name).filter((name) => Boolean(name));
+  }
+  /** 读取单张表的列与外键，并转换为绘图结构。 */
+  async readTable(driver, table) {
+    const columns = await this.guardTable(table, "\u8BFB\u53D6\u5217", () => driver.getColumns(table.name, table.schema));
+    const foreignKeys = await this.guardTable(table, "\u8BFB\u53D6\u5916\u952E", () => driver.getForeignKeys(table.name, table.schema));
+    return {
+      name: table.name,
+      schema: table.schema,
+      columns: this.mapColumns(columns, foreignKeys),
+      foreignKeys: foreignKeys.map((item) => ({
+        name: item.name,
+        columns: item.columns,
+        referencedTable: item.referencedTable,
+        referencedColumns: item.referencedColumns
+      }))
+    };
+  }
+  /**
+   * 为单表读取补充上下文后重新抛出。
+   *
+   * 页面只展示一条错误，指明是哪张表失败比裸驱动错误更易排查。
+   */
+  async guardTable(table, action, run) {
+    try {
+      return await run();
+    } catch (error) {
+      const label = table.schema ? `${table.schema}.${table.name}` : table.name;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${action}\u5931\u8D25\uFF08${label}\uFF09\uFF1A${message}`);
+    }
+  }
+  /** 把驱动列映射为 ER 图列，并标记参与外键的列。 */
+  mapColumns(columns, foreignKeys) {
+    const foreignKeyColumns = new Set(foreignKeys.flatMap((item) => item.columns));
+    return columns.map((column) => ({
+      name: column.name,
+      type: column.type,
+      isPrimaryKey: Boolean(column.isPrimaryKey),
+      ...foreignKeyColumns.has(column.name) ? { foreignKey: true } : {}
+    }));
+  }
+};
+
 // daemon/src/tools.ts
 var SQL_DRIVER_TYPES = /* @__PURE__ */ new Set([
   "mysql",
@@ -9913,7 +10551,7 @@ async function executeTool(name, args, ctx) {
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
-var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes3(24).toString("hex");
+var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes4(24).toString("hex");
 var settings = new SettingsService();
 var connections = new ConnectionService(settings);
 var connectionAdmin = new ConnectionAdminService(
@@ -9923,8 +10561,10 @@ var connectionAdmin = new ConnectionAdminService(
 var queries = new QueryService(connections);
 var savedQueries = new SavedQueryService();
 var history = new HistoryService();
-var grid = new GridService(connections);
+var grid = new GridService(connections, settings);
 var tableAdmin = new TableAdminService(connections);
+var dashboards = new DashboardService();
+var erDiagram = new ERDiagramService(connections);
 var connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections
@@ -10061,6 +10701,49 @@ async function handle(req, res) {
     });
     return;
   }
+  if (method === "GET" && path5 === "/dashboards") {
+    sendJson(res, 200, { dashboards: dashboards.list() });
+    return;
+  }
+  if (method === "POST" && path5 === "/dashboards") {
+    const body = await readJson(req);
+    sendJson(res, 200, { dashboard: dashboards.create(body.name) });
+    return;
+  }
+  const dashboardWidgetsMatch = /^\/dashboards\/([^/]+)\/widgets$/.exec(path5);
+  if (method === "POST" && dashboardWidgetsMatch) {
+    const id = decodeURIComponent(dashboardWidgetsMatch[1]);
+    const body = await readJson(req);
+    const dashboard = dashboards.addWidget(id, body);
+    if (!dashboard) {
+      sendJson(res, 404, { error: "Dashboard not found" });
+      return;
+    }
+    sendJson(res, 200, { dashboard });
+    return;
+  }
+  const dashboardWidgetMatch = /^\/dashboards\/([^/]+)\/widgets\/([^/]+)$/.exec(path5);
+  if (method === "DELETE" && dashboardWidgetMatch) {
+    const id = decodeURIComponent(dashboardWidgetMatch[1]);
+    const widgetId = decodeURIComponent(dashboardWidgetMatch[2]);
+    const dashboard = dashboards.removeWidget(id, widgetId);
+    if (!dashboard) {
+      sendJson(res, 404, { error: "Dashboard not found" });
+      return;
+    }
+    sendJson(res, 200, { dashboard });
+    return;
+  }
+  const dashboardMatch = /^\/dashboards\/([^/]+)$/.exec(path5);
+  if (method === "DELETE" && dashboardMatch) {
+    const id = decodeURIComponent(dashboardMatch[1]);
+    if (!dashboards.remove(id)) {
+      sendJson(res, 404, { error: "Dashboard not found" });
+      return;
+    }
+    sendJson(res, 200, { ok: true });
+    return;
+  }
   if (method === "POST" && path5 === "/saved-queries") {
     const body = await readJson(req);
     const connectionId = String(body.connectionId ?? "").trim();
@@ -10154,6 +10837,12 @@ async function handle(req, res) {
       table,
       schema: url.searchParams.get("schema") || void 0
     }));
+    return;
+  }
+  const erDiagramMatch = /^\/connections\/([^/]+)\/er-diagram$/.exec(path5);
+  if (method === "GET" && erDiagramMatch) {
+    const id = decodeURIComponent(erDiagramMatch[1]);
+    sendJson(res, 200, await erDiagram.load(id, url.searchParams.get("schema") || void 0));
     return;
   }
   const tableActionMatch = /^\/connections\/([^/]+)\/tables\/(truncate|drop|rename|copy|create|test-data|import)$/.exec(path5);
@@ -10288,9 +10977,49 @@ async function handle(req, res) {
     sendJson(res, 200, { result });
     return;
   }
+  if (method === "POST" && path5 === "/explain") {
+    const body = await readJson(req);
+    const explain = await queries.explain(
+      typeof body.connectionId === "string" ? body.connectionId : void 0,
+      String(body.sql ?? ""),
+      { timeoutMs: settings.get().timeoutMs }
+    );
+    sendJson(res, 200, explain);
+    return;
+  }
+  const executeMatch = /^\/connections\/([^/]+)\/execute$/.exec(path5);
+  if (method === "POST" && executeMatch) {
+    const id = decodeURIComponent(executeMatch[1]);
+    const body = await readJson(req);
+    const results = await queries.runMultiple(
+      id,
+      String(body.sql ?? ""),
+      {
+        maxRows: typeof body.maxRows === "number" ? body.maxRows : settings.get().maxRows,
+        timeoutMs: settings.get().timeoutMs
+      }
+    );
+    sendJson(res, 200, { results });
+    return;
+  }
   if (method === "POST" && path5 === "/grid/preview") {
     const body = await readJson(req);
     sendJson(res, 200, grid.preview(body));
+    return;
+  }
+  if (method === "POST" && path5 === "/grid/page") {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.page(body));
+    return;
+  }
+  if (method === "POST" && path5 === "/grid/count") {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.count(body));
+    return;
+  }
+  if (method === "POST" && path5 === "/grid/copy") {
+    const body = await readJson(req);
+    sendJson(res, 200, await grid.copy(body));
     return;
   }
   if (method === "POST" && path5 === "/grid/apply") {

@@ -13,7 +13,8 @@
     "web"
   ],
   "scripts": {
-    "build": "node build.mjs",
+    "build": "node build.mjs && npm run build:webview",
+    "build:webview": "vite build --config webview-ui/vite.config.ts",
     "dev": "node build.mjs && node scripts/dev.mjs",
     "test": "node --test tests/*.test.mjs"
   },
@@ -56,14 +57,21 @@
     "pg": "^8.13.0",
     "sql.js": "^1.14.1",
     "ssh2": "^1.16.0",
-    "uuid": "^11.0.0"
+    "uuid": "^11.0.0",
+    "echarts": "^5.5.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
     "@types/ssh2": "^1.15.0",
     "@types/uuid": "^10.0.0",
     "esbuild": "^0.24.0",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
   }
 }

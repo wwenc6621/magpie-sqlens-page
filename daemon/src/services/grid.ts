@@ -2,6 +2,8 @@ import type { ColumnHeader } from '../core/types';
 import type { DatabaseDriver, RowEdit } from '../core/drivers/DatabaseDriver';
 import { Logger } from '../core/utils/Logger';
 import type { ConnectionService } from './connections';
+import { serializeQueryResult } from './query';
+import type { SettingsService } from './settings';
 
 /** 前端提交的单行变更。 */
 export interface GridRowChange {
@@ -21,10 +23,130 @@ export interface GridEditRequest {
   rows: GridRowChange[];
 }
 
+/** 结果网格的分页与筛选条件。 */
+export interface GridQueryRequest {
+  connectionId?: string;
+  table?: string;
+  schema?: string;
+  page?: number;
+  pageSize?: number;
+  sortStates?: Array<{ column: number; direction: 'asc' | 'desc' }>;
+  whereFilter?: string;
+  columnFilters?: GridColumnFilter[];
+  columns?: ColumnHeader[];
+}
+
+/** 页面提交的列筛选条件。 */
+export interface GridColumnFilter {
+  column: number;
+  operator: string;
+  value?: string;
+}
+
 /** 编辑目标解析结果。 */
 export interface GridEditTarget {
   tableName?: string;
   schemaName?: string;
+}
+
+type ColumnFilterOperator =
+  | 'like'
+  | 'startsWith'
+  | 'endsWith'
+  | 'eq'
+  | 'neq'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'empty'
+  | 'notEmpty'
+  | 'null'
+  | 'notNull';
+
+/**
+ * 转义 LIKE 模式中的通配符。
+ *
+ * 与源扩展保持一致，使用 `!` 作为 ESCAPE 字符，避免用户输入的
+ * `%`、`_` 被当作通配符执行。
+ */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[!%_]/g, match => `!${match}`);
+}
+
+/**
+ * 把列筛选转换为 SQL 条件。
+ *
+ * 列索引来自结果集，服务端据此取列名并交给驱动转义；空值筛选
+ * 不依赖输入值，其余操作符在值为空时跳过。
+ */
+export function buildColumnFilterSql(
+  driver: DatabaseDriver,
+  columns: string[],
+  filters?: GridColumnFilter[],
+): string[] {
+  if (!Array.isArray(filters)) { return []; }
+  const clauses: string[] = [];
+
+  for (const filter of filters) {
+    const colName = columns[filter.column];
+    if (!colName) { continue; }
+    const col = driver.escapeIdentifier(colName);
+    const op = (filter.operator || 'like') as ColumnFilterOperator;
+    const value = String(filter.value ?? '').trim();
+    const like = (pattern: string) => `${col} LIKE ${driver.escapeValue(pattern)} ESCAPE ${driver.escapeValue('!')}`;
+
+    if (op === 'null') { clauses.push(`${col} IS NULL`); }
+    else if (op === 'notNull') { clauses.push(`${col} IS NOT NULL`); }
+    else if (op === 'empty') { clauses.push(`(${col} IS NULL OR ${col} = ${driver.escapeValue('')})`); }
+    else if (op === 'notEmpty') { clauses.push(`(${col} IS NOT NULL AND ${col} <> ${driver.escapeValue('')})`); }
+    else {
+      if (!value) { continue; }
+      if (op === 'like') { clauses.push(like(`%${escapeLikePattern(value)}%`)); }
+      else if (op === 'startsWith') { clauses.push(like(`${escapeLikePattern(value)}%`)); }
+      else if (op === 'endsWith') { clauses.push(like(`%${escapeLikePattern(value)}`)); }
+      else if (op === 'eq') { clauses.push(`${col} = ${driver.escapeValue(value)}`); }
+      else if (op === 'neq') { clauses.push(`${col} <> ${driver.escapeValue(value)}`); }
+      else if (op === 'gt') { clauses.push(`${col} > ${driver.escapeValue(value)}`); }
+      else if (op === 'gte') { clauses.push(`${col} >= ${driver.escapeValue(value)}`); }
+      else if (op === 'lt') { clauses.push(`${col} < ${driver.escapeValue(value)}`); }
+      else if (op === 'lte') { clauses.push(`${col} <= ${driver.escapeValue(value)}`); }
+    }
+  }
+
+  return clauses;
+}
+
+/**
+ * 把额外筛选条件追加到 SELECT 语句。
+ *
+ * 自由筛选与列筛选都加括号，避免 OR 条件改变原有语义。
+ */
+export function appendWhereClauses(
+  sql: string,
+  whereFilter: string | undefined,
+  columnFilterClauses: string[],
+): string {
+  const clauses: string[] = [];
+  if (whereFilter && whereFilter.trim()) { clauses.push(`(${whereFilter})`); }
+  clauses.push(...columnFilterClauses.map(clause => `(${clause})`));
+  return clauses.length > 0 ? `${sql} WHERE ${clauses.join(' AND ')}` : sql;
+}
+
+/** CSV 单元格转义。 */
+export function csvEscape(value: unknown): string {
+  const text = value === null || value === undefined
+    ? ''
+    : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return text.includes(',') || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** TSV 单元格转义；制表符与换行需要加引号。 */
+export function tsvEscape(value: unknown): string {
+  const text = value === null || value === undefined
+    ? ''
+    : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return text.includes('\t') || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /**
@@ -77,7 +199,171 @@ export function resolveGridEditTarget(
 export class GridService {
   private readonly logger = Logger.getInstance();
 
-  constructor(private readonly connections: ConnectionService) {}
+  constructor(
+    private readonly connections: ConnectionService,
+    private readonly settings: SettingsService,
+  ) {}
+
+  /**
+   * 读取一页网格数据。
+   *
+   * 优先使用驱动自身的分页查询（Elasticsearch、MongoDB 等），该路径与
+   * 源扩展一致，不追加筛选和排序；SQL 驱动则按表名生成 SELECT，并用
+   * limit + 1 判断是否还有下一页。
+   */
+  async page(request: GridQueryRequest): Promise<{
+    page: number;
+    hasMore: boolean;
+    pageSize: number;
+    querySql: string;
+    result: unknown;
+  }> {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    const pageSize = this.pageSize(request.pageSize);
+    const page = Math.max(0, Math.floor(Number(request.page) || 0));
+    const pageAware = driver as DatabaseDriver & {
+      pageQuery?: (table: string, limit: number, schema?: string, offset?: number) => string;
+    };
+
+    if (typeof pageAware.pageQuery === 'function') {
+      const querySql = pageAware.pageQuery(table, pageSize + 1, schema, page * pageSize);
+      const result = serializeQueryResult(await driver.query(querySql));
+      const hasMore = result.rows.length > pageSize;
+      const pageResult = hasMore ? { ...result, rows: result.rows.slice(0, pageSize) } : result;
+      this.logger.logInfo(`[grid] page via driver: ${driver.driverType} ${this.displayName(table, schema)} page=${page}`);
+      return { page, hasMore, pageSize, querySql, result: pageResult };
+    }
+
+    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
+    const columnNames = columns.map(column => column.name);
+    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+
+    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
+    if (sortStates.length > 0) {
+      const orderParts = sortStates.map(state => {
+        const colName = columnNames[state.column];
+        if (!colName) { return null; }
+        return `${driver.escapeIdentifier(colName)} ${state.direction === 'desc' ? 'DESC' : 'ASC'}`;
+      }).filter(Boolean).join(', ');
+      if (orderParts) { sql += ` ORDER BY ${orderParts}`; }
+    }
+
+    sql += ` ${driver.paginationSQL(pageSize + 1, page * pageSize)}`;
+    const result = serializeQueryResult(await driver.query(sql));
+    const hasMore = result.rows.length > pageSize;
+    const pageResult = hasMore ? { ...result, rows: result.rows.slice(0, pageSize) } : result;
+    this.logger.logInfo(`[grid] page: ${driver.driverType} ${this.displayName(table, schema)} page=${page} size=${pageSize}`);
+    return { page, hasMore, pageSize, querySql: sql, result: pageResult };
+  }
+
+  /**
+   * 统计筛选后的总行数。
+   *
+   * 与源扩展一致，只统计物理表；查询结果页签不提供总数。
+   */
+  async count(request: GridQueryRequest): Promise<{ totalRows: number; querySql: string }> {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    let sql = `SELECT COUNT(*) AS total FROM ${this.qualified(driver, table, schema)}`;
+    const columnFilterClauses = buildColumnFilterSql(
+      driver,
+      columns.map(column => column.name),
+      request.columnFilters,
+    );
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const result = serializeQueryResult(await driver.query(sql));
+    const firstRow = result.rows[0] as unknown[] | Record<string, unknown> | undefined;
+    const totalRows = Array.isArray(firstRow)
+      ? Number(firstRow[0] ?? 0)
+      : Number((firstRow as Record<string, unknown> | undefined)?.total
+        ?? (firstRow as Record<string, unknown> | undefined)?.TOTAL
+        ?? 0);
+    this.logger.logInfo(`[grid] count: ${driver.driverType} ${this.displayName(table, schema)} total=${totalRows}`);
+    return { totalRows, querySql: sql };
+  }
+
+  /**
+   * 导出整表筛选结果用于复制。
+   *
+   * 复制走服务端是为了拿到全部筛选结果，而不是页面当前页；返回文本
+   * 由页面写入剪贴板，服务端不接触系统剪贴板。
+   */
+  async copy(request: GridQueryRequest & {
+    format?: 'csv' | 'tsv';
+    includeHeader?: boolean;
+  }): Promise<{ text: string; rowCount: number; querySql: string }> {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    const format = request.format === 'tsv' ? 'tsv' : 'csv';
+    const includeHeader = request.includeHeader !== false;
+    const separator = format === 'tsv' ? '\t' : ',';
+    const escapeCell = format === 'tsv' ? tsvEscape : csvEscape;
+
+    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
+    const columnNames = columns.map(column => column.name);
+    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+
+    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
+    if (sortStates.length > 0) {
+      const orderParts = sortStates.map(state => {
+        const colName = columnNames[state.column];
+        if (!colName) { return null; }
+        return `${driver.escapeIdentifier(colName)} ${state.direction === 'desc' ? 'DESC' : 'ASC'}`;
+      }).filter(Boolean).join(', ');
+      if (orderParts) { sql += ` ORDER BY ${orderParts}`; }
+    }
+
+    const result = await driver.query(sql);
+    const header = columnNames.map(name => escapeCell(name)).join(separator);
+    const body = result.rows.map(row => row.map(escapeCell).join(separator)).join('\n');
+    const text = includeHeader ? `${header}\n${body}` : body;
+    this.logger.logInfo(`[grid] copy: ${driver.driverType} ${this.displayName(table, schema)} rows=${result.rows.length} format=${format}`);
+    return { text, rowCount: result.rows.length, querySql: sql };
+  }
+
+  /**
+   * 校验网格查询请求并解析驱动、表名与列信息。
+   *
+   * 分页、计数和复制都只针对物理表，因此表名缺失时直接拒绝；列信息
+   * 用于列筛选与排序，缺失时允许继续，但相关条件会被忽略。
+   */
+  private prepareQuery(request: GridQueryRequest): {
+    driver: DatabaseDriver;
+    table: string;
+    schema?: string;
+    columns: ColumnHeader[];
+  } {
+    const table = String(request.table ?? '').trim();
+    if (!table) {
+      throw new Error('table is required');
+    }
+    const schema = request.schema ? String(request.schema) : undefined;
+    const columns = Array.isArray(request.columns) ? request.columns : [];
+    const { driver } = this.connections.getDriver(request.connectionId);
+    return { driver, table, schema, columns };
+  }
+
+  /** 读取请求页大小，非法值回退到设置或 1000。 */
+  private pageSize(value: unknown): number {
+    const requested = Number(value);
+    if (Number.isFinite(requested) && requested > 0) {
+      return Math.floor(requested);
+    }
+    const configured = Number(this.settings.get().defaultRowsPerPage);
+    return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1000;
+  }
+
+  /** 生成带 schema 的转义表名。 */
+  private qualified(driver: DatabaseDriver, table: string, schema?: string): string {
+    return schema
+      ? `${driver.escapeIdentifier(schema)}.${driver.escapeIdentifier(table)}`
+      : driver.escapeIdentifier(table);
+  }
+
+  /** 生成日志中的表显示名。 */
+  private displayName(table: string, schema?: string): string {
+    return schema ? `${schema}.${table}` : table;
+  }
 
   /**
    * 生成变更预览 SQL。

@@ -20,6 +20,9 @@
 - 表运维：关系型驱动支持查看结构、查看 DDL、复制建表语句、生成测试数据、导出与导入数据、重命名、复制、清空、删除；ClickHouse 支持复制建表语句与数据导入导出。
 - 建库建表：MySQL、MariaDB 与 PostgreSQL 支持新建数据库；新建表时可定义列名、类型、长度、是否为空、默认值、主键与注释。
 - SQL 控制台：执行、解释、取消、格式化、收藏与历史记录；结果支持表格与 JSON 视图、列筛选、多列排序、分页、单元格编辑与批量保存。
+- 结果图表：数据网格可一键打开图表页签，支持柱状图、折线图与饼图，可切换维度与数值列，并导出 PNG。
+- 仪表盘：图表与查询结果可加入仪表盘，卡片按查询实时取数，支持刷新与移除；仪表盘配置持久化，重启页面后保持不变。
+- ER 图：MySQL/MariaDB、PostgreSQL、SQLite 与 SQL Server 连接可按当前数据库或 schema 生成实体关系图，展示主键、外键与表间连线；支持拖动表框、复制图片与导出 PNG，重复打开只刷新同一页签。
 - Redis 浏览：按 String、Hash、List、Set、ZSet、Stream 等类型分组，支持筛选、分页加载更多与单键条目查看。
 - 设置：安全模式、自动收藏 SQL、自动大写关键字、结果每页行数、Redis 扫描批量与值预览、ClickHouse 字符串预览、AI 可用连接与禁用表。
 
@@ -44,6 +47,7 @@ magpie plugin add /Users/wwenc/Documents/code/extensions/magpie-sqlens-page
 - 被接管的实例每 5 秒探测一次宿主服务；宿主退出后由它接管端口并启动 daemon，页面与 MCP 工具不中断。
 - 端口被陌生程序占用时不接管，继续按 2 秒间隔重试，待端口释放后自行绑定。
 - `/health` 只返回令牌的 SHA-256 前 16 位指纹，不暴露令牌本身。
+- 页面令牌失效后，页面停止日志轮询并将状态灯置为错误，提示从 magpie 侧栏重新打开；不会继续以 `401` 静默重试。
 
 ## 本地调试
 
@@ -60,8 +64,9 @@ npm run dev
 | 数据库连接 | `~/.config/sqlens/connections.json` |
 | 收藏的 SQL | `~/.config/sqlens/saved-queries/<connectionId>/<name>.sql` |
 | 插件设置 | `~/.config/magpie/sqlens-page/settings.json` |
+| 仪表盘 | `~/.config/magpie/sqlens-page/dashboards.json` |
 
-连接文件与收藏 SQL 均与 sqlens VS Code 扩展共用；页面只读取连接配置，凭据不会返回浏览器。Windows 下收藏目录为 `%APPDATA%\sqlens\saved-queries`。
+连接文件与收藏 SQL 均与 sqlens VS Code 扩展共用；页面只读取连接配置，凭据不会返回浏览器。仪表盘只保存查询语句与展示配置，不保存结果数据。Windows 下收藏目录为 `%APPDATA%\sqlens\saved-queries`。
 
 ## MCP 工具
 
@@ -122,7 +127,8 @@ npm run dev
 - SQLite 使用 `sql.js`（WASM），适合查询与小规模写入；超大文件不适合常驻内存。
 - 文件型连接（SQLite）不支持切换数据库。
 - MySQL 与 ClickHouse 没有独立 schema 层，`list_schemas` 返回空数组，表列表直接使用数据库名。
-- 暂未实现 ER 图与结果图表、仪表盘。
+- ER 图只绘制驱动返回的显式外键，未声明外键的关联不会自动推断；表数量较多时首次扫描耗时随表数增长。
+- `createTable` 仍使用旧页面弹窗，未迁移到 React 页签。
 - 整表导出支持 CSV、JSON 与 SQL；页面按整表读取后生成文件，超大表受浏览器内存限制。
 - 数据导入支持 CSV 与 JSON，按每批 100 行提交；单批上限 500 行。
 - 页面服务只监听 `127.0.0.1`；magpie 远程访问时需要端口转发或使用桌面窗口。

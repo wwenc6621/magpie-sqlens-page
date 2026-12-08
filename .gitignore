@@ -5,3 +5,4 @@ page/session.js
 daemon/logs/
 .env
 .shots/
+.playwright-cli/

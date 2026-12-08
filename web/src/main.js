@@ -5,38 +5,33 @@
  * 带令牌的 /api 访问本机 daemon，数据库凭据不会进入浏览器。
  */
 
-import { api, setToken, stream } from "./api.js";
+import { api, onUnauthorized, setToken, stream, UnauthorizedError } from "./api.js";
 import { applyTheme, listenTheme, readInitialTheme } from "./theme.js";
 import { createEditor } from "./editor.js";
+import {
+  clearResults as clearReactResults,
+  openDashboard as openReactDashboard,
+  showExecutionResult as showReactExecutionResult,
+  showErDiagram as showReactErDiagram,
+  showQueryPlan as showReactQueryPlan,
+  showQueryResult as showReactQueryResult,
+  showTableStructure as showReactTableStructure,
+} from "./panel-bridge.js";
 
 const $ = id => document.getElementById(id);
 
-const dom = {
-  rail: $("rail"),
-  railStack: $("railStack"),
-  railConnections: $("railConnections"),
-  railSaved: $("railSaved"),
-  railSchema: $("railSchema"),
-  railFilter: $("railFilter"),
-  globalDot: $("globalDot"),
-  globalStatus: $("globalStatus"),
-  railMeta: $("railMeta"),
-  editorHost: $("editorHost"),
-  editorTarget: $("editorTarget"),
-  editorDialect: $("editorDialect"),
-  cursorPos: $("cursorPos"),
-  limitSelect: $("limitSelect"),
-  btnRun: $("btnRun"),
-  btnCancel: $("btnCancel"),
-  consoleBody: $("consoleBody"),
-  consoleMeta: $("consoleMeta"),
-  tabResult: $("tabResult"),
-  tabHistory: $("tabHistory"),
-  tabLogs: $("tabLogs"),
-  toasts: $("toasts"),
-  modalScrim: $("modalScrim"),
-  modal: $("modal"),
-};
+/**
+ * 页面 DOM 引用。
+ *
+ * React 工作台先挂载外壳，旧逻辑随后启动，因此不能在模块加载时缓存节点。
+ * 这里使用惰性读取，既保留原有的 dom.xxx 调用方式，也避免启动顺序导致空引用。
+ */
+const dom = new Proxy({}, {
+  get(_target, key) {
+    if (typeof key !== "string") { return undefined; }
+    return $(key);
+  },
+});
 
 /* ── 图标与基础工具 ───────────────────────────────────────── */
 
@@ -71,6 +66,7 @@ const PATHS = {
   folder: '<path d="M3.5 6.2h5l1.5 1.8h6.5v7.3H3.5z"/>',
   link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>',
   key: '<circle cx="6.4" cy="13.6" r="3.1"/><path d="M8.6 11.4L16 4M12.8 7.2l2.2 2.2M14.9 5.1l2.2 2.2"/>',
+  share: '<circle cx="15" cy="4.5" r="2.2"/><circle cx="5" cy="10" r="2.2"/><circle cx="15" cy="15.5" r="2.2"/><path d="M7 9.1l6-3.4M7 10.9l6 3.4"/>',
 };
 
 /** 生成内联图标；filled 为 true 时使用填充。 */
@@ -161,6 +157,10 @@ const state = {
     sql: "",
     error: "",
     resultIndex: 0,
+    useReact: false,
+    reactInstanceId: "",
+    // 结果页签类型：dataGrid 为查询结果，execResult 为无结果集或失败。
+    reactKind: "",
   },
   resultView: {
     filter: "",
@@ -193,6 +193,7 @@ const state = {
 let editor;
 let draftTimer = 0;
 let logRetryTimer = 0;
+let sessionExpired = false;
 let savedDraft = "";
 let addedRowSeq = 0;
 let gridSaving = false;
@@ -210,8 +211,25 @@ function toast(message, kind = "") {
   setTimeout(() => item.remove(), 4200);
 }
 
+/**
+ * 显示常驻提示。
+ *
+ * 会话失效一类的问题无法通过重试恢复，提示需要一直保留到用户重新打开
+ * 页面；短提示会在 4.2 秒后消失，不适合承担这种告知职责。
+ */
+function persistentNotice(message, kind = "") {
+  dom.toasts.querySelectorAll(".toast.sticky").forEach(item => item.remove());
+  const item = document.createElement("div");
+  item.className = `toast sticky ${kind}`.trim();
+  item.textContent = message;
+  dom.toasts.appendChild(item);
+}
+
 /** 更新左下角状态灯与文字。 */
 function setStatus(mode, text) {
+  // 会话失效后，启动流程里的异步回调仍可能到达；状态灯保持失效提示，
+  // 避免用户看到“未连接”而误以为只是没选连接。
+  if (sessionExpired) { return; }
   dom.globalDot.dataset.state = mode;
   dom.globalStatus.textContent = text;
 }
@@ -584,6 +602,7 @@ function renderSchemaSection(conn) {
 
   const actions = `
     <button class="ibtn" type="button" data-action="create-table" title="新建表">${icon("plus")}</button>
+    <button class="ibtn" type="button" data-action="er-diagram" title="ER 图">${icon("share")}</button>
     <button class="ibtn" type="button" data-action="create-database" title="新建数据库">${icon("database")}</button>`;
   return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
 }
@@ -1813,62 +1832,72 @@ async function fetchTableStructure(schema, table) {
   return api(`/connections/${encodeURIComponent(conn.id)}/tables/structure?${query}`);
 }
 
-/** 打开表结构弹窗。 */
+/**
+ * 打开表结构页签。
+ *
+ * 结构数据由 React 面板在挂载后按实例 id 拉取，编辑列、索引与外键也
+ * 在该页签内完成；同一连接、schema 与表复用固定实例 id。
+ */
 async function openTableStructure(schema, table) {
-  const data = await fetchTableStructure(schema, table);
-  const columns = data.columns || [];
-  const indexes = data.indexes || [];
-  const foreignKeys = data.foreignKeys || [];
-  const columnRows = columns.map(column => `
-    <tr>
-      <td>${esc(column.name)}</td>
-      <td class="mono">${esc(column.type || "")}</td>
-      <td>${column.nullable === false ? "否" : "是"}</td>
-      <td>${column.isPrimaryKey ? "是" : ""}</td>
-      <td>${column.isAutoIncrement ? "是" : ""}</td>
-      <td class="mono">${esc(column.defaultValue === null || column.defaultValue === undefined ? "" : String(column.defaultValue))}</td>
-      <td>${esc(column.comment || "")}</td>
-    </tr>`).join("");
-  const indexRows = indexes.map(index => `
-    <tr>
-      <td>${esc(index.name)}</td>
-      <td class="mono">${esc((index.columns || []).join(", "))}</td>
-      <td>${index.unique ? "唯一" : ""}</td>
-      <td>${esc(index.type || "")}</td>
-    </tr>`).join("");
-  const foreignRows = foreignKeys.map(item => `
-    <tr>
-      <td>${esc(item.name)}</td>
-      <td class="mono">${esc((item.columns || []).join(", "))}</td>
-      <td class="mono">${esc([item.referencedSchema, item.referencedTable].filter(Boolean).join("."))}(${esc((item.referencedColumns || []).join(", "))})</td>
-      <td>${esc(item.onDelete || "")}</td>
-      <td>${esc(item.onUpdate || "")}</td>
-    </tr>`).join("");
-  dom.modal.classList.add("wide");
-  dom.modal.innerHTML = `
-    <div class="modal-head">${esc(table)} 结构
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
-    </div>
-    <div class="modal-body">
-      <div class="structure-title">列（${columns.length}）</div>
-      <table class="structure-table">
-        <thead><tr><th>名称</th><th>类型</th><th>可空</th><th>主键</th><th>自增</th><th>默认值</th><th>注释</th></tr></thead>
-        <tbody>${columnRows || '<tr><td colspan="7" class="muted">没有列信息</td></tr>'}</tbody>
-      </table>
-      <div class="structure-title">索引（${indexes.length}）</div>
-      <table class="structure-table">
-        <thead><tr><th>名称</th><th>列</th><th>唯一</th><th>类型</th></tr></thead>
-        <tbody>${indexRows || '<tr><td colspan="4" class="muted">没有索引</td></tr>'}</tbody>
-      </table>
-      <div class="structure-title">外键（${foreignKeys.length}）</div>
-      <table class="structure-table">
-        <thead><tr><th>名称</th><th>列</th><th>引用</th><th>删除规则</th><th>更新规则</th></tr></thead>
-        <tbody>${foreignRows || '<tr><td colspan="5" class="muted">没有外键</td></tr>'}</tbody>
-      </table>
-      <div class="structure-title">DDL</div>
-      <pre class="ddl-pre">${esc(data.ddl || "该驱动没有返回建表语句")}</pre>
-    </div>`;
-  dom.modalScrim.hidden = false;
+  let conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn.connected) {
+    try { await connectConnection(conn.id); conn = activeConnection(); }
+    catch (error) { toast(error.message || String(error), "err"); return; }
+  }
+  if (!conn) { return; }
+  const instanceId = `table-structure-${conn.id}-${schema || "default"}-${table}`;
+  state.query.useReact = true;
+  state.query.reactKind = "structureView";
+  showReactTableStructure({
+    instanceId,
+    connectionId: conn.id,
+    tableName: table,
+    schemaName: schema,
+    driverType: conn.type,
+  });
+  showReactConsole();
+  state.consoleTab = "result";
+  setConsoleTab("result");
+  dom.consoleMeta.textContent = `表结构 · ${table}`;
+  console.info("[sqlens] dispatch table structure", instanceId);
+}
+
+/**
+ * 打开 ER 图页签。
+ *
+ * 关系型连接按当前数据库或 schema 生成图；Redis、MongoDB 等非关系型
+ * 驱动没有外键概念，直接提示并停止，不建立空页签。
+ */
+async function openErDiagram() {
+  let conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!supportsRelationalTableAdmin(conn)) {
+    toast(`${conn.type} 连接不支持 ER 图，请选择关系型数据库`, "err");
+    return;
+  }
+  if (!conn.connected) {
+    try { await connectConnection(conn.id); conn = activeConnection(); }
+    catch (error) { toast(error.message || String(error), "err"); return; }
+  }
+  if (!conn) { return; }
+  // MySQL 的 schema 即数据库；PostgreSQL 与 SQL Server 使用当前展开的
+  // schema，未展开时按连接整体扫描，避免默认只看 public 或 dbo。
+  const scope = conn.type === "mysql" || conn.type === "mariadb"
+    ? (state.currentDatabase || conn.database || undefined)
+    : (state.schemaExpanded.size === 1 ? [...state.schemaExpanded][0] : undefined);
+  state.query.useReact = true;
+  state.query.reactKind = "erDiagram";
+  showReactErDiagram({
+    connectionId: conn.id,
+    schema: scope,
+    driverType: conn.type,
+  });
+  showReactConsole();
+  state.consoleTab = "result";
+  setConsoleTab("result");
+  dom.consoleMeta.textContent = scope ? `ER 图 · ${scope}` : "ER 图";
+  console.info("[sqlens] dispatch er diagram", conn.id, scope || "all");
 }
 
 /** 查看表 DDL。 */
@@ -2545,6 +2574,49 @@ function scheduleDraftSave() {
 /* ── 查询与结果 ───────────────────────────────────────────── */
 
 /**
+ * 判断当前结果是否适合交给 React 结果区渲染。
+ *
+ * 单结果集查询、执行结果、执行计划与表结构页签都走 React；多结果集
+ * 查询仍由旧结果视图处理，避免丢失结果集页签。
+ */
+function shouldUseReactResult() {
+  if (!state.query.useReact) { return false; }
+  // 图表、仪表盘与 ER 图页签由桥接层直接建立，不依赖旧查询结果。
+  if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram"].includes(state.query.reactKind)) { return true; }
+  const result = state.query.result;
+  return Boolean(
+    result?.columns?.length &&
+    !(result.resultSets?.length),
+  );
+}
+
+/** 显示 React 结果区，并隐藏旧结果视图。 */
+function showReactConsole() {
+  if (dom.reactResultsRoot) { dom.reactResultsRoot.hidden = false; }
+  if (dom.legacyConsole) { dom.legacyConsole.hidden = true; }
+}
+
+/** 显示旧结果视图，并隐藏 React 结果区。 */
+function showLegacyConsole() {
+  if (dom.reactResultsRoot) { dom.reactResultsRoot.hidden = true; }
+  if (dom.legacyConsole) { dom.legacyConsole.hidden = false; }
+}
+
+/**
+ * 从 SQL 生成结果页签标题。
+ *
+ * 取第一行有效语句并压缩空白，超长时截断，与源扩展的页签命名一致。
+ */
+function queryTabTitle(sql) {
+  const line = String(sql || "")
+    .split("\n")
+    .map(item => item.replace(/--[^\n]*/, "").trim())
+    .find(item => item.length > 0);
+  const text = (line || "Query").replace(/\s+/g, " ");
+  return text.length > 28 ? `${text.slice(0, 28)}…` : text;
+}
+
+/**
  * 运行编辑器或指定 SQL。
  *
  * options.keepEditor 为 true 时不把临时语句写回编辑器，供预览、执行计划和
@@ -2588,6 +2660,9 @@ async function runQuery(sqlOverride, options = {}) {
   state.query.result = null;
   state.query.sql = sql;
   state.query.resultIndex = 0;
+  state.query.useReact = false;
+  state.query.reactInstanceId = "";
+  state.query.reactKind = "";
   resetResultView();
   state.consoleTab = "result";
   state.query.controller = new AbortController();
@@ -2610,6 +2685,43 @@ async function runQuery(sqlOverride, options = {}) {
     });
     state.query.result = data.result;
     const result = data.result;
+    // 单结果集查询交给 React 数据网格；写语句与失败交给执行结果页签。
+    if (result?.columns?.length && !result.resultSets?.length) {
+      const instanceId = `query-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      state.query.useReact = true;
+      state.query.reactInstanceId = instanceId;
+      state.query.reactKind = "dataGrid";
+      showReactQueryResult({
+        instanceId,
+        connectionId: conn.id,
+        tabKind: "dataGrid",
+        tabTitle: queryTabTitle(sql),
+        activate: true,
+        data: result,
+        pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 1000,
+        hasMore: false,
+        querySql: sql,
+      });
+      console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0);
+    } else {
+      const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      state.query.useReact = true;
+      state.query.reactInstanceId = instanceId;
+      state.query.reactKind = "execResult";
+      showReactExecutionResult({
+        instanceId,
+        connectionId: conn.id,
+        sql,
+        tabTitle: queryTabTitle(sql),
+        data: {
+          affectedRows: result?.affectedRows ?? 0,
+          executionTime: result?.executionTime,
+          messages: result?.messages || [],
+        },
+      });
+      showReactConsole();
+      console.info("[sqlens] dispatch react execution result", instanceId, result?.affectedRows ?? 0);
+    }
     dom.consoleMeta.textContent = result.affectedRows
       ? `${fmtNumber(result.affectedRows)} 行受影响 · ${result.executionTime} ms`
       : `${fmtNumber(result.rows?.length || 0)} 行 · ${result.executionTime} ms${result.truncated ? " · 已截断" : ""}`;
@@ -2627,6 +2739,19 @@ async function runQuery(sqlOverride, options = {}) {
   } catch (error) {
     if (error?.name !== "AbortError") {
       state.query.error = error.message || String(error);
+      const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      state.query.useReact = true;
+      state.query.reactInstanceId = instanceId;
+      state.query.reactKind = "execResult";
+      showReactExecutionResult({
+        instanceId,
+        connectionId: conn.id,
+        sql,
+        tabTitle: queryTabTitle(sql),
+        data: { error: `查询失败：${state.query.error}` },
+      });
+      showReactConsole();
+      console.info("[sqlens] dispatch react query error", instanceId, state.query.error);
       dom.consoleMeta.textContent = "执行失败";
       setStatus("err", "查询失败");
       pushHistory({
@@ -2747,23 +2872,51 @@ function stripSqlTerminator(sql) {
 /**
  * 为当前编辑器 SQL 生成执行计划。
  *
- * 不同数据库的 EXPLAIN 语法差异较大，仅对已验证的驱动生成语句；
- * 其余类型给出明确提示，避免执行无效 SQL。
+ * 计划由 daemon 按驱动生成，页面只负责派发到 React 计划页签；同一连接
+ * 复用固定实例 id，再次点击会刷新同一个页签。
  */
 async function explainQuery() {
-  const conn = activeConnection();
+  let conn = activeConnection();
   if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn.connected) {
+    try { await connectConnection(conn.id); conn = activeConnection(); }
+    catch (error) { toast(error.message || String(error), "err"); return; }
+  }
+  if (!conn) { return; }
   const sql = stripSqlTerminator(editor.getValue());
   if (!sql) { toast("SQL 为空", "err"); return; }
-  const type = String(conn.type || "").toLowerCase();
-  let planSql = "";
-  if (type === "sqlite") { planSql = `EXPLAIN QUERY PLAN ${sql};`; }
-  else if (["mysql", "mariadb", "postgres", "postgresql", "duckdb"].includes(type)) { planSql = `EXPLAIN ${sql};`; }
-  else {
-    toast(`当前连接类型 ${conn.type} 暂不支持一键执行计划`, "err");
-    return;
+
+  dom.consoleMeta.textContent = "生成执行计划…";
+  setStatus("run", "生成执行计划");
+  try {
+    const response = await api("/explain", {
+      method: "POST",
+      body: { connectionId: conn.id, sql },
+    });
+    const instanceId = `query-plan-${conn.id}`;
+    state.query.useReact = true;
+    state.query.reactKind = "queryPlan";
+    showReactQueryPlan({
+      instanceId,
+      connectionId: conn.id,
+      sql,
+      driverType: response.driverType || conn.type,
+      plan: response.plan,
+      remount: true,
+    });
+    showReactConsole();
+    state.consoleTab = "result";
+    setConsoleTab("result");
+    dom.consoleMeta.textContent = "执行计划";
+    setStatus("ok", "计划已生成");
+    console.info("[sqlens] dispatch query plan", instanceId, response.driverType);
+  } catch (error) {
+    const message = error.message || String(error);
+    dom.consoleMeta.textContent = "计划失败";
+    setStatus("err", "计划失败");
+    toast(`生成执行计划失败：${message}`, "err");
+    console.error("[sqlens] explain failed", error);
   }
-  await runQuery(planSql, { keepEditor: true });
 }
 
 /** 返回全部结果集，主结果位于第一位。 */
@@ -3360,6 +3513,13 @@ function setConsoleTab(tab) {
     button.setAttribute("aria-selected", active ? "true" : "false");
   }
   $("btnClearConsole").title = tab === "logs" ? "清空日志" : tab === "history" ? "清空执行历史" : "清空结果";
+  // 结果页签按当前结果来源选择 React 或旧视图；历史与日志始终使用旧视图。
+  if (tab === "result" && shouldUseReactResult()) {
+    showReactConsole();
+  } else {
+    showLegacyConsole();
+  }
+  console.info("[sqlens] switch console tab", tab);
   renderConsole();
 }
 
@@ -3534,6 +3694,9 @@ function renderResultStatus(result, total) {
  * 分页状态，并把控制台切回结果页签。
  */
 function showResult(result, sql) {
+  state.query.useReact = false;
+  state.query.reactInstanceId = "";
+  state.query.reactKind = "";
   state.query.result = result;
   state.query.error = "";
   state.query.sql = sql || "";
@@ -3546,8 +3709,13 @@ function showResult(result, sql) {
 
 /** 渲染查询结果主视图。 */
 function renderResult() {
+  if (shouldUseReactResult()) {
+    showReactConsole();
+    return;
+  }
+  showLegacyConsole();
   if (state.query.error) {
-    dom.consoleBody.innerHTML = `
+    dom.legacyConsole.innerHTML = `
       <div class="result-view">
         ${renderSqlEcho()}
         <div class="result-error">
@@ -3559,7 +3727,7 @@ function renderResult() {
   }
   const result = state.query.result;
   if (!result) {
-    dom.consoleBody.innerHTML = `
+    dom.legacyConsole.innerHTML = `
       <div class="result-empty">
         ${icon("empty")}
         <b>${state.query.running ? "正在执行查询" : "还没有结果"}</b>
@@ -3609,7 +3777,7 @@ function renderResult() {
       </div>`
     : `<div class="result-toolbar">${tabs}<span class="pane-spacer"></span>${renderResultStatus(result, 0)}</div>`;
 
-  dom.consoleBody.innerHTML = `
+  dom.legacyConsole.innerHTML = `
     <div class="result-view">
       ${renderSqlEcho()}
       ${toolbar}
@@ -3875,7 +4043,9 @@ async function loadHistory() {
     if (legacy.length) {
       try { localStorage.removeItem(LEGACY_HISTORY_KEY); } catch { /* 存储不可用时忽略 */ }
     }
-  } catch {
+  } catch (error) {
+    // 令牌失效不是历史读取失败，继续回退本地记录会掩盖会话问题。
+    if (error instanceof UnauthorizedError) { throw error; }
     state.history = legacy.slice(0, 500);
   }
   if (state.consoleTab === "history") { renderHistory(); }
@@ -3912,8 +4082,9 @@ async function clearHistory() {
 
 /** 渲染执行历史列表。 */
 function renderHistory() {
+  showLegacyConsole();
   if (!state.history.length) {
-    dom.consoleBody.innerHTML = `
+    dom.legacyConsole.innerHTML = `
       <div class="logs-empty">
         ${icon("history")}
         <b>暂无执行历史</b>
@@ -3921,7 +4092,7 @@ function renderHistory() {
       </div>`;
     return;
   }
-  dom.consoleBody.innerHTML = `
+  dom.legacyConsole.innerHTML = `
     <div class="history-view">
       ${state.history.map(item => `
         <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="载入到编辑器">
@@ -3958,11 +4129,12 @@ function addLog(entry) {
 
 /** 渲染日志列表。 */
 function renderLogs() {
+  showLegacyConsole();
   if (!state.logs.length) {
-    dom.consoleBody.innerHTML = `<div class="logs-empty">${icon("empty")}<b>暂无日志</b><span>连接、查询与错误信息会显示在这里。</span></div>`;
+    dom.legacyConsole.innerHTML = `<div class="logs-empty">${icon("empty")}<b>暂无日志</b><span>连接、查询与错误信息会显示在这里。</span></div>`;
     return;
   }
-  dom.consoleBody.innerHTML = `
+  dom.legacyConsole.innerHTML = `
     <div class="logs-view">
       ${state.logs.map(entry => {
         const type = String(entry.type || "info").toLowerCase();
@@ -3978,7 +4150,25 @@ function renderLogs() {
     </div>`;
 }
 
-/** 建立日志流；断开后自动重连。 */
+/**
+ * 处理页面令牌失效。
+ *
+ * 宿主重启或令牌文件重建后，旧页面无法再访问接口；此时停止日志轮询
+ * 并提示用户从侧栏重新打开，避免每 3 秒一次的静默失败。
+ */
+function handleSessionExpired() {
+  if (sessionExpired) { return; }
+  sessionExpired = true;
+  clearTimeout(logRetryTimer);
+  state.logsController?.abort();
+  state.logsController = null;
+  // setStatus 在会话失效后会忽略后续写入，这里直接落到状态灯上。
+  dom.globalDot.dataset.state = "err";
+  dom.globalStatus.textContent = "会话已失效";
+  persistentNotice("页面令牌已失效，请从 magpie 侧栏重新打开 Sqlens", "err");
+}
+
+/** 建立日志流；断开后自动重连，令牌失效时不再重试。 */
 async function connectLogs() {
   clearTimeout(logRetryTimer);
   state.logsController?.abort();
@@ -3993,6 +4183,11 @@ async function connectLogs() {
     });
   } catch (error) {
     if (error?.name === "AbortError") { return; }
+    // 令牌失效无法通过重试恢复：记录状态并停止重连。
+    if (error instanceof UnauthorizedError) {
+      handleSessionExpired();
+      return;
+    }
   }
   logRetryTimer = setTimeout(() => { void connectLogs(); }, 3000);
 }
@@ -4353,11 +4548,105 @@ function insertCode(code) {
   toast("已插入编辑器");
 }
 
-/** 预览表数据。 */
+/**
+ * 预览表数据。
+ *
+ * 与源扩展一致，直接打开分页数据网格，并合并列元数据，使主键、自增、
+ * 类型与注释能够参与编辑、DDL 与筛选。查询结果页签使用独立实例 id，
+ * 表预览则按连接与表名复用，重复双击会刷新同一页签。
+ */
 async function previewTable(schema, table) {
-  const qualified = qualifiedTable(table, schema);
-  const limit = Number(dom.limitSelect.value) || 1000;
-  await runQuery(`SELECT * FROM ${qualified} LIMIT ${Math.min(limit, 200)};`, { keepEditor: true });
+  let conn = activeConnection();
+  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn.connected) {
+    try {
+      await connectConnection(conn.id);
+      conn = activeConnection();
+    } catch (error) {
+      toast(error.message || String(error), "err");
+      return;
+    }
+  }
+  if (!conn) { return; }
+
+  const pageSize = Number(state.settings?.defaultRowsPerPage)
+    || Number(dom.limitSelect.value)
+    || 1000;
+  state.selectedTable = { schema, table };
+  state.query.error = "";
+  state.query.sql = "";
+  state.query.resultIndex = 0;
+  dom.consoleMeta.textContent = "加载中…";
+  renderRail();
+
+  try {
+    const query = new URLSearchParams({ table });
+    if (schema) { query.set("schema", schema); }
+    const columnData = await api(`/connections/${encodeURIComponent(conn.id)}/columns?${query}`);
+    const columnInfos = (columnData.columns || []).map(item =>
+      typeof item === "string" ? { name: item, type: "" } : item);
+
+    const response = await api("/grid/page", {
+      method: "POST",
+      body: {
+        connectionId: conn.id,
+        table,
+        schema,
+        page: 0,
+        pageSize,
+        sortStates: [],
+        whereFilter: undefined,
+        columnFilters: [],
+        columns: columnInfos,
+      },
+    });
+
+    const infoMap = new Map(columnInfos.map(column => [column.name, column]));
+    const result = {
+      ...response.result,
+      columns: (response.result?.columns || []).map(column => {
+        const info = infoMap.get(column.name);
+        return info
+          ? { ...column, ...info, type: info.type || column.type, rawType: info.rawType || info.type || column.rawType }
+          : column;
+      }),
+    };
+
+    state.query.result = result;
+    state.query.sql = response.querySql || "";
+    state.query.error = "";
+    state.query.resultIndex = 0;
+    state.query.useReact = true;
+    state.query.reactKind = "dataGrid";
+    const instanceId = `table-${conn.id}-${schema || ""}-${table}`;
+    state.query.reactInstanceId = instanceId;
+    resetResultView();
+    state.consoleTab = "result";
+    showReactQueryResult({
+      instanceId,
+      connectionId: conn.id,
+      tableName: table,
+      schemaName: schema,
+      tabKind: "dataGrid",
+      tabTitle: table,
+      activate: true,
+      data: result,
+      pageSize,
+      hasMore: Boolean(response.hasMore),
+      querySql: response.querySql,
+    });
+    dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} 行`;
+    console.info("[sqlens] open table grid", schema, table, pageSize, response.hasMore);
+    setConsoleTab("result");
+  } catch (error) {
+    state.query.useReact = false;
+    state.query.reactInstanceId = "";
+    state.query.result = null;
+    state.query.error = error.message || String(error);
+    dom.consoleMeta.textContent = "加载失败";
+    setConsoleTab("result");
+    toast(state.query.error, "err");
+  }
 }
 
 /* ── 结果复制与导出 ───────────────────────────────────────── */
@@ -4674,6 +4963,7 @@ function wireRail() {
       return;
     }
     if (action === "create-table") { openCreateTable(); return; }
+    if (action === "er-diagram") { void openErDiagram(); return; }
     if (action === "create-database") { openCreateDatabase(); return; }
     if (action === "insert-table") { editor.insert(qualifiedTable(target.dataset.table, target.dataset.schema)); editor.focus(); return; }
     if (action === "preview-table") { void previewTable(target.dataset.schema, target.dataset.table); return; }
@@ -4711,6 +5001,40 @@ function wireWorkbench() {
   $("btnCancel").addEventListener("click", () => { void cancelQuery(); });
   $("btnFormat").addEventListener("click", () => { editor.format(); });
   $("btnSaveQuery").addEventListener("click", () => { saveCurrentQuery(); });
+  $("btnDashboard")?.addEventListener("click", () => { void openReactDashboard(); });
+
+  // React 结果面板通过自定义事件与旧外壳通信：提示统一走旧 toast，
+  // 结构变更后按 schema 重新拉取表列表，保证左栏与结果页签一致。
+  window.addEventListener("sqlens:toast", event => {
+    const detail = event.detail || {};
+    if (!detail.message) { return; }
+    toast(detail.message, detail.kind === "err" ? "err" : "ok");
+  });
+  // 图表与仪表盘由桥接层直接建立页签；收到事件后把结果区切到 React，
+  // 否则旧页面仍停留在旧结果视图，新页签不可见。
+  window.addEventListener("sqlens:show-results", event => {
+    const kind = event.detail?.kind || "";
+    state.query.useReact = true;
+    state.query.reactKind = ["dashboard", "erDiagram"].includes(kind) ? kind : "chart";
+    state.consoleTab = "result";
+    showReactConsole();
+    setConsoleTab("result");
+    console.info("[sqlens] show react results", kind);
+  });
+  window.addEventListener("sqlens:schema-changed", event => {
+    const detail = event.detail || {};
+    const conn = activeConnection();
+    if (!conn || (detail.connectionId && detail.connectionId !== conn.id)) { return; }
+    const schema = detail.schemaName || state.currentDatabase || "";
+    state.tables.delete(schema);
+    state.columns.clear();
+    renderRail();
+    if (schema) {
+      void loadTables(schema).catch(error => toast(error.message || String(error), "err"));
+    }
+    console.info("[sqlens] refresh schema after structure change", schema);
+  });
+
   dom.limitSelect.addEventListener("change", () => { /* 行数上限在下次执行时生效 */ });
   $("btnClearConsole").addEventListener("click", () => {
     if (state.consoleTab === "logs") {
@@ -4721,10 +5045,15 @@ function wireWorkbench() {
       void clearHistory().catch(error => toast(error.message, "err"));
       return;
     }
+    clearReactResults();
     state.query.result = null;
     state.query.error = "";
     state.query.sql = "";
+    state.query.useReact = false;
+    state.query.reactInstanceId = "";
+    state.query.reactKind = "";
     dom.consoleMeta.textContent = "";
+    showLegacyConsole();
     renderResult();
   });
   dom.tabResult.addEventListener("click", () => { setConsoleTab("result"); });
@@ -5101,6 +5430,7 @@ async function boot() {
     return;
   }
   setToken(initial.token);
+  onUnauthorized(handleSessionExpired);
   if (!initial.theme) {
     applyTheme({ dark: window.matchMedia?.("(prefers-color-scheme: dark)").matches, tokens: initial.tokens });
   }
@@ -5108,16 +5438,22 @@ async function boot() {
     applyTheme({ dark: theme.dark, tokens: theme.tokens });
   });
 
+  // 页面外壳由 index.html 内联渲染，编辑器容器在脚本执行时已经存在；
+  // 仍需等待一次 DOM 就绪，保证后续查询能取到全部节点。
+  await waitForWorkbench();
   initEditor();
   wireRail();
   wireTableMenu();
   wireWorkbench();
   wireModal();
   wireSplitters();
-  await loadHistory();
+  // 历史读取失败不应阻断启动；令牌失效已由 handleSessionExpired 统一处置。
+  await loadHistory().catch(() => undefined);
+  if (sessionExpired) { return; }
 
   setStatus("run", "加载中");
   const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);
+  if (sessionExpired) { return; }
   for (const result of results) {
     if (result.status === "rejected") { toast(result.reason?.message || String(result.reason), "err"); }
   }
@@ -5125,6 +5461,7 @@ async function boot() {
   // daemon 可能保留了已打开的连接，刷新页面后需要补载数据库结构。
   if (!state.schemas.length && activeConnection()?.connected) {
     await loadDatabaseContext().catch(error => toast(error.message, "err"));
+    if (sessionExpired) { return; }
   }
 
   if (state.settings === null) {
@@ -5133,6 +5470,19 @@ async function boot() {
   void connectLogs();
   updateContext();
   renderConsole();
+}
+
+/**
+ * 等待页面外壳可用的时机。
+ *
+ * 页面外壳由 index.html 内联渲染，不存在 React 工作台 ready 事件。
+ * 文档仍在加载时等待 DOMContentLoaded，否则立即返回，避免启动流程挂起。
+ */
+function waitForWorkbench() {
+  if (document.readyState !== "loading") { return Promise.resolve(); }
+  return new Promise(resolve => {
+    document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
+  });
 }
 
 void boot();

@@ -1,6 +1,13 @@
 (() => {
   // web/src/api.js
   var pageToken = "";
+  var unauthorizedHandler = null;
+  var UnauthorizedError = class extends Error {
+    constructor() {
+      super("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens");
+      this.name = "UnauthorizedError";
+    }
+  };
   function apiBase() {
     const path = location.pathname;
     const index = path.lastIndexOf("/app/");
@@ -8,6 +15,17 @@
   }
   function setToken(token) {
     pageToken = String(token || "");
+  }
+  function onUnauthorized(handler) {
+    unauthorizedHandler = handler;
+  }
+  function rejectUnauthorized() {
+    try {
+      unauthorizedHandler?.();
+    } catch (error) {
+      console.error("[sqlens] \u4EE4\u724C\u5931\u6548\u56DE\u8C03\u6267\u884C\u5931\u8D25", error);
+    }
+    throw new UnauthorizedError();
   }
   function authHeaders(extra) {
     return {
@@ -41,6 +59,9 @@
       body,
       signal: options.signal
     });
+    if (response.status === 401) {
+      rejectUnauthorized();
+    }
     if (!response.ok) {
       throw await toError(response);
     }
@@ -67,6 +88,9 @@
       body,
       signal: options.signal
     });
+    if (response.status === 401) {
+      rejectUnauthorized();
+    }
     if (!response.ok) {
       throw await toError(response);
     }
@@ -8234,11 +8258,11 @@
         this.runHandlers(event.type, event);
     }
     runHandlers(type, event) {
-      let handlers2 = this.handlers[type];
-      if (handlers2) {
-        for (let observer of handlers2.observers)
+      let handlers3 = this.handlers[type];
+      if (handlers3) {
+        for (let observer of handlers3.observers)
           observer(this.view, event);
-        for (let handler of handlers2.handlers) {
+        for (let handler of handlers3.handlers) {
           if (event.defaultPrevented)
             break;
           if (handler(this.view, event)) {
@@ -8249,10 +8273,10 @@
       }
     }
     ensureHandlers(plugins) {
-      let handlers2 = computeHandlers(plugins), prev = this.handlers, dom2 = this.view.contentDOM;
-      for (let type in handlers2)
+      let handlers3 = computeHandlers(plugins), prev = this.handlers, dom2 = this.view.contentDOM;
+      for (let type in handlers3)
         if (type != "scroll") {
-          let passive = !handlers2[type].handlers.length;
+          let passive = !handlers3[type].handlers.length;
           let exists = prev[type];
           if (exists && passive != !exists.handlers.length) {
             dom2.removeEventListener(type, this.handleEvent);
@@ -8262,9 +8286,9 @@
             dom2.addEventListener(type, this.handleEvent, { passive });
         }
       for (let type in prev)
-        if (type != "scroll" && !handlers2[type])
+        if (type != "scroll" && !handlers3[type])
           dom2.removeEventListener(type, this.handleEvent);
-      this.handlers = handlers2;
+      this.handlers = handlers3;
     }
     keydown(event) {
       this.lastKeyCode = event.keyCode;
@@ -8374,10 +8398,10 @@
       return result[type] || (result[type] = { observers: [], handlers: [] });
     }
     for (let plugin of plugins) {
-      let spec = plugin.spec, handlers2 = spec && spec.plugin.domEventHandlers, observers2 = spec && spec.plugin.domEventObservers;
-      if (handlers2)
-        for (let type in handlers2) {
-          let f = handlers2[type];
+      let spec = plugin.spec, handlers3 = spec && spec.plugin.domEventHandlers, observers2 = spec && spec.plugin.domEventObservers;
+      if (handlers3)
+        for (let type in handlers3) {
+          let f = handlers3[type];
           if (f)
             record(type).handlers.push(bindHandler(plugin.value, f));
         }
@@ -12216,8 +12240,8 @@
     editor's [scroll element](https://codemirror.net/6/docs/ref/#view.EditorView.scrollDOM) or one of
     its parent nodes is scrolled.
     */
-    static domEventHandlers(handlers2) {
-      return ViewPlugin.define(() => ({}), { eventHandlers: handlers2 });
+    static domEventHandlers(handlers3) {
+      return ViewPlugin.define(() => ({}), { eventHandlers: handlers3 });
     }
     /**
     Create an extension that registers DOM event observers. Contrary
@@ -14445,7 +14469,7 @@
       }
       let lineClasses = RangeSet.iter(this.view.state.facet(gutterLineClass), this.view.viewport.from);
       let classSet = [];
-      let contexts = this.gutters.map((gutter2) => new UpdateContext(gutter2, this.view.viewport, -this.view.documentPadding.top));
+      let contexts2 = this.gutters.map((gutter2) => new UpdateContext(gutter2, this.view.viewport, -this.view.documentPadding.top));
       for (let line of this.view.viewportLineBlocks) {
         if (classSet.length)
           classSet = [];
@@ -14454,24 +14478,24 @@
           for (let b of line.type) {
             if (b.type == BlockType.Text && first) {
               advanceCursor(lineClasses, classSet, b.from);
-              for (let cx of contexts)
+              for (let cx of contexts2)
                 cx.line(this.view, b, classSet);
               first = false;
             } else if (b.widget) {
-              for (let cx of contexts)
+              for (let cx of contexts2)
                 cx.widget(this.view, b);
             }
           }
         } else if (line.type == BlockType.Text) {
           advanceCursor(lineClasses, classSet, line.from);
-          for (let cx of contexts)
+          for (let cx of contexts2)
             cx.line(this.view, line, classSet);
         } else if (line.widget) {
-          for (let cx of contexts)
+          for (let cx of contexts2)
             cx.widget(this.view, line);
         }
       }
-      for (let cx of contexts)
+      for (let cx of contexts2)
         cx.finish();
       if (detach) {
         this.view.scrollDOM.insertBefore(this.dom, after);
@@ -26095,34 +26119,1119 @@ ${match.trim().toUpperCase()} `);
     return ranges;
   }
 
+  // web/src/panel-bridge.js
+  var DEFAULT_PAGE_SIZE = 1e3;
+  var CHART_MAX_ROWS = 500;
+  var TABLE_ROW_CAP = 100;
+  var contexts = /* @__PURE__ */ new Map();
+  var handlers2 = /* @__PURE__ */ new Set();
+  var lastResultMessage = null;
+  var chartConfigs = /* @__PURE__ */ new Map();
+  var currentDashboardId = "";
+  var DASHBOARD_INSTANCE_ID = "dashboard";
+  function locale() {
+    return currentLocale();
+  }
+  function pageParams() {
+    return new URLSearchParams(location.hash.replace(/^#/, ""));
+  }
+  function currentLocale() {
+    return (pageParams().get("lang") || "zh").toLowerCase().startsWith("zh") ? "zh" : "en";
+  }
+  function titleFor(message, context) {
+    if (message.tabTitle) {
+      return String(message.tabTitle);
+    }
+    if (context?.tableName) {
+      return context.schemaName ? `${context.schemaName}.${context.tableName}` : context.tableName;
+    }
+    return currentLocale() === "zh" ? "\u67E5\u8BE2\u7ED3\u679C" : "Query Result";
+  }
+  function sqlTitle(sql2) {
+    const line = String(sql2 || "").split("\n").map((item) => item.replace(/--[^\n]*/, "").trim()).find((item) => item.length > 0);
+    const text = (line || (locale() === "zh" ? "\u67E5\u8BE2" : "Query")).replace(/\s+/g, " ");
+    return text.length > 28 ? `${text.slice(0, 28)}\u2026` : text;
+  }
+  function structureTitle(table) {
+    return locale() === "zh" ? `\u8868\u7ED3\u6784 \xB7 ${table}` : `Structure: ${table}`;
+  }
+  function chartTitle(context) {
+    if (!context?.tableName) {
+      return locale() === "zh" ? "\u56FE\u8868" : "Chart";
+    }
+    return locale() === "zh" ? `\u56FE\u8868 \xB7 ${context.tableName}` : `Chart \xB7 ${context.tableName}`;
+  }
+  function dashboardTitle() {
+    return locale() === "zh" ? "\u4EEA\u8868\u76D8" : "Dashboard";
+  }
+  function erDiagramTitle(schema) {
+    if (locale() !== "zh") {
+      return schema ? `ER Diagram: ${schema}` : "ER Diagram";
+    }
+    return schema ? `ER \u56FE \xB7 ${schema}` : "ER \u56FE";
+  }
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    })[ch]);
+  }
+  function notify(message, kind = "ok") {
+    window.dispatchEvent(new CustomEvent("sqlens:toast", { detail: { message, kind } }));
+  }
+  function notifySchemaChanged(connectionId, schemaName) {
+    window.dispatchEvent(new CustomEvent("sqlens:schema-changed", {
+      detail: { connectionId, schemaName }
+    }));
+  }
+  function showResults(kind) {
+    window.dispatchEvent(new CustomEvent("sqlens:show-results", { detail: { kind } }));
+  }
+  function errorText(error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  function emit(message) {
+    for (const handler of handlers2) {
+      try {
+        handler(message);
+      } catch (error) {
+        console.error("[panel-bridge] subscriber failed", error);
+      }
+    }
+  }
+  function contextOf(instanceId) {
+    return contexts.get(instanceId) || {};
+  }
+  function remember(instanceId, patch) {
+    if (!instanceId) {
+      return contextOf(instanceId);
+    }
+    const next = { ...contextOf(instanceId), ...patch };
+    contexts.set(instanceId, next);
+    return next;
+  }
+  function resultMessage(instanceId, result, context, extra = {}) {
+    return {
+      type: "queryResult",
+      instanceId,
+      tabKind: extra.tabKind || "dataGrid",
+      tabTitle: titleFor(extra, context),
+      activate: extra.activate !== false,
+      data: result,
+      tableName: context.tableName,
+      schemaName: context.schemaName,
+      pageSize: context.pageSize || DEFAULT_PAGE_SIZE,
+      hasMore: Boolean(context.hasMore),
+      querySql: context.querySql,
+      loadingRows: Boolean(extra.loadingRows)
+    };
+  }
+  function cacheResult(message) {
+    lastResultMessage = message;
+    if (message.instanceId) {
+      remember(message.instanceId, {
+        kind: "dataGrid",
+        lastResult: message.data,
+        lastMessage: message
+      });
+    }
+    emit(message);
+  }
+  function showQueryResult(payload) {
+    const instanceId = payload.instanceId;
+    const context = remember(instanceId, {
+      connectionId: payload.connectionId,
+      tableName: payload.tableName,
+      schemaName: payload.schemaName,
+      tabTitle: payload.tabTitle,
+      querySql: payload.querySql,
+      columns: payload.data?.columns || [],
+      pageSize: payload.pageSize || DEFAULT_PAGE_SIZE,
+      hasMore: Boolean(payload.hasMore)
+    });
+    const message = resultMessage(instanceId, payload.data, context, payload);
+    cacheResult(message);
+  }
+  function showExecutionResult(payload) {
+    const sql2 = String(payload.sql ?? payload.querySql ?? "");
+    const data = {
+      sql: sql2,
+      affectedRows: payload.data?.affectedRows ?? payload.affectedRows ?? 0,
+      executionTime: payload.data?.executionTime ?? payload.executionTime,
+      messages: payload.data?.messages ?? payload.messages ?? [],
+      ...payload.data?.error ? { error: payload.data.error } : {}
+    };
+    const failed = typeof data.error === "string" && data.error.length > 0;
+    const instanceId = payload.instanceId || `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+    const message = {
+      type: "execResult",
+      instanceId,
+      tabKind: "execResult",
+      tabTitle: payload.tabTitle || sqlTitle(sql2),
+      icon: failed ? "close" : "checkCircle",
+      activate: payload.activate !== false,
+      querySql: sql2,
+      data
+    };
+    remember(instanceId, {
+      kind: "execResult",
+      connectionId: payload.connectionId,
+      lastMessage: message
+    });
+    emit(message);
+  }
+  function showQueryPlan(payload) {
+    const instanceId = payload.instanceId || `query-plan-${payload.connectionId || "default"}`;
+    const base2 = {
+      type: "planData",
+      instanceId,
+      tabKind: "queryPlan",
+      tabTitle: payload.tabTitle || (locale() === "zh" ? "\u6267\u884C\u8BA1\u5212" : "Query Plan"),
+      activate: payload.activate !== false,
+      querySql: payload.sql,
+      data: {
+        sql: payload.sql,
+        driverType: payload.driverType,
+        plan: payload.plan
+      }
+    };
+    remember(instanceId, {
+      kind: "queryPlan",
+      connectionId: payload.connectionId,
+      lastMessage: base2
+    });
+    emit(payload.remount === false ? base2 : { ...base2, remount: true });
+  }
+  function showTableStructure(payload) {
+    const instanceId = payload.instanceId || `table-structure-${payload.connectionId}-${payload.schemaName || "default"}-${payload.tableName}`;
+    const context = remember(instanceId, {
+      kind: "structureView",
+      connectionId: payload.connectionId,
+      tableName: payload.tableName,
+      schemaName: payload.schemaName,
+      driverType: payload.driverType,
+      tabTitle: payload.tabTitle || structureTitle(payload.tableName),
+      lastMessage: null
+    });
+    emit({
+      type: "structureData",
+      instanceId,
+      tabKind: "structureView",
+      tabTitle: context.tabTitle,
+      activate: payload.activate !== false,
+      data: null
+    });
+  }
+  function showErDiagram(payload) {
+    const instanceId = payload.instanceId || `er-diagram-${payload.connectionId}-${payload.schema || "all"}`;
+    const context = remember(instanceId, {
+      kind: "erDiagram",
+      connectionId: payload.connectionId,
+      schemaName: payload.schema,
+      driverType: payload.driverType,
+      tabTitle: payload.tabTitle || erDiagramTitle(payload.schema),
+      lastMessage: null
+    });
+    emit({
+      type: "reloadERDiagram",
+      instanceId,
+      tabKind: "erDiagram",
+      tabTitle: context.tabTitle,
+      activate: payload.activate !== false
+    });
+    showResults("erDiagram");
+    console.info("[panel-bridge] open er diagram tab", instanceId);
+  }
+  async function loadErDiagram(instanceId) {
+    const context = contextOf(instanceId);
+    if (!context.connectionId) {
+      return;
+    }
+    const query = new URLSearchParams();
+    if (context.schemaName) {
+      query.set("schema", context.schemaName);
+    }
+    const suffix = query.toString() ? `?${query}` : "";
+    try {
+      const response = await api(
+        `/connections/${encodeURIComponent(context.connectionId)}/er-diagram${suffix}`
+      );
+      emit({
+        type: "erDiagramData",
+        instanceId,
+        data: response.tables || []
+      });
+      console.info("[panel-bridge] er diagram loaded", instanceId, (response.tables || []).length);
+    } catch (error) {
+      console.error("[panel-bridge] load er diagram failed", error);
+      emit({
+        type: "error",
+        instanceId,
+        data: { message: `\u52A0\u8F7D ER \u56FE\u5931\u8D25\uFF1A${errorText(error)}` }
+      });
+    }
+  }
+  function chartMessage(instanceId, context, options = {}) {
+    const rows = Array.isArray(context.rows) ? context.rows : [];
+    return {
+      type: "chartData",
+      instanceId,
+      tabKind: "chart",
+      tabTitle: options.tabTitle || context.tabTitle || chartTitle(context),
+      activate: options.activate !== false,
+      data: {
+        columns: context.columns || [],
+        rows: rows.slice(0, CHART_MAX_ROWS),
+        tableName: context.tableName,
+        querySql: context.querySql
+      }
+    };
+  }
+  function visualizeResult(message) {
+    const sourceId = message.instanceId;
+    const source = contextOf(sourceId);
+    const result = source.lastResult || {};
+    const columns = Array.isArray(result.columns) && result.columns.length ? result.columns : source.columns || [];
+    const rows = Array.isArray(result.rows) ? result.rows : [];
+    if (!columns.length || rows.length === 0) {
+      notify(locale() === "zh" ? "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u53EF\u89C6\u5316\u7684\u6570\u636E" : "Nothing to visualize here.", "err");
+      return;
+    }
+    const chartId = `chart-${sourceId}`;
+    const context = remember(chartId, {
+      kind: "chart",
+      sourceInstanceId: sourceId,
+      connectionId: source.connectionId,
+      tableName: source.tableName,
+      schemaName: source.schemaName,
+      querySql: source.querySql,
+      columns,
+      rows,
+      tabTitle: chartTitle(source)
+    });
+    emit({ ...chartMessage(chartId, context), remount: true });
+    showResults("chart");
+    console.info("[panel-bridge] open chart tab", chartId, rows.length);
+  }
+  function rememberChartConfig(message) {
+    if (!message.instanceId) {
+      return;
+    }
+    chartConfigs.set(message.instanceId, message.data?.config || null);
+  }
+  async function loadStructure(instanceId, options = {}) {
+    const context = contextOf(instanceId);
+    if (!context.connectionId || !context.tableName) {
+      return;
+    }
+    const query = new URLSearchParams({ table: context.tableName });
+    if (context.schemaName) {
+      query.set("schema", context.schemaName);
+    }
+    try {
+      const [structure, tables] = await Promise.all([
+        api(`/connections/${encodeURIComponent(context.connectionId)}/tables/structure?${query}`),
+        (async () => {
+          const listQuery = new URLSearchParams();
+          if (context.schemaName) {
+            listQuery.set("schema", context.schemaName);
+          }
+          const response = await api(`/connections/${encodeURIComponent(context.connectionId)}/tables?${listQuery}`);
+          return response.tables || [];
+        })().catch(() => [])
+      ]);
+      const tableComment = tables.find((item) => item.name === context.tableName)?.comment || "";
+      const message = {
+        type: "structureData",
+        instanceId,
+        tabKind: "structureView",
+        tabTitle: options.tabTitle || context.tabTitle,
+        activate: options.activate === true,
+        data: {
+          tableName: context.tableName,
+          schemaName: context.schemaName,
+          tableComment,
+          columns: structure.columns || [],
+          indexes: structure.indexes || [],
+          foreignKeys: structure.foreignKeys || [],
+          ddl: structure.ddl || ""
+        }
+      };
+      remember(instanceId, { lastMessage: message, tabTitle: message.tabTitle });
+      emit(message);
+    } catch (error) {
+      console.error("[panel-bridge] load structure failed", error);
+      notify(`\u8BFB\u53D6\u8868\u7ED3\u6784\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      emit({
+        type: "structureData",
+        instanceId,
+        data: {
+          tableName: context.tableName,
+          schemaName: context.schemaName,
+          columns: [],
+          indexes: [],
+          foreignKeys: [],
+          ddl: ""
+        }
+      });
+    }
+  }
+  async function executeDdl(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    const sql2 = String(message.data?.sql || "");
+    const renameTo = message.data?.renameTo;
+    if (!context.connectionId) {
+      notify("\u5F53\u524D\u9875\u7B7E\u7F3A\u5C11\u8FDE\u63A5\u4FE1\u606F", "err");
+      return;
+    }
+    try {
+      await api(`/connections/${encodeURIComponent(context.connectionId)}/execute`, {
+        method: "POST",
+        body: { sql: sql2 }
+      });
+      if (renameTo) {
+        remember(instanceId, {
+          tableName: renameTo,
+          tabTitle: structureTitle(renameTo)
+        });
+      }
+      notify(locale() === "zh" ? "\u7ED3\u6784\u5DF2\u66F4\u65B0" : "Structure updated", "ok");
+      await loadStructure(instanceId, { tabTitle: contextOf(instanceId).tabTitle });
+      notifySchemaChanged(context.connectionId, context.schemaName);
+    } catch (error) {
+      notify(`\u7ED3\u6784\u53D8\u66F4\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+    }
+  }
+  async function listDashboards() {
+    const data = await api("/dashboards");
+    return Array.isArray(data?.dashboards) ? data.dashboards : [];
+  }
+  async function currentDashboard() {
+    const list = await listDashboards();
+    return list.find((item) => item.id === currentDashboardId) || list[0] || null;
+  }
+  async function openDashboard() {
+    const existing = contextOf(DASHBOARD_INSTANCE_ID).kind === "dashboard";
+    remember(DASHBOARD_INSTANCE_ID, {
+      kind: "dashboard",
+      tabTitle: dashboardTitle()
+    });
+    if (existing) {
+      await refreshDashboard({ activate: true });
+    } else {
+      emit({
+        type: "dashboardData",
+        instanceId: DASHBOARD_INSTANCE_ID,
+        tabKind: "dashboard",
+        tabTitle: dashboardTitle(),
+        activate: true,
+        remount: true,
+        data: { dashboard: null, results: {} }
+      });
+    }
+    console.info("[panel-bridge] open dashboard tab", existing ? "activate" : "create");
+    showResults("dashboard");
+  }
+  async function refreshDashboard(options = {}) {
+    try {
+      let dashboard = await currentDashboard();
+      if (!dashboard) {
+        const created = await api("/dashboards", {
+          method: "POST",
+          body: { name: dashboardTitle() }
+        });
+        dashboard = created?.dashboard || null;
+        if (dashboard) {
+          currentDashboardId = dashboard.id;
+        }
+      }
+      if (!dashboard) {
+        emit({
+          type: "dashboardData",
+          instanceId: DASHBOARD_INSTANCE_ID,
+          data: { dashboard: null, results: {} }
+        });
+        return;
+      }
+      const results = {};
+      for (const widget of dashboard.widgets || []) {
+        const maxRows = widget.kind === "table" ? TABLE_ROW_CAP : CHART_MAX_ROWS;
+        try {
+          const response = await api("/query", {
+            method: "POST",
+            body: { connectionId: widget.connectionId, sql: widget.sql, maxRows }
+          });
+          results[widget.id] = {
+            columns: response.result?.columns || [],
+            rows: response.result?.rows || []
+          };
+        } catch (error) {
+          console.error("[panel-bridge] dashboard widget failed", widget.id, error);
+          results[widget.id] = { columns: [], rows: [], error: errorText(error) };
+        }
+      }
+      emit({
+        type: "dashboardData",
+        instanceId: DASHBOARD_INSTANCE_ID,
+        tabKind: "dashboard",
+        tabTitle: dashboardTitle(),
+        activate: options.activate === true,
+        data: { dashboard, results }
+      });
+      console.info("[panel-bridge] refresh dashboard", dashboard.id, Object.keys(results).length);
+    } catch (error) {
+      console.error("[panel-bridge] refresh dashboard failed", error);
+      notify(`\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+    }
+  }
+  async function removeDashboardWidget(message) {
+    const widgetId = message.widgetId || message.data?.widgetId;
+    try {
+      const dashboard = await currentDashboard();
+      if (dashboard && widgetId) {
+        await api(`/dashboards/${encodeURIComponent(dashboard.id)}/widgets/${encodeURIComponent(widgetId)}`, {
+          method: "DELETE"
+        });
+        console.info("[panel-bridge] remove dashboard widget", dashboard.id, widgetId);
+      }
+      await refreshDashboard();
+    } catch (error) {
+      console.error("[panel-bridge] remove dashboard widget failed", error);
+      notify(`\u5220\u9664\u5361\u7247\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+    }
+  }
+  function dashboardSource(instanceId) {
+    const context = contextOf(instanceId);
+    if (context.kind === "chart") {
+      const config2 = chartConfigs.get(instanceId);
+      return {
+        connectionId: context.connectionId,
+        sql: context.querySql,
+        tableName: context.tableName,
+        chartConfig: config2 || null
+      };
+    }
+    return {
+      connectionId: context.connectionId,
+      sql: context.querySql,
+      tableName: context.tableName,
+      chartConfig: null
+    };
+  }
+  function closeBridgeModal() {
+    const scrim = document.getElementById("modalScrim");
+    const modal = document.getElementById("modal");
+    if (scrim) {
+      scrim.hidden = true;
+    }
+    if (modal) {
+      modal.innerHTML = "";
+    }
+  }
+  async function appendDashboardWidget(dashboardId, source) {
+    const config2 = source.chartConfig;
+    const body = {
+      title: source.tableName || (config2 ? locale() === "zh" ? "\u56FE\u8868" : "Chart" : locale() === "zh" ? "\u67E5\u8BE2" : "Query"),
+      connectionId: source.connectionId,
+      sql: source.sql,
+      kind: config2?.kind || "table",
+      x: config2?.x,
+      y: config2?.y
+    };
+    const response = await api(`/dashboards/${encodeURIComponent(dashboardId)}/widgets`, {
+      method: "POST",
+      body
+    });
+    currentDashboardId = dashboardId;
+    closeBridgeModal();
+    notify(locale() === "zh" ? "\u5DF2\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8" : "Added to dashboard", "ok");
+    console.info("[panel-bridge] add dashboard widget", dashboardId, body.title);
+    if (response?.dashboard?.id) {
+      currentDashboardId = response.dashboard.id;
+    }
+    await openDashboard();
+  }
+  var CLOSE_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>';
+  async function addToDashboard(message) {
+    const source = dashboardSource(message.instanceId);
+    if (!source.sql || !source.connectionId) {
+      notify(locale() === "zh" ? "\u5F53\u524D\u9875\u7B7E\u6CA1\u6709\u53EF\u6DFB\u52A0\u7684\u67E5\u8BE2" : "Nothing to add to a dashboard from this tab.", "err");
+      return;
+    }
+    let dashboards = [];
+    try {
+      dashboards = await listDashboards();
+    } catch (error) {
+      notify(`\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      return;
+    }
+    const scrim = document.getElementById("modalScrim");
+    const modal = document.getElementById("modal");
+    if (!scrim || !modal) {
+      notify(locale() === "zh" ? "\u9875\u9762\u5F39\u5C42\u4E0D\u53EF\u7528" : "Modal is unavailable", "err");
+      return;
+    }
+    const renderChoices = () => {
+      modal.innerHTML = `
+      <div class="modal-head">${escapeHtml(locale() === "zh" ? "\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8" : "Add to Dashboard")}
+        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${CLOSE_ICON}</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">${escapeHtml(locale() === "zh" ? "\u9009\u62E9\u5DF2\u6709\u4EEA\u8868\u76D8\uFF0C\u6216\u65B0\u5EFA\u4E00\u4E2A\u3002" : "Choose an existing dashboard or create a new one.")}</p>
+        <div class="dash-pick-list">
+          ${dashboards.map((item) => `
+            <button class="btn ghost dash-pick" type="button" data-dashboard="${escapeHtml(item.id)}">
+              <span>${escapeHtml(item.name)}</span>
+              <span class="dash-pick-count">${(item.widgets || []).length}</span>
+            </button>`).join("")}
+          <button class="btn ghost dash-pick" type="button" data-new="1">
+            <span>${escapeHtml(locale() === "zh" ? "\u65B0\u5EFA\u4EEA\u8868\u76D8\u2026" : "New Dashboard\u2026")}</span>
+          </button>
+        </div>
+      </div>`;
+      modal.querySelectorAll("[data-dashboard]").forEach((button) => {
+        button.addEventListener("click", () => {
+          void appendDashboardWidget(button.dataset.dashboard, source).catch((error) => {
+            console.error("[panel-bridge] add dashboard widget failed", error);
+            notify(`\u6DFB\u52A0\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+          });
+        });
+      });
+      modal.querySelector("[data-new]")?.addEventListener("click", renderCreateForm);
+    };
+    const renderCreateForm = () => {
+      modal.innerHTML = `
+      <div class="modal-head">${escapeHtml(locale() === "zh" ? "\u65B0\u5EFA\u4EEA\u8868\u76D8" : "New Dashboard")}
+        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${CLOSE_ICON}</button>
+      </div>
+      <div class="modal-body">
+        <label class="prompt-field">
+          <span class="field-label">${escapeHtml(locale() === "zh" ? "\u540D\u79F0" : "Name")}</span>
+          <input class="text-input" id="dashboardName" type="text" value="${escapeHtml(dashboardTitle())}" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-back>${escapeHtml(locale() === "zh" ? "\u8FD4\u56DE" : "Back")}</button>
+        <button class="btn primary" type="button" id="dashboardCreate">${escapeHtml(locale() === "zh" ? "\u521B\u5EFA\u5E76\u6DFB\u52A0" : "Create and Add")}</button>
+      </div>`;
+      const input = modal.querySelector("#dashboardName");
+      const confirm = modal.querySelector("#dashboardCreate");
+      modal.querySelector("[data-back]")?.addEventListener("click", renderChoices);
+      const submit = async () => {
+        const name2 = input.value.trim();
+        if (!name2) {
+          input.focus();
+          return;
+        }
+        confirm.disabled = true;
+        try {
+          const created = await api("/dashboards", { method: "POST", body: { name: name2 } });
+          const dashboard = created?.dashboard;
+          if (!dashboard) {
+            throw new Error("\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u4EEA\u8868\u76D8");
+          }
+          await appendDashboardWidget(dashboard.id, source);
+        } catch (error) {
+          confirm.disabled = false;
+          console.error("[panel-bridge] create dashboard failed", error);
+          notify(`\u65B0\u5EFA\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+        }
+      };
+      confirm.addEventListener("click", () => {
+        void submit();
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void submit();
+        }
+      });
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 0);
+    };
+    renderChoices();
+    scrim.hidden = false;
+  }
+  function clearResults() {
+    for (const instanceId of [...contexts.keys()]) {
+      const kind = contextOf(instanceId).kind;
+      if (kind === "dataGrid" || kind === "execResult") {
+        emit({ type: "closePanelTab", instanceId });
+      }
+    }
+    for (const [instanceId, context] of [...contexts.entries()]) {
+      if (context.kind === "dataGrid" || context.kind === "execResult") {
+        contexts.delete(instanceId);
+      }
+    }
+    lastResultMessage = null;
+  }
+  function activate() {
+    document.getElementById("editorHost")?.scrollIntoView({ block: "nearest" });
+  }
+  async function writeClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand("copy");
+      textarea.remove();
+      return ok;
+    }
+  }
+  function downloadText(filename, text, mime) {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1e3);
+  }
+  function downloadBase64(filename, dataUrl) {
+    if (!dataUrl) {
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = dataUrl;
+    link.download = filename || "diagram.png";
+    link.click();
+    console.info("[panel-bridge] download image", link.download);
+  }
+  function delimited(columns, rows, format, includeHeader) {
+    const delimiter = format === "tsv" ? "	" : ",";
+    const escape2 = (value) => {
+      const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+      return text.includes(delimiter) || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const lines = includeHeader ? [columns.map(escape2).join(delimiter)] : [];
+    for (const row of rows) {
+      lines.push(columns.map((_, index) => escape2(row[index])).join(delimiter));
+    }
+    return lines.join(delimiter === "	" ? "\n" : "\r\n");
+  }
+  function exportPayload(format, columns, rows, tableName) {
+    const base2 = tableName || "query-result";
+    if (format === "json") {
+      const records = rows.map((row) => {
+        const record = {};
+        columns.forEach((name2, index) => {
+          record[name2] = row[index] ?? null;
+        });
+        return record;
+      });
+      return { filename: `${base2}.json`, text: JSON.stringify(records, null, 2), mime: "application/json" };
+    }
+    if (format === "sql") {
+      const target = tableName || "table_name";
+      const literal2 = (value) => {
+        if (value === null || value === void 0) {
+          return "NULL";
+        }
+        if (typeof value === "number") {
+          return String(value);
+        }
+        if (typeof value === "boolean") {
+          return value ? "TRUE" : "FALSE";
+        }
+        if (typeof value === "object") {
+          return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
+        }
+        return `'${String(value).replace(/'/g, "''")}'`;
+      };
+      const text = rows.map(
+        (row) => `INSERT INTO ${target} (${columns.join(", ")}) VALUES (${row.map(literal2).join(", ")});`
+      ).join("\n");
+      return { filename: `${base2}.sql`, text, mime: "text/plain" };
+    }
+    return {
+      filename: `${base2}.${format}`,
+      text: delimited(columns, rows, format === "tsv" ? "tsv" : "csv", true),
+      mime: format === "tsv" ? "text/tab-separated-values" : "text/csv"
+    };
+  }
+  function rowsForExport(message, context) {
+    const payload = message.data || {};
+    if (Array.isArray(payload.rows) && Array.isArray(payload.columns)) {
+      return { columns: payload.columns, rows: payload.rows };
+    }
+    const result = context.lastResult || { columns: [], rows: [] };
+    return {
+      columns: result.columns.map((column) => column.name),
+      rows: result.rows || []
+    };
+  }
+  async function fetchPage(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    if (!context.tableName) {
+      emit({ type: "error", instanceId, data: { message: "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u7FFB\u9875\u7684\u8868\u540D" } });
+      return;
+    }
+    const data = message.data || {};
+    const pageSize = context.pageSize || DEFAULT_PAGE_SIZE;
+    try {
+      const response = await api("/grid/page", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          table: context.tableName,
+          schema: context.schemaName,
+          page: data.page || 0,
+          pageSize,
+          sortStates: data.sortStates || [],
+          whereFilter: data.whereFilter,
+          columnFilters: data.columnFilters || [],
+          columns: context.columns || []
+        }
+      });
+      remember(instanceId, { hasMore: response.hasMore, columns: response.result?.columns || context.columns });
+      emit({
+        type: "pageData",
+        instanceId,
+        data: response.result,
+        page: response.page,
+        hasMore: response.hasMore,
+        pageSize,
+        sortStates: data.sortStates || [],
+        querySql: response.querySql
+      });
+    } catch (error) {
+      emit({ type: "error", instanceId, data: { message: errorText(error) } });
+    }
+  }
+  async function countRows(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    if (!context.tableName) {
+      return;
+    }
+    const data = message.data || {};
+    try {
+      const response = await api("/grid/count", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          table: context.tableName,
+          schema: context.schemaName,
+          whereFilter: data.whereFilter,
+          columnFilters: data.columnFilters || [],
+          columns: context.columns || []
+        }
+      });
+      emit({
+        type: "totalRowsCount",
+        instanceId,
+        data: { totalRows: response.totalRows },
+        querySql: response.querySql
+      });
+    } catch (error) {
+      emit({ type: "error", instanceId, data: { message: errorText(error) } });
+    }
+  }
+  async function previewSql(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    try {
+      const response = await api("/grid/preview", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          table: context.tableName,
+          schema: context.schemaName,
+          querySql: context.querySql,
+          columns: context.columns || [],
+          rows: message.data?.rows || []
+        }
+      });
+      emit({ type: "previewSQLResult", instanceId, data: response });
+    } catch (error) {
+      emit({ type: "previewSQLError", instanceId, data: { message: errorText(error) }, querySql: context.querySql });
+    }
+  }
+  async function saveChanges(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    try {
+      await api("/grid/apply", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          table: context.tableName,
+          schema: context.schemaName,
+          querySql: context.querySql,
+          columns: context.columns || [],
+          rows: message.data?.rows || []
+        }
+      });
+      if (context.tableName) {
+        await fetchPage({ instanceId, data: { page: 0 } });
+      } else if (context.querySql) {
+        const response = await api("/query", {
+          method: "POST",
+          body: { connectionId: context.connectionId, sql: context.querySql, maxRows: context.pageSize }
+        });
+        remember(instanceId, { columns: response.result?.columns || [] });
+        cacheResult(resultMessage(instanceId, response.result, contextOf(instanceId)));
+      }
+    } catch (error) {
+      emit({ type: "error", instanceId, data: { message: errorText(error) }, querySql: context.querySql });
+    }
+  }
+  async function copyTableData(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    if (!context.tableName) {
+      emit({ type: "copyResult", instanceId, success: false, message: "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u590D\u5236\u7684\u8868\u540D" });
+      return;
+    }
+    const data = message.data || {};
+    try {
+      const response = await api("/grid/copy", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          table: context.tableName,
+          schema: context.schemaName,
+          format: data.format,
+          includeHeader: data.includeHeader,
+          sortStates: data.sortStates || [],
+          whereFilter: data.whereFilter,
+          columnFilters: data.columnFilters || [],
+          columns: context.columns || []
+        }
+      });
+      const ok = await writeClipboard(response.text);
+      emit({
+        type: "copyResult",
+        instanceId,
+        success: ok,
+        message: ok ? `Copied ${response.rowCount.toLocaleString()} rows` : "Copy failed"
+      });
+    } catch (error) {
+      emit({ type: "copyResult", instanceId, success: false, message: errorText(error) });
+    }
+  }
+  async function exportResults(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    const { columns, rows } = rowsForExport(message, context);
+    const payload = exportPayload(message.data?.format || "csv", columns, rows, context.tableName);
+    downloadText(payload.filename, payload.text, payload.mime);
+    emit({ type: "copyResult", instanceId, success: true, message: `Exported ${payload.filename}` });
+  }
+  async function post(message) {
+    if (!message || typeof message !== "object") {
+      return;
+    }
+    switch (message.type) {
+      case "ready": {
+        const context = message.instanceId ? contextOf(message.instanceId) : null;
+        if (message.instanceId && context?.kind === "structureView") {
+          await loadStructure(message.instanceId, { activate: false });
+        } else if (message.instanceId && context?.kind === "chart") {
+          emit(chartMessage(message.instanceId, context, { activate: false }));
+        } else if (message.instanceId && context?.kind === "dashboard") {
+          await refreshDashboard();
+        } else if (message.instanceId && context?.kind === "erDiagram") {
+          await loadErDiagram(message.instanceId);
+        } else if (message.instanceId && context?.lastMessage) {
+          emit(context.lastMessage);
+        } else if (message.instanceId && context?.lastResult) {
+          emit(resultMessage(message.instanceId, context.lastResult, context, { activate: true }));
+        } else if (lastResultMessage) {
+          emit(lastResultMessage);
+        }
+        return;
+      }
+      case "fetchPage":
+        await fetchPage(message);
+        return;
+      case "countRows":
+        await countRows(message);
+        return;
+      case "previewSQL":
+        await previewSql(message);
+        return;
+      case "saveChanges":
+        await saveChanges(message);
+        return;
+      case "copyTableData":
+        await copyTableData(message);
+        return;
+      case "exportQueryResults":
+        await exportResults(message);
+        return;
+      case "reload": {
+        const context = contextOf(message.instanceId);
+        if (context.tableName) {
+          await fetchPage({ ...message, data: { page: 0 } });
+        } else if (context.querySql) {
+          const response = await api("/query", {
+            method: "POST",
+            body: { connectionId: context.connectionId, sql: context.querySql, maxRows: context.pageSize }
+          });
+          remember(message.instanceId, { columns: response.result?.columns || [] });
+          cacheResult(resultMessage(message.instanceId, response.result, contextOf(message.instanceId)));
+        }
+        return;
+      }
+      case "getDDL": {
+        const context = contextOf(message.instanceId);
+        if (!context.tableName) {
+          emit({ type: "ddlData", instanceId: message.instanceId, data: { ddl: "" } });
+          return;
+        }
+        try {
+          const query = new URLSearchParams({ table: context.tableName });
+          if (context.schemaName) {
+            query.set("schema", context.schemaName);
+          }
+          const response = await api(`/connections/${encodeURIComponent(context.connectionId)}/tables/ddl?${query}`);
+          emit({ type: "ddlData", instanceId: message.instanceId, data: { ddl: response.ddl } });
+        } catch (error) {
+          emit({ type: "error", instanceId: message.instanceId, data: { message: errorText(error) } });
+        }
+        return;
+      }
+      case "getDriverType": {
+        const context = contextOf(message.instanceId);
+        emit({
+          type: "driverType",
+          instanceId: message.instanceId,
+          data: { type: context.driverType || "mysql" }
+        });
+        return;
+      }
+      case "getTableList": {
+        const context = contextOf(message.instanceId);
+        if (!context.connectionId) {
+          return;
+        }
+        try {
+          const query = new URLSearchParams();
+          const schemaName = message.data?.schemaName || context.schemaName;
+          if (schemaName) {
+            query.set("schema", schemaName);
+          }
+          const response = await api(`/connections/${encodeURIComponent(context.connectionId)}/tables?${query}`);
+          emit({
+            type: "tableList",
+            instanceId: message.instanceId,
+            data: { tables: response.tables || [] }
+          });
+        } catch (error) {
+          emit({
+            type: "error",
+            instanceId: message.instanceId,
+            data: { message: `\u8BFB\u53D6\u8868\u5217\u8868\u5931\u8D25\uFF1A${errorText(error)}` }
+          });
+        }
+        return;
+      }
+      case "executeDDL":
+        await executeDdl(message);
+        return;
+      case "openNewTab":
+        activate();
+        return;
+      case "saveGridQuery":
+        document.getElementById("btnSaveQuery")?.click();
+        return;
+      case "visualizeResult":
+        visualizeResult(message);
+        return;
+      case "chartState":
+        rememberChartConfig(message);
+        return;
+      case "addToDashboard":
+        await addToDashboard(message);
+        return;
+      case "dashboardRefresh":
+        await refreshDashboard();
+        return;
+      case "dashboardRemoveWidget":
+        await removeDashboardWidget(message);
+        return;
+      case "saveImage":
+        downloadBase64(message.data?.fileName, message.data?.base64);
+        return;
+      case "closePanelTab":
+        contexts.delete(message.instanceId);
+        chartConfigs.delete(message.instanceId);
+        if (lastResultMessage?.instanceId === message.instanceId) {
+          lastResultMessage = null;
+        }
+        return;
+      case "panelActiveTabChanged":
+        return;
+      default:
+        return;
+    }
+  }
+  function install() {
+    window.__SQLENS_PANEL__ = {
+      postMessage: (message) => {
+        void post(message);
+      },
+      post: (message) => {
+        void post(message);
+      },
+      getState: (instanceId) => {
+        const key = instanceId ? `sqlens.reactPanel.${instanceId}` : "sqlens.reactPanel.global";
+        try {
+          return JSON.parse(sessionStorage.getItem(key) || "null");
+        } catch {
+          return void 0;
+        }
+      },
+      setState: (state2, instanceId) => {
+        const key = instanceId ? `sqlens.reactPanel.${instanceId}` : "sqlens.reactPanel.global";
+        try {
+          sessionStorage.setItem(key, JSON.stringify(state2));
+        } catch {
+        }
+      },
+      subscribe: (handler) => {
+        handlers2.add(handler);
+        return () => handlers2.delete(handler);
+      },
+      emit,
+      activate,
+      showQueryResult,
+      showExecutionResult,
+      showQueryPlan,
+      showTableStructure,
+      showErDiagram,
+      openDashboard,
+      clear: clearResults,
+      clearResults
+    };
+  }
+  install();
+
   // web/src/main.js
   var $ = (id) => document.getElementById(id);
-  var dom = {
-    rail: $("rail"),
-    railStack: $("railStack"),
-    railConnections: $("railConnections"),
-    railSaved: $("railSaved"),
-    railSchema: $("railSchema"),
-    railFilter: $("railFilter"),
-    globalDot: $("globalDot"),
-    globalStatus: $("globalStatus"),
-    railMeta: $("railMeta"),
-    editorHost: $("editorHost"),
-    editorTarget: $("editorTarget"),
-    editorDialect: $("editorDialect"),
-    cursorPos: $("cursorPos"),
-    limitSelect: $("limitSelect"),
-    btnRun: $("btnRun"),
-    btnCancel: $("btnCancel"),
-    consoleBody: $("consoleBody"),
-    consoleMeta: $("consoleMeta"),
-    tabResult: $("tabResult"),
-    tabHistory: $("tabHistory"),
-    tabLogs: $("tabLogs"),
-    toasts: $("toasts"),
-    modalScrim: $("modalScrim"),
-    modal: $("modal")
-  };
+  var dom = new Proxy({}, {
+    get(_target, key) {
+      if (typeof key !== "string") {
+        return void 0;
+      }
+      return $(key);
+    }
+  });
   var PATHS = {
     caret: '<path d="M7 5l6 5-6 5"/>',
     chevron: '<path d="M5 7.5L10 12l5-4.5"/>',
@@ -26153,7 +27262,8 @@ ${match.trim().toUpperCase()} `);
     upload: '<path d="M10 13.5v-9M6.2 8L10 4.2 13.8 8"/><path d="M4 16.5h12"/>',
     folder: '<path d="M3.5 6.2h5l1.5 1.8h6.5v7.3H3.5z"/>',
     link: '<path d="M8.2 11.8l3.6-3.6"/><path d="M6.7 13.3l-1 1a2.6 2.6 0 0 1-3.7-3.7l2.1-2.1A2.6 2.6 0 0 1 7.8 8"/><path d="M13.3 6.7l1-1a2.6 2.6 0 0 1 3.7 3.7l-2.1 2.1A2.6 2.6 0 0 1 12.2 12"/>',
-    key: '<circle cx="6.4" cy="13.6" r="3.1"/><path d="M8.6 11.4L16 4M12.8 7.2l2.2 2.2M14.9 5.1l2.2 2.2"/>'
+    key: '<circle cx="6.4" cy="13.6" r="3.1"/><path d="M8.6 11.4L16 4M12.8 7.2l2.2 2.2M14.9 5.1l2.2 2.2"/>',
+    share: '<circle cx="15" cy="4.5" r="2.2"/><circle cx="5" cy="10" r="2.2"/><circle cx="15" cy="15.5" r="2.2"/><path d="M7 9.1l6-3.4M7 10.9l6 3.4"/>'
   };
   function icon(name2, filled = false) {
     const attrs = filled ? 'fill="currentColor" stroke="none"' : 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
@@ -26226,7 +27336,11 @@ ${match.trim().toUpperCase()} `);
       result: null,
       sql: "",
       error: "",
-      resultIndex: 0
+      resultIndex: 0,
+      useReact: false,
+      reactInstanceId: "",
+      // 结果页签类型：dataGrid 为查询结果，execResult 为无结果集或失败。
+      reactKind: ""
     },
     resultView: {
       filter: "",
@@ -26258,6 +27372,7 @@ ${match.trim().toUpperCase()} `);
   var editor;
   var draftTimer = 0;
   var logRetryTimer = 0;
+  var sessionExpired = false;
   var savedDraft = "";
   var addedRowSeq = 0;
   var gridSaving = false;
@@ -26269,7 +27384,17 @@ ${match.trim().toUpperCase()} `);
     dom.toasts.appendChild(item);
     setTimeout(() => item.remove(), 4200);
   }
+  function persistentNotice(message, kind = "") {
+    dom.toasts.querySelectorAll(".toast.sticky").forEach((item2) => item2.remove());
+    const item = document.createElement("div");
+    item.className = `toast sticky ${kind}`.trim();
+    item.textContent = message;
+    dom.toasts.appendChild(item);
+  }
   function setStatus(mode, text) {
+    if (sessionExpired) {
+      return;
+    }
     dom.globalDot.dataset.state = mode;
     dom.globalStatus.textContent = text;
   }
@@ -26577,6 +27702,7 @@ ${match.trim().toUpperCase()} `);
     }
     const actions = `
     <button class="ibtn" type="button" data-action="create-table" title="\u65B0\u5EFA\u8868">${icon("plus")}</button>
+    <button class="ibtn" type="button" data-action="er-diagram" title="ER \u56FE">${icon("share")}</button>
     <button class="ibtn" type="button" data-action="create-database" title="\u65B0\u5EFA\u6570\u636E\u5E93">${icon("database")}</button>`;
     return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
   }
@@ -27316,7 +28442,7 @@ ${match.trim().toUpperCase()} `);
       try {
         const ids = [...selected].join(",");
         const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
-        downloadText(result.filename, result.content, "application/json");
+        downloadText2(result.filename, result.content, "application/json");
         closeModal();
         toast(`\u5DF2\u5BFC\u51FA ${result.count} \u6761\u8FDE\u63A5`, "ok");
       } catch (error) {
@@ -27806,60 +28932,74 @@ ${match.trim().toUpperCase()} `);
     return api(`/connections/${encodeURIComponent(conn.id)}/tables/structure?${query}`);
   }
   async function openTableStructure(schema, table) {
-    const data = await fetchTableStructure(schema, table);
-    const columns = data.columns || [];
-    const indexes = data.indexes || [];
-    const foreignKeys = data.foreignKeys || [];
-    const columnRows = columns.map((column) => `
-    <tr>
-      <td>${esc(column.name)}</td>
-      <td class="mono">${esc(column.type || "")}</td>
-      <td>${column.nullable === false ? "\u5426" : "\u662F"}</td>
-      <td>${column.isPrimaryKey ? "\u662F" : ""}</td>
-      <td>${column.isAutoIncrement ? "\u662F" : ""}</td>
-      <td class="mono">${esc(column.defaultValue === null || column.defaultValue === void 0 ? "" : String(column.defaultValue))}</td>
-      <td>${esc(column.comment || "")}</td>
-    </tr>`).join("");
-    const indexRows = indexes.map((index) => `
-    <tr>
-      <td>${esc(index.name)}</td>
-      <td class="mono">${esc((index.columns || []).join(", "))}</td>
-      <td>${index.unique ? "\u552F\u4E00" : ""}</td>
-      <td>${esc(index.type || "")}</td>
-    </tr>`).join("");
-    const foreignRows = foreignKeys.map((item) => `
-    <tr>
-      <td>${esc(item.name)}</td>
-      <td class="mono">${esc((item.columns || []).join(", "))}</td>
-      <td class="mono">${esc([item.referencedSchema, item.referencedTable].filter(Boolean).join("."))}(${esc((item.referencedColumns || []).join(", "))})</td>
-      <td>${esc(item.onDelete || "")}</td>
-      <td>${esc(item.onUpdate || "")}</td>
-    </tr>`).join("");
-    dom.modal.classList.add("wide");
-    dom.modal.innerHTML = `
-    <div class="modal-head">${esc(table)} \u7ED3\u6784
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
-    </div>
-    <div class="modal-body">
-      <div class="structure-title">\u5217\uFF08${columns.length}\uFF09</div>
-      <table class="structure-table">
-        <thead><tr><th>\u540D\u79F0</th><th>\u7C7B\u578B</th><th>\u53EF\u7A7A</th><th>\u4E3B\u952E</th><th>\u81EA\u589E</th><th>\u9ED8\u8BA4\u503C</th><th>\u6CE8\u91CA</th></tr></thead>
-        <tbody>${columnRows || '<tr><td colspan="7" class="muted">\u6CA1\u6709\u5217\u4FE1\u606F</td></tr>'}</tbody>
-      </table>
-      <div class="structure-title">\u7D22\u5F15\uFF08${indexes.length}\uFF09</div>
-      <table class="structure-table">
-        <thead><tr><th>\u540D\u79F0</th><th>\u5217</th><th>\u552F\u4E00</th><th>\u7C7B\u578B</th></tr></thead>
-        <tbody>${indexRows || '<tr><td colspan="4" class="muted">\u6CA1\u6709\u7D22\u5F15</td></tr>'}</tbody>
-      </table>
-      <div class="structure-title">\u5916\u952E\uFF08${foreignKeys.length}\uFF09</div>
-      <table class="structure-table">
-        <thead><tr><th>\u540D\u79F0</th><th>\u5217</th><th>\u5F15\u7528</th><th>\u5220\u9664\u89C4\u5219</th><th>\u66F4\u65B0\u89C4\u5219</th></tr></thead>
-        <tbody>${foreignRows || '<tr><td colspan="5" class="muted">\u6CA1\u6709\u5916\u952E</td></tr>'}</tbody>
-      </table>
-      <div class="structure-title">DDL</div>
-      <pre class="ddl-pre">${esc(data.ddl || "\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5")}</pre>
-    </div>`;
-    dom.modalScrim.hidden = false;
+    let conn = activeConnection();
+    if (!conn) {
+      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      return;
+    }
+    if (!conn.connected) {
+      try {
+        await connectConnection(conn.id);
+        conn = activeConnection();
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        return;
+      }
+    }
+    if (!conn) {
+      return;
+    }
+    const instanceId = `table-structure-${conn.id}-${schema || "default"}-${table}`;
+    state.query.useReact = true;
+    state.query.reactKind = "structureView";
+    showTableStructure({
+      instanceId,
+      connectionId: conn.id,
+      tableName: table,
+      schemaName: schema,
+      driverType: conn.type
+    });
+    showReactConsole();
+    state.consoleTab = "result";
+    setConsoleTab("result");
+    dom.consoleMeta.textContent = `\u8868\u7ED3\u6784 \xB7 ${table}`;
+    console.info("[sqlens] dispatch table structure", instanceId);
+  }
+  async function openErDiagram() {
+    let conn = activeConnection();
+    if (!conn) {
+      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      return;
+    }
+    if (!supportsRelationalTableAdmin(conn)) {
+      toast(`${conn.type} \u8FDE\u63A5\u4E0D\u652F\u6301 ER \u56FE\uFF0C\u8BF7\u9009\u62E9\u5173\u7CFB\u578B\u6570\u636E\u5E93`, "err");
+      return;
+    }
+    if (!conn.connected) {
+      try {
+        await connectConnection(conn.id);
+        conn = activeConnection();
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        return;
+      }
+    }
+    if (!conn) {
+      return;
+    }
+    const scope = conn.type === "mysql" || conn.type === "mariadb" ? state.currentDatabase || conn.database || void 0 : state.schemaExpanded.size === 1 ? [...state.schemaExpanded][0] : void 0;
+    state.query.useReact = true;
+    state.query.reactKind = "erDiagram";
+    showErDiagram({
+      connectionId: conn.id,
+      schema: scope,
+      driverType: conn.type
+    });
+    showReactConsole();
+    state.consoleTab = "result";
+    setConsoleTab("result");
+    dom.consoleMeta.textContent = scope ? `ER \u56FE \xB7 ${scope}` : "ER \u56FE";
+    console.info("[sqlens] dispatch er diagram", conn.id, scope || "all");
   }
   async function showTableDdl(schema, table) {
     const conn = activeConnection();
@@ -27996,7 +29136,7 @@ ${match.trim().toUpperCase()} `);
         }
         const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
         const base2 = String(table || "table").replace(/[^\w.-]/g, "_");
-        downloadText(`${base2}-${stamp}.${extension}`, content2, mime);
+        downloadText2(`${base2}-${stamp}.${extension}`, content2, mime);
         closeModal();
         toast(`\u5DF2\u5BFC\u51FA ${rows.length} \u884C`, "ok");
       } catch (error) {
@@ -28503,6 +29643,39 @@ ${match.trim().toUpperCase()} `);
     clearTimeout(draftTimer);
     draftTimer = setTimeout(saveDraftNow, 700);
   }
+  function shouldUseReactResult() {
+    if (!state.query.useReact) {
+      return false;
+    }
+    if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram"].includes(state.query.reactKind)) {
+      return true;
+    }
+    const result = state.query.result;
+    return Boolean(
+      result?.columns?.length && !result.resultSets?.length
+    );
+  }
+  function showReactConsole() {
+    if (dom.reactResultsRoot) {
+      dom.reactResultsRoot.hidden = false;
+    }
+    if (dom.legacyConsole) {
+      dom.legacyConsole.hidden = true;
+    }
+  }
+  function showLegacyConsole() {
+    if (dom.reactResultsRoot) {
+      dom.reactResultsRoot.hidden = true;
+    }
+    if (dom.legacyConsole) {
+      dom.legacyConsole.hidden = false;
+    }
+  }
+  function queryTabTitle(sql2) {
+    const line = String(sql2 || "").split("\n").map((item) => item.replace(/--[^\n]*/, "").trim()).find((item) => item.length > 0);
+    const text = (line || "Query").replace(/\s+/g, " ");
+    return text.length > 28 ? `${text.slice(0, 28)}\u2026` : text;
+  }
   async function runQuery(sqlOverride, options = {}) {
     if (state.query.running) {
       return;
@@ -28551,6 +29724,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     state.query.result = null;
     state.query.sql = sql2;
     state.query.resultIndex = 0;
+    state.query.useReact = false;
+    state.query.reactInstanceId = "";
+    state.query.reactKind = "";
     resetResultView();
     state.consoleTab = "result";
     state.query.controller = new AbortController();
@@ -28572,6 +29748,42 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       });
       state.query.result = data.result;
       const result = data.result;
+      if (result?.columns?.length && !result.resultSets?.length) {
+        const instanceId = `query-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+        state.query.useReact = true;
+        state.query.reactInstanceId = instanceId;
+        state.query.reactKind = "dataGrid";
+        showQueryResult({
+          instanceId,
+          connectionId: conn.id,
+          tabKind: "dataGrid",
+          tabTitle: queryTabTitle(sql2),
+          activate: true,
+          data: result,
+          pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 1e3,
+          hasMore: false,
+          querySql: sql2
+        });
+        console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0);
+      } else {
+        const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+        state.query.useReact = true;
+        state.query.reactInstanceId = instanceId;
+        state.query.reactKind = "execResult";
+        showExecutionResult({
+          instanceId,
+          connectionId: conn.id,
+          sql: sql2,
+          tabTitle: queryTabTitle(sql2),
+          data: {
+            affectedRows: result?.affectedRows ?? 0,
+            executionTime: result?.executionTime,
+            messages: result?.messages || []
+          }
+        });
+        showReactConsole();
+        console.info("[sqlens] dispatch react execution result", instanceId, result?.affectedRows ?? 0);
+      }
       dom.consoleMeta.textContent = result.affectedRows ? `${fmtNumber(result.affectedRows)} \u884C\u53D7\u5F71\u54CD \xB7 ${result.executionTime} ms` : `${fmtNumber(result.rows?.length || 0)} \u884C \xB7 ${result.executionTime} ms${result.truncated ? " \xB7 \u5DF2\u622A\u65AD" : ""}`;
       setStatus("ok", "\u67E5\u8BE2\u5B8C\u6210");
       pushHistory({
@@ -28587,6 +29799,19 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     } catch (error) {
       if (error?.name !== "AbortError") {
         state.query.error = error.message || String(error);
+        const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+        state.query.useReact = true;
+        state.query.reactInstanceId = instanceId;
+        state.query.reactKind = "execResult";
+        showExecutionResult({
+          instanceId,
+          connectionId: conn.id,
+          sql: sql2,
+          tabTitle: queryTabTitle(sql2),
+          data: { error: `\u67E5\u8BE2\u5931\u8D25\uFF1A${state.query.error}` }
+        });
+        showReactConsole();
+        console.info("[sqlens] dispatch react query error", instanceId, state.query.error);
         dom.consoleMeta.textContent = "\u6267\u884C\u5931\u8D25";
         setStatus("err", "\u67E5\u8BE2\u5931\u8D25");
         pushHistory({
@@ -28702,9 +29927,21 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     return String(sql2 || "").trim().replace(/;+\s*$/, "");
   }
   async function explainQuery() {
-    const conn = activeConnection();
+    let conn = activeConnection();
     if (!conn) {
       toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      return;
+    }
+    if (!conn.connected) {
+      try {
+        await connectConnection(conn.id);
+        conn = activeConnection();
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        return;
+      }
+    }
+    if (!conn) {
       return;
     }
     const sql2 = stripSqlTerminator(editor.getValue());
@@ -28712,17 +29949,37 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       toast("SQL \u4E3A\u7A7A", "err");
       return;
     }
-    const type = String(conn.type || "").toLowerCase();
-    let planSql = "";
-    if (type === "sqlite") {
-      planSql = `EXPLAIN QUERY PLAN ${sql2};`;
-    } else if (["mysql", "mariadb", "postgres", "postgresql", "duckdb"].includes(type)) {
-      planSql = `EXPLAIN ${sql2};`;
-    } else {
-      toast(`\u5F53\u524D\u8FDE\u63A5\u7C7B\u578B ${conn.type} \u6682\u4E0D\u652F\u6301\u4E00\u952E\u6267\u884C\u8BA1\u5212`, "err");
-      return;
+    dom.consoleMeta.textContent = "\u751F\u6210\u6267\u884C\u8BA1\u5212\u2026";
+    setStatus("run", "\u751F\u6210\u6267\u884C\u8BA1\u5212");
+    try {
+      const response = await api("/explain", {
+        method: "POST",
+        body: { connectionId: conn.id, sql: sql2 }
+      });
+      const instanceId = `query-plan-${conn.id}`;
+      state.query.useReact = true;
+      state.query.reactKind = "queryPlan";
+      showQueryPlan({
+        instanceId,
+        connectionId: conn.id,
+        sql: sql2,
+        driverType: response.driverType || conn.type,
+        plan: response.plan,
+        remount: true
+      });
+      showReactConsole();
+      state.consoleTab = "result";
+      setConsoleTab("result");
+      dom.consoleMeta.textContent = "\u6267\u884C\u8BA1\u5212";
+      setStatus("ok", "\u8BA1\u5212\u5DF2\u751F\u6210");
+      console.info("[sqlens] dispatch query plan", instanceId, response.driverType);
+    } catch (error) {
+      const message = error.message || String(error);
+      dom.consoleMeta.textContent = "\u8BA1\u5212\u5931\u8D25";
+      setStatus("err", "\u8BA1\u5212\u5931\u8D25");
+      toast(`\u751F\u6210\u6267\u884C\u8BA1\u5212\u5931\u8D25\uFF1A${message}`, "err");
+      console.error("[sqlens] explain failed", error);
     }
-    await runQuery(planSql, { keepEditor: true });
   }
   function resultSets() {
     const result = state.query.result;
@@ -29311,6 +30568,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       button.setAttribute("aria-selected", active ? "true" : "false");
     }
     $("btnClearConsole").title = tab === "logs" ? "\u6E05\u7A7A\u65E5\u5FD7" : tab === "history" ? "\u6E05\u7A7A\u6267\u884C\u5386\u53F2" : "\u6E05\u7A7A\u7ED3\u679C";
+    if (tab === "result" && shouldUseReactResult()) {
+      showReactConsole();
+    } else {
+      showLegacyConsole();
+    }
+    console.info("[sqlens] switch console tab", tab);
     renderConsole();
   }
   function renderConsole() {
@@ -29454,6 +30717,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     ${time}${warning}${affected}${messageText}`;
   }
   function showResult(result, sql2) {
+    state.query.useReact = false;
+    state.query.reactInstanceId = "";
+    state.query.reactKind = "";
     state.query.result = result;
     state.query.error = "";
     state.query.sql = sql2 || "";
@@ -29464,8 +30730,13 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     dom.consoleMeta.textContent = `${fmtNumber(result?.rows?.length || 0)} \u884C`;
   }
   function renderResult() {
+    if (shouldUseReactResult()) {
+      showReactConsole();
+      return;
+    }
+    showLegacyConsole();
     if (state.query.error) {
-      dom.consoleBody.innerHTML = `
+      dom.legacyConsole.innerHTML = `
       <div class="result-view">
         ${renderSqlEcho()}
         <div class="result-error">
@@ -29477,7 +30748,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     const result = state.query.result;
     if (!result) {
-      dom.consoleBody.innerHTML = `
+      dom.legacyConsole.innerHTML = `
       <div class="result-empty">
         ${icon("empty")}
         <b>${state.query.running ? "\u6B63\u5728\u6267\u884C\u67E5\u8BE2" : "\u8FD8\u6CA1\u6709\u7ED3\u679C"}</b>
@@ -29520,7 +30791,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         <span class="pane-spacer"></span>
         ${renderResultStatus(result, total)}
       </div>` : `<div class="result-toolbar">${tabs}<span class="pane-spacer"></span>${renderResultStatus(result, 0)}</div>`;
-    dom.consoleBody.innerHTML = `
+    dom.legacyConsole.innerHTML = `
     <div class="result-view">
       ${renderSqlEcho()}
       ${toolbar}
@@ -29763,7 +31034,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         } catch {
         }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        throw error;
+      }
       state.history = legacy.slice(0, 500);
     }
     if (state.consoleTab === "history") {
@@ -29797,8 +31071,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     await api("/history", { method: "DELETE" });
   }
   function renderHistory() {
+    showLegacyConsole();
     if (!state.history.length) {
-      dom.consoleBody.innerHTML = `
+      dom.legacyConsole.innerHTML = `
       <div class="logs-empty">
         ${icon("history")}
         <b>\u6682\u65E0\u6267\u884C\u5386\u53F2</b>
@@ -29806,7 +31081,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       </div>`;
       return;
     }
-    dom.consoleBody.innerHTML = `
+    dom.legacyConsole.innerHTML = `
     <div class="history-view">
       ${state.history.map((item) => `
         <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="\u8F7D\u5165\u5230\u7F16\u8F91\u5668">
@@ -29845,11 +31120,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
   }
   function renderLogs() {
+    showLegacyConsole();
     if (!state.logs.length) {
-      dom.consoleBody.innerHTML = `<div class="logs-empty">${icon("empty")}<b>\u6682\u65E0\u65E5\u5FD7</b><span>\u8FDE\u63A5\u3001\u67E5\u8BE2\u4E0E\u9519\u8BEF\u4FE1\u606F\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002</span></div>`;
+      dom.legacyConsole.innerHTML = `<div class="logs-empty">${icon("empty")}<b>\u6682\u65E0\u65E5\u5FD7</b><span>\u8FDE\u63A5\u3001\u67E5\u8BE2\u4E0E\u9519\u8BEF\u4FE1\u606F\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002</span></div>`;
       return;
     }
-    dom.consoleBody.innerHTML = `
+    dom.legacyConsole.innerHTML = `
     <div class="logs-view">
       ${state.logs.map((entry) => {
       const type = String(entry.type || "info").toLowerCase();
@@ -29863,6 +31139,18 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           </div>`;
     }).join("")}
     </div>`;
+  }
+  function handleSessionExpired() {
+    if (sessionExpired) {
+      return;
+    }
+    sessionExpired = true;
+    clearTimeout(logRetryTimer);
+    state.logsController?.abort();
+    state.logsController = null;
+    dom.globalDot.dataset.state = "err";
+    dom.globalStatus.textContent = "\u4F1A\u8BDD\u5DF2\u5931\u6548";
+    persistentNotice("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens", "err");
   }
   async function connectLogs() {
     clearTimeout(logRetryTimer);
@@ -29880,6 +31168,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       });
     } catch (error) {
       if (error?.name === "AbortError") {
+        return;
+      }
+      if (error instanceof UnauthorizedError) {
+        handleSessionExpired();
         return;
       }
     }
@@ -30202,9 +31494,94 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     toast("\u5DF2\u63D2\u5165\u7F16\u8F91\u5668");
   }
   async function previewTable(schema, table) {
-    const qualified = qualifiedTable(table, schema);
-    const limit = Number(dom.limitSelect.value) || 1e3;
-    await runQuery(`SELECT * FROM ${qualified} LIMIT ${Math.min(limit, 200)};`, { keepEditor: true });
+    let conn = activeConnection();
+    if (!conn) {
+      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      return;
+    }
+    if (!conn.connected) {
+      try {
+        await connectConnection(conn.id);
+        conn = activeConnection();
+      } catch (error) {
+        toast(error.message || String(error), "err");
+        return;
+      }
+    }
+    if (!conn) {
+      return;
+    }
+    const pageSize = Number(state.settings?.defaultRowsPerPage) || Number(dom.limitSelect.value) || 1e3;
+    state.selectedTable = { schema, table };
+    state.query.error = "";
+    state.query.sql = "";
+    state.query.resultIndex = 0;
+    dom.consoleMeta.textContent = "\u52A0\u8F7D\u4E2D\u2026";
+    renderRail();
+    try {
+      const query = new URLSearchParams({ table });
+      if (schema) {
+        query.set("schema", schema);
+      }
+      const columnData = await api(`/connections/${encodeURIComponent(conn.id)}/columns?${query}`);
+      const columnInfos = (columnData.columns || []).map((item) => typeof item === "string" ? { name: item, type: "" } : item);
+      const response = await api("/grid/page", {
+        method: "POST",
+        body: {
+          connectionId: conn.id,
+          table,
+          schema,
+          page: 0,
+          pageSize,
+          sortStates: [],
+          whereFilter: void 0,
+          columnFilters: [],
+          columns: columnInfos
+        }
+      });
+      const infoMap = new Map(columnInfos.map((column) => [column.name, column]));
+      const result = {
+        ...response.result,
+        columns: (response.result?.columns || []).map((column) => {
+          const info = infoMap.get(column.name);
+          return info ? { ...column, ...info, type: info.type || column.type, rawType: info.rawType || info.type || column.rawType } : column;
+        })
+      };
+      state.query.result = result;
+      state.query.sql = response.querySql || "";
+      state.query.error = "";
+      state.query.resultIndex = 0;
+      state.query.useReact = true;
+      state.query.reactKind = "dataGrid";
+      const instanceId = `table-${conn.id}-${schema || ""}-${table}`;
+      state.query.reactInstanceId = instanceId;
+      resetResultView();
+      state.consoleTab = "result";
+      showQueryResult({
+        instanceId,
+        connectionId: conn.id,
+        tableName: table,
+        schemaName: schema,
+        tabKind: "dataGrid",
+        tabTitle: table,
+        activate: true,
+        data: result,
+        pageSize,
+        hasMore: Boolean(response.hasMore),
+        querySql: response.querySql
+      });
+      dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} \u884C`;
+      console.info("[sqlens] open table grid", schema, table, pageSize, response.hasMore);
+      setConsoleTab("result");
+    } catch (error) {
+      state.query.useReact = false;
+      state.query.reactInstanceId = "";
+      state.query.result = null;
+      state.query.error = error.message || String(error);
+      dom.consoleMeta.textContent = "\u52A0\u8F7D\u5931\u8D25";
+      setConsoleTab("result");
+      toast(state.query.error, "err");
+    }
   }
   function outputColumns(set) {
     return visibleColumnIndexes(set).map((index) => columnName(set.columns[index]));
@@ -30349,7 +31726,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     return serializeCsv(set, true);
   }
-  function downloadText(filename, content2, mime) {
+  function downloadText2(filename, content2, mime) {
     const blob = new Blob([content2], { type: `${mime};charset=utf-8` });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -30397,7 +31774,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       xml: [`sqlens-${stamp}.xml`, "application/xml"],
       sql: [`sqlens-${stamp}.sql`, "text/plain"]
     }[format] || [`sqlens-${stamp}.csv`, "text/csv"];
-    downloadText(spec[0], text, spec[1]);
+    downloadText2(spec[0], text, spec[1]);
     toast(`\u5DF2\u5BFC\u51FA ${spec[0]}`, "ok");
   }
   function wireSplitters() {
@@ -30566,6 +31943,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         openCreateTable();
         return;
       }
+      if (action === "er-diagram") {
+        void openErDiagram();
+        return;
+      }
       if (action === "create-database") {
         openCreateDatabase();
         return;
@@ -30629,6 +32010,40 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     $("btnSaveQuery").addEventListener("click", () => {
       saveCurrentQuery();
     });
+    $("btnDashboard")?.addEventListener("click", () => {
+      void openDashboard();
+    });
+    window.addEventListener("sqlens:toast", (event) => {
+      const detail = event.detail || {};
+      if (!detail.message) {
+        return;
+      }
+      toast(detail.message, detail.kind === "err" ? "err" : "ok");
+    });
+    window.addEventListener("sqlens:show-results", (event) => {
+      const kind = event.detail?.kind || "";
+      state.query.useReact = true;
+      state.query.reactKind = ["dashboard", "erDiagram"].includes(kind) ? kind : "chart";
+      state.consoleTab = "result";
+      showReactConsole();
+      setConsoleTab("result");
+      console.info("[sqlens] show react results", kind);
+    });
+    window.addEventListener("sqlens:schema-changed", (event) => {
+      const detail = event.detail || {};
+      const conn = activeConnection();
+      if (!conn || detail.connectionId && detail.connectionId !== conn.id) {
+        return;
+      }
+      const schema = detail.schemaName || state.currentDatabase || "";
+      state.tables.delete(schema);
+      state.columns.clear();
+      renderRail();
+      if (schema) {
+        void loadTables(schema).catch((error) => toast(error.message || String(error), "err"));
+      }
+      console.info("[sqlens] refresh schema after structure change", schema);
+    });
     dom.limitSelect.addEventListener("change", () => {
     });
     $("btnClearConsole").addEventListener("click", () => {
@@ -30640,10 +32055,15 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         void clearHistory().catch((error) => toast(error.message, "err"));
         return;
       }
+      clearResults();
       state.query.result = null;
       state.query.error = "";
       state.query.sql = "";
+      state.query.useReact = false;
+      state.query.reactInstanceId = "";
+      state.query.reactKind = "";
       dom.consoleMeta.textContent = "";
+      showLegacyConsole();
       renderResult();
     });
     dom.tabResult.addEventListener("click", () => {
@@ -31014,21 +32434,29 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       return;
     }
     setToken(initial.token);
+    onUnauthorized(handleSessionExpired);
     if (!initial.theme) {
       applyTheme({ dark: window.matchMedia?.("(prefers-color-scheme: dark)").matches, tokens: initial.tokens });
     }
     listenTheme((theme2) => {
       applyTheme({ dark: theme2.dark, tokens: theme2.tokens });
     });
+    await waitForWorkbench();
     initEditor();
     wireRail();
     wireTableMenu();
     wireWorkbench();
     wireModal();
     wireSplitters();
-    await loadHistory();
+    await loadHistory().catch(() => void 0);
+    if (sessionExpired) {
+      return;
+    }
     setStatus("run", "\u52A0\u8F7D\u4E2D");
     const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);
+    if (sessionExpired) {
+      return;
+    }
     for (const result of results) {
       if (result.status === "rejected") {
         toast(result.reason?.message || String(result.reason), "err");
@@ -31036,6 +32464,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     if (!state.schemas.length && activeConnection()?.connected) {
       await loadDatabaseContext().catch((error) => toast(error.message, "err"));
+      if (sessionExpired) {
+        return;
+      }
     }
     if (state.settings === null) {
       api("/settings").then((settings) => {
@@ -31045,6 +32476,14 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     void connectLogs();
     updateContext();
     renderConsole();
+  }
+  function waitForWorkbench() {
+    if (document.readyState !== "loading") {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
+    });
   }
   void boot();
 })();

@@ -821,6 +821,8 @@ table.grid {
 }
 .toast.err { background: var(--red); color: #fff; }
 .toast.ok { background: var(--green); color: #fff; }
+/* 会话失效等不可恢复的问题需要常驻提示，不参与自动消失。 */
+.toast.sticky { pointer-events: auto; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(7px); } }
 
 .modal-scrim {
@@ -1746,3 +1748,27 @@ table.grid {
   resize: vertical;
 }
 .tree-row.redis-more { padding-left: 22px; color: var(--accent); font-size: 10.5px; }
+
+/* 仪表盘选择弹层：列出已有仪表盘与新建入口，条目保持整行可点。 */
+.dash-pick-list { display: flex; flex-direction: column; gap: 4px; padding-bottom: 4px; }
+.dash-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-s);
+  color: var(--fg);
+  font-size: var(--fs-m);
+  text-align: left;
+}
+.dash-pick-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-align: center;
+}

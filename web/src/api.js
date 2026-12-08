@@ -7,6 +7,22 @@
 
 let pageToken = "";
 
+/** 令牌失效时的回调；由页面外壳注册，用于提示用户重新打开页面。 */
+let unauthorizedHandler = null;
+
+/**
+ * 页面令牌失效错误。
+ *
+ * 与普通网络错误区分开：令牌失效无法靠重试恢复，调用方应当停止轮询
+ * 并把「重新打开页面」的处置方式告诉用户。
+ */
+export class UnauthorizedError extends Error {
+  constructor() {
+    super("页面令牌已失效，请从 magpie 侧栏重新打开 Sqlens");
+    this.name = "UnauthorizedError";
+  }
+}
+
 /**
  * 计算 API 前缀。
  *
@@ -23,6 +39,35 @@ function apiBase() {
 /** 设置当前页面的访问令牌。 */
 export function setToken(token) {
   pageToken = String(token || "");
+}
+
+/**
+ * 注册令牌失效回调。
+ *
+ * 宿主重启或令牌文件被重建后，旧页面持有的令牌会失效；此时需要由页面
+ * 外壳重新向宿主换取令牌，而不是让请求在后台持续失败。
+ *
+ * @param {null | (() => Promise<boolean>)} handler 返回 true 表示已恢复
+ */
+export function onUnauthorized(handler) {
+  unauthorizedHandler = handler;
+}
+
+/**
+ * 处理 401：通知页面外壳，并抛出不可重试的令牌失效错误。
+ *
+ * 宿主重启或令牌文件重建后，旧页面持有的令牌不再被接受；此时继续按
+ * 固定间隔重试既不会成功，也会把真实原因淹没在控制台噪声里。
+ *
+ * @returns {never}
+ */
+function rejectUnauthorized() {
+  try {
+    unauthorizedHandler?.();
+  } catch (error) {
+    console.error("[sqlens] 令牌失效回调执行失败", error);
+  }
+  throw new UnauthorizedError();
 }
 
 /** 返回带认证头的请求头。 */
@@ -66,6 +111,7 @@ export async function api(path, options = {}) {
     body,
     signal: options.signal,
   });
+  if (response.status === 401) { rejectUnauthorized(); }
   if (!response.ok) { throw await toError(response); }
   if (response.status === 204) { return null; }
   const text = await response.text();
@@ -96,6 +142,7 @@ export async function stream(path, options) {
     body,
     signal: options.signal,
   });
+  if (response.status === 401) { rejectUnauthorized(); }
   if (!response.ok) { throw await toError(response); }
   if (!response.body) { throw new Error("服务端没有返回数据流"); }
 
