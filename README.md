@@ -129,6 +129,7 @@ npm run dev
 
 - 工具命名与 sqlens 自带 MCP 保持一致，已有提示词可以直接迁移。
 - 插件启动后自动更新 `~/.config/magpie/library.json` 中的 `sqlens` 条目，写入真实的 `http://127.0.0.1:37421/mcp` 端点与 Bearer 令牌，并同步 `applied` 中各助手的 MCP 列表；无需手工编辑配置。
+- 资源库写入后，需执行 `magpie library sync`（或在 magpie 应用内触发同步）才会下发到 Claude、Codex 等助手；安装插件本身不包含实时轮询。
 - 本插件与 sqlens VS Code 扩展共用 `37421` 端口与 `~/.config/sqlens/mcp-token`，通过 `/health` 指纹互认，整机只运行一个 MCP 服务；先启动者持有端口，退出后另一方在 5 秒内接管。
 - 历史条目 `magpie-sqlens`、`sqlens-magpie` 会在注册时自动清理，避免同名工具重复下发。
 
