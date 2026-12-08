@@ -415,6 +415,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   const escStateRef = useRef<{ target: 'filter' | 'quickview' | null; count: number; time: number }>({ target: null, count: 0, time: 0 });
   const [headerTooltip, setHeaderTooltip] = useState<HeaderTooltipState | null>(null);
   const headerTooltipTimerRef = useRef<number | undefined>(undefined);
+  // Tracks where a header-name press started so a drag (text selection) can be
+  // told apart from a plain click (select whole column) on release.
+  const headerPressRef = useRef<{ x: number; y: number } | null>(null);
+  // Tracks a press that started on the sort button. A text drag released over
+  // the button must not be mistaken for a sort click.
+  const sortPressRef = useRef<{ x: number; y: number } | null>(null);
 
   function addLog(level: GridLogEntry['level'], message: string, query?: string, executionTime?: number) {
     const entry: GridLogEntry = {
@@ -2052,9 +2058,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     };
     const onSelectStart = (event: Event) => {
       if (sqlPreview.open || !gridVisible()) { return; }
-      const target = event.target as HTMLElement | null;
+      // selectstart reports the text node under the cursor, not the element,
+      // so resolve through the parent before deciding whether to allow it.
+      const raw = event.target as Node | null;
+      const target = raw instanceof Element ? raw : raw?.parentElement ?? null;
       // Mouse drags inside cells / headers / inputs stay untouched.
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], td.cell, th, .log-detail-message, .log-detail-query-text, .sql-preview-error')) {
+      if (target && target.closest('input, textarea, select, [contenteditable="true"], td.cell, th, .log-detail-message, .log-detail-query-text, .sql-preview-error')) {
         return;
       }
       event.preventDefault();
@@ -2093,7 +2102,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     : [];
 
   return (
-    <div className="datagrid" ref={gridRef} onKeyDown={handleKeyDown} onMouseDown={() => gridRef.current?.focus()} tabIndex={0}>
+    <div className="datagrid" ref={gridRef} onKeyDown={handleKeyDown} onMouseDown={(e) => {
+      // Focusing the grid collapses an in-progress text selection, so leave
+      // column-name drags alone and let the browser handle them natively.
+      if ((e.target as HTMLElement).closest('.column-header-th .col-name')) { return; }
+      gridRef.current?.focus();
+    }} tabIndex={0}>
       {/* Toolbar */}
       <div className="datagrid-toolbar">
         <div className="toolbar-left">
@@ -2278,7 +2292,16 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                     return (
                       <tr key={ci} className="vertical-field-row">
                         <th className="vertical-field-name" title={buildColumnTooltip(col)}>
-                          <span className="col-name">{col.isPrimaryKey && <span className="pk-icon"><Icon name="key" size={12} /></span>}{col.name}</span>
+                          <span
+                            className="col-name"
+                            draggable={false}
+                            onDragStart={(e) => {
+                              // Pressing inside an existing text selection would
+                              // otherwise start a native text drag and drop the
+                              // selection instead of letting the user re-select.
+                              e.preventDefault();
+                            }}
+                          >{col.isPrimaryKey && <span className="pk-icon"><Icon name="key" size={12} /></span>}{col.name}</span>
                           <span className="col-type">{formatColumnType(col)}</span>
                         </th>
                         {pageRows.map((item, visIdx) => {
@@ -2355,9 +2378,28 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                           // Keep the default action on the column name so it can
                           // be drag-selected and copied; elsewhere on the header
                           // the mousedown only selects the column.
-                          if (!(e.target as HTMLElement).closest('.col-name')) { e.preventDefault(); }
+                          if ((e.target as HTMLElement).closest('.col-name')) {
+                            // Drop any previous header selection first: pressing
+                            // inside an existing selection would otherwise be
+                            // treated as a text drag and collapse it on release.
+                            window.getSelection()?.removeAllRanges();
+                            headerPressRef.current = { x: e.clientX, y: e.clientY };
+                            return;
+                          }
+                          headerPressRef.current = null;
+                          e.preventDefault();
                         }}
-                        onClick={(e) => selectColumn(i)}
+                        onClick={(e) => {
+                          // A press that moved is a text drag; keep its selection
+                          // instead of turning the release into a column click.
+                          const press = headerPressRef.current;
+                          headerPressRef.current = null;
+                          if (press) {
+                            const moved = Math.abs(e.clientX - press.x) > 2 || Math.abs(e.clientY - press.y) > 2;
+                            if (moved) { return; }
+                          }
+                          selectColumn(i);
+                        }}
                         onMouseEnter={(e) => {
                           // The sort button lives inside the header and carries
                           // its own hint, so only cover the rest of the cell.
@@ -2368,7 +2410,18 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                         onMouseLeave={hideHeaderTooltip}>
                         <div className="header-content-wrapper">
                           <span className="col-name">{col.isPrimaryKey && <span className="pk-icon"><Icon name="key" size={12} /></span>}{col.name}</span>
-                          <button className="sort-action-btn" onClick={(e) => toggleSort(i, e)}
+                          <button className="sort-action-btn"
+                            onMouseDown={(e) => { sortPressRef.current = { x: e.clientX, y: e.clientY }; }}
+                            onClick={(e) => {
+                              // Only a press that started here and stayed put is
+                              // a real sort click; otherwise it ends a drag.
+                              const press = sortPressRef.current;
+                              sortPressRef.current = null;
+                              if (!press) { return; }
+                              const moved = Math.abs(e.clientX - press.x) > 2 || Math.abs(e.clientY - press.y) > 2;
+                              if (moved) { return; }
+                              toggleSort(i, e);
+                            }}
                             onMouseEnter={(e) => scheduleHeaderTooltip(e.currentTarget, 'Sort (hold Ctrl for multi-sort)')}
                             onMouseLeave={hideHeaderTooltip}>
                             <Icon name={colSort ? (colSort.direction === 'asc' ? 'chevronUp' : 'chevronDown') : 'sort'} size={12} />

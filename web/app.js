@@ -26129,6 +26129,7 @@ ${match.trim().toUpperCase()} `);
   var chartConfigs = /* @__PURE__ */ new Map();
   var currentDashboardId = "";
   var DASHBOARD_INSTANCE_ID = "dashboard";
+  var MCP_INSTANCE_ID = "mcp-server";
   function locale() {
     return currentLocale();
   }
@@ -26169,6 +26170,9 @@ ${match.trim().toUpperCase()} `);
       return schema ? `ER Diagram: ${schema}` : "ER Diagram";
     }
     return schema ? `ER \u56FE \xB7 ${schema}` : "ER \u56FE";
+  }
+  function mcpTitle() {
+    return locale() === "zh" ? "MCP \u914D\u7F6E" : "MCP Config";
   }
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -26536,6 +26540,52 @@ ${match.trim().toUpperCase()} `);
     console.info("[panel-bridge] open dashboard tab", existing ? "activate" : "create");
     showResults("dashboard");
   }
+  function showMcpServer() {
+    remember(MCP_INSTANCE_ID, {
+      kind: "mcp",
+      tabTitle: mcpTitle()
+    });
+    emit({
+      type: "mcpStatus",
+      instanceId: MCP_INSTANCE_ID,
+      tabKind: "mcp",
+      tabTitle: mcpTitle(),
+      activate: true,
+      remount: true,
+      data: null
+    });
+    showResults("mcp");
+    console.info("[panel-bridge] open mcp config tab", MCP_INSTANCE_ID);
+  }
+  async function loadMcpStatus(instanceId = MCP_INSTANCE_ID) {
+    try {
+      const status = await api("/mcp/status");
+      emit({ type: "mcpStatus", instanceId, data: status });
+      console.info("[panel-bridge] mcp status loaded", status?.endpoint, status?.writeMode);
+    } catch (error) {
+      emit({ type: "error", instanceId, data: { message: `\u8BFB\u53D6 MCP \u914D\u7F6E\u5931\u8D25\uFF1A${errorText(error)}` } });
+    }
+  }
+  async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
+    try {
+      const config2 = await api("/mcp/config");
+      const ok = await writeClipboard(JSON.stringify(config2, null, 2));
+      notify(ok ? "MCP \u914D\u7F6E\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", ok ? "ok" : "err");
+      console.info("[panel-bridge] mcp config copied", ok);
+    } catch (error) {
+      notify(`\u590D\u5236 MCP \u914D\u7F6E\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+    }
+  }
+  async function updateMcpPolicy(instanceId, patch) {
+    try {
+      await api("/settings", { method: "PUT", body: patch });
+      await loadMcpStatus(instanceId);
+      notify("MCP \u8BBF\u95EE\u7B56\u7565\u5DF2\u66F4\u65B0", "ok");
+      console.info("[panel-bridge] mcp policy updated", JSON.stringify(patch));
+    } catch (error) {
+      notify(`\u66F4\u65B0 MCP \u7B56\u7565\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+    }
+  }
   async function refreshDashboard(options = {}) {
     try {
       let dashboard = await currentDashboard();
@@ -26873,6 +26923,24 @@ ${match.trim().toUpperCase()} `);
       rows: result.rows || []
     };
   }
+  function mergeColumnMeta(columns, knownColumns) {
+    const resultColumns = Array.isArray(columns) ? columns : [];
+    const known = new Map(
+      (Array.isArray(knownColumns) ? knownColumns : []).filter((column) => column && column.name).map((column) => [column.name, column])
+    );
+    return resultColumns.map((column) => {
+      const meta2 = known.get(column.name);
+      if (!meta2) {
+        return column;
+      }
+      return {
+        ...column,
+        ...meta2,
+        name: column.name,
+        comment: column.comment || meta2.comment
+      };
+    });
+  }
   async function fetchPage(message) {
     const instanceId = message.instanceId;
     const context = contextOf(instanceId);
@@ -26897,11 +26965,13 @@ ${match.trim().toUpperCase()} `);
           columns: context.columns || []
         }
       });
-      remember(instanceId, { hasMore: response.hasMore, columns: response.result?.columns || context.columns });
+      const resultColumns = mergeColumnMeta(response.result?.columns, context.columns);
+      const result = response.result ? { ...response.result, columns: resultColumns } : response.result;
+      remember(instanceId, { hasMore: response.hasMore, columns: resultColumns });
       emit({
         type: "pageData",
         instanceId,
-        data: response.result,
+        data: result,
         page: response.page,
         hasMore: response.hasMore,
         pageSize,
@@ -27047,6 +27117,8 @@ ${match.trim().toUpperCase()} `);
           await refreshDashboard();
         } else if (message.instanceId && context?.kind === "erDiagram") {
           await loadErDiagram(message.instanceId);
+        } else if (message.instanceId && context?.kind === "mcp") {
+          await loadMcpStatus(message.instanceId);
         } else if (message.instanceId && context?.lastMessage) {
           emit(context.lastMessage);
         } else if (message.instanceId && context?.lastResult) {
@@ -27168,6 +27240,30 @@ ${match.trim().toUpperCase()} `);
       case "saveImage":
         downloadBase64(message.data?.fileName, message.data?.base64);
         return;
+      case "mcpGetStatus":
+        await loadMcpStatus(message.instanceId);
+        return;
+      case "mcpCopyEndpoint": {
+        const endpoint = message.data?.endpoint || "";
+        const ok = await writeClipboard(endpoint);
+        notify(ok ? "MCP \u7AEF\u70B9\u5DF2\u590D\u5236" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", ok ? "ok" : "err");
+        return;
+      }
+      case "mcpCopyConfig":
+        await copyMcpConfig(message.instanceId);
+        return;
+      case "mcpToggleReadOnly":
+        await updateMcpPolicy(message.instanceId, { readOnly: Boolean(message.data?.readOnly) });
+        return;
+      case "mcpToggleWrite":
+        await updateMcpPolicy(message.instanceId, {
+          readOnly: false,
+          allowWrite: Boolean(message.data?.allowWrite)
+        });
+        return;
+      case "mcpToggleDdl":
+        await updateMcpPolicy(message.instanceId, { allowDdl: Boolean(message.data?.allowDdl) });
+        return;
       case "closePanelTab":
         contexts.delete(message.instanceId);
         chartConfigs.delete(message.instanceId);
@@ -27216,6 +27312,7 @@ ${match.trim().toUpperCase()} `);
       showTableStructure,
       showErDiagram,
       openDashboard,
+      showMcpServer,
       clear: clearResults,
       clearResults
     };
@@ -27251,7 +27348,7 @@ ${match.trim().toUpperCase()} `);
     copy: '<rect x="7" y="7" width="8.4" height="9" rx="1.6"/><path d="M12.4 7V5.6A1.6 1.6 0 0 0 10.8 4H5.6A1.6 1.6 0 0 0 4 5.6v7.2a1.6 1.6 0 0 0 1.6 1.6H7"/>',
     close: '<path d="M5 5l10 10M15 5L5 15"/>',
     search: '<circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>',
-    settings: '<circle cx="10" cy="10" r="2.3"/><path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"/>',
+    settings: '<path d="M16.27 8.7l1.66.24v2.12l-1.66.24-1.32 3.19 1.01 1.34-1.51 1.51-1.34-1.01-3.19 1.32-.24 1.66H8.94l-.24-1.66-3.19-1.32-1.34 1.01-1.51-1.51 1.01-1.34-1.32-3.19-1.66-.24V8.94l1.66-.24 1.32-3.19-1.01-1.34 1.51-1.51 1.34 1.01 3.19-1.32.24-1.66h2.12l.24 1.66 3.19 1.32 1.34-1.01 1.51 1.51-1.01 1.34z"/><circle cx="10" cy="10" r="2.6"/>',
     empty: '<path d="M4 5.5h12v9H4z"/><path d="M7 9h6M7 11.5h4"/>',
     download: '<path d="M10 3.5v9M6.2 9l3.8 3.8L13.8 9"/><path d="M4 16.5h12"/>',
     filter: '<path d="M3.5 5.5h13l-5 5.5v4.2l-3 1.3v-5.5z"/>',
@@ -27427,6 +27524,13 @@ ${match.trim().toUpperCase()} `);
   function matchesFilter(text) {
     return !state.filter || String(text || "").toLowerCase().includes(state.filter);
   }
+  function treeComment(comment2, limit = 8) {
+    const text = String(comment2 ?? "").replace(/\s+/g, " ").trim();
+    if (!text || text.toUpperCase() === "VIEW") {
+      return "";
+    }
+    return text.length > limit ? `${text.slice(0, limit)}\u2026` : text;
+  }
   function renderRail() {
     const conn = activeConnection();
     dom.railMeta.textContent = `${state.connections.length} \u8FDE\u63A5`;
@@ -27563,7 +27667,8 @@ ${match.trim().toUpperCase()} `);
     </section>`;
   }
   function renderSavedQueriesSection() {
-    const groups = state.savedQueries || [];
+    const conn = activeConnection();
+    const groups = conn ? (state.savedQueries || []).filter((group) => group.connectionId === conn.id) : [];
     const total = groups.reduce((sum, group) => sum + (group.queries?.length || 0), 0);
     const rows = [];
     for (const group of groups) {
@@ -27591,7 +27696,7 @@ ${match.trim().toUpperCase()} `);
         <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${queryRows}</div>
       </div>`);
     }
-    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
+    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : !conn ? `<div class="sec-empty">\u9009\u62E9\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002</div>` : groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u300C<b>${esc(conn.name)}</b>\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
     return `
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
       <div class="sec-head">
@@ -27644,7 +27749,7 @@ ${match.trim().toUpperCase()} `);
       const expanded = state.schemaExpanded.has(name2) || Boolean(state.filter);
       const tables = state.tables.get(name2) || [];
       const loading = state.schemaLoading.has(name2);
-      const visibleTables = tables.filter((table) => matchesFilter(`${table.name} ${name2}`));
+      const visibleTables = tables.filter((table) => matchesFilter(`${table.name} ${table.comment || ""} ${name2}`));
       const count = tables.length ? `${tables.length}` : "";
       rows.push(`
       <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name2)}" tabindex="0" role="button">
@@ -27669,11 +27774,13 @@ ${match.trim().toUpperCase()} `);
         const open = state.tableExpanded.has(key);
         const columns = state.columns.get(key) || [];
         const columnLoading = state.tableLoading.has(key);
+        const tableComment = treeComment(table.comment);
         rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button">
+        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
           <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
           ${icon("table")}
-          <span class="tree-name">${esc(table.name)}</span>
+          <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
+          ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
           <span class="tree-meta">${esc(table.type === "view" ? "view" : "")}</span>
           <span class="tree-actions">
             <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u63D2\u5165\u8868\u540D">${icon("insert")}</button>
@@ -27690,10 +27797,12 @@ ${match.trim().toUpperCase()} `);
         }
         for (const column of columns) {
           const type = column.type || column.rawType || "";
+          const comment2 = treeComment(column.comment);
           rows.push(`
-          <div class="tree-row column-row" data-action="insert-column" data-schema="${esc(name2)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" tabindex="0" role="button" title="\u63D2\u5165\u5217\u540D">
+          <div class="tree-row column-row" data-schema="${esc(name2)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
             ${icon("column")}
-            <span class="tree-name">${esc(column.name)}</span>
+            <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
+            ${comment2 ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment2)}</span>` : ""}
             ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
             <span class="col-type">${esc(String(type).slice(0, 28))}</span>
           </div>`);
@@ -29001,6 +29110,16 @@ ${match.trim().toUpperCase()} `);
     dom.consoleMeta.textContent = scope ? `ER \u56FE \xB7 ${scope}` : "ER \u56FE";
     console.info("[sqlens] dispatch er diagram", conn.id, scope || "all");
   }
+  function openMcpServer() {
+    state.query.useReact = true;
+    state.query.reactKind = "mcp";
+    showMcpServer();
+    showReactConsole();
+    state.consoleTab = "result";
+    setConsoleTab("result");
+    dom.consoleMeta.textContent = "MCP \u914D\u7F6E";
+    console.info("[sqlens] dispatch mcp config tab");
+  }
   async function showTableDdl(schema, table) {
     const conn = activeConnection();
     if (!conn) {
@@ -29647,7 +29766,7 @@ ${match.trim().toUpperCase()} `);
     if (!state.query.useReact) {
       return false;
     }
-    if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram"].includes(state.query.reactKind)) {
+    if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram", "mcp"].includes(state.query.reactKind)) {
       return true;
     }
     const result = state.query.result;
@@ -31814,6 +31933,11 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       if (!target) {
         return;
       }
+      const nameNode = event.target.closest(".tree-name.selectable");
+      const selection = window.getSelection();
+      if (nameNode && selection && !selection.isCollapsed && selection.toString().trim() && (selection.containsNode(nameNode, true) || nameNode.contains(selection.anchorNode))) {
+        return;
+      }
       const action = target.dataset.action;
       if (action === "toggle-section") {
         const section = target.dataset.section;
@@ -31960,11 +32084,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         void previewTable(target.dataset.schema, target.dataset.table);
         return;
       }
-      if (action === "insert-column") {
-        editor.insert(target.dataset.column);
-        editor.focus();
-        return;
-      }
     });
     dom.railStack.addEventListener("change", (event) => {
       if (event.target.id === "dbSelect") {
@@ -32013,6 +32132,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     $("btnDashboard")?.addEventListener("click", () => {
       void openDashboard();
     });
+    $("btnMcp")?.addEventListener("click", () => {
+      openMcpServer();
+    });
     window.addEventListener("sqlens:toast", (event) => {
       const detail = event.detail || {};
       if (!detail.message) {
@@ -32023,7 +32145,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     window.addEventListener("sqlens:show-results", (event) => {
       const kind = event.detail?.kind || "";
       state.query.useReact = true;
-      state.query.reactKind = ["dashboard", "erDiagram"].includes(kind) ? kind : "chart";
+      state.query.reactKind = ["dashboard", "erDiagram", "mcp"].includes(kind) ? kind : "chart";
       state.consoleTab = "result";
       showReactConsole();
       setConsoleTab("result");

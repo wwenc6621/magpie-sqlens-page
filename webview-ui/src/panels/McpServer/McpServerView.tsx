@@ -4,40 +4,46 @@ import Icon from '../../components/Icon';
 import { t } from '../../i18n';
 import './McpServer.css';
 
-interface RegisteredAssistant {
-  id: string;
+interface McpToolSummary {
   name: string;
-  registered: boolean;
-  configPath: string;
+  description: string;
 }
 
 interface McpStatusData {
-  enabled: boolean;
+  /** 工具已注册到 magpie Library，页面按可用状态展示。 */
   running: boolean;
-  /** Server is owned by another VS Code window / IDE and merely reused here. */
-  external?: boolean;
   endpoint: string;
   port: number;
-  token: string;
+  transport: string;
+  /** 服务端已脱敏的 Authorization，仅用于展示。 */
+  tokenMasked: string;
+  hasToken: boolean;
   readOnly: boolean;
-  writeMode: string;
-  confirmNotification: string;
+  allowWrite: boolean;
+  allowDdl: boolean;
+  writeMode: 'readonly' | 'write' | 'ddl';
   maxRows: number;
-  registeredAssistants: RegisteredAssistant[];
-  activity: { entries: number; pending: number };
+  allowedConnections: string[];
+  blockedTables: string[];
+  toolCount: number;
+  tools: McpToolSummary[];
+  configPath: string;
+  source: 'library' | 'default';
 }
 
 export default function McpServerView({ instanceId = 'mcp-server' }: { instanceId?: string }) {
   const post = useCallback((message: any) => postRaw({ ...message, instanceId }), [instanceId]);
   const [data, setData] = useState<McpStatusData | null>(null);
-  const [revealToken, setRevealToken] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const unsub = onMessage((msg: any) => {
       if (msg?.instanceId !== instanceId) { return; }
       if (msg.type === 'mcpStatus') {
         setData(msg.data);
-        setRevealToken(false);
+        setError('');
+      } else if (msg.type === 'error') {
+        setError(msg.data?.message || t('Failed to load MCP configuration'));
       }
     });
     post({ type: 'ready' });
@@ -45,17 +51,30 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
     return unsub;
   }, [instanceId, post]);
 
+  /** 重新读取 MCP 状态，用于手动刷新。 */
   const refresh = () => post({ type: 'mcpGetStatus' });
-  const start = () => post({ type: 'mcpStart' });
-  const stop = () => post({ type: 'mcpStop' });
-  const regenerate = () => post({ type: 'mcpRegenerateToken' });
-  const copyEndpoint = () => post({ type: 'mcpCopyEndpoint' });
+  /** 复制端点地址。 */
+  const copyEndpoint = () => post({ type: 'mcpCopyEndpoint', data: { endpoint: data?.endpoint || '' } });
+  /** 复制完整客户端配置，令牌只在剪贴板中出现。 */
   const copyConfig = () => post({ type: 'mcpCopyConfig' });
-  const register = () => post({ type: 'mcpRegister' });
+  /** 切换只读与读写模式。 */
   const toggleReadOnly = () => post({ type: 'mcpToggleReadOnly', data: { readOnly: !data?.readOnly } });
-  const toggleAutoApprove = () => post({ type: 'mcpToggleAutoApprove', data: { autoApprove: data?.writeMode !== 'allow' } });
-  const setConfirmNotification = (value: string) => post({ type: 'mcpSetConfirmNotification', data: { confirmNotification: value } });
-  const openActivity = () => post({ type: 'mcpOpenActivity' });
+  /** 切换写操作许可。 */
+  const toggleWrite = () => post({ type: 'mcpToggleWrite', data: { allowWrite: !data?.allowWrite } });
+  /** 切换 DDL 许可。 */
+  const toggleDdl = () => post({ type: 'mcpToggleDdl', data: { allowDdl: !data?.allowDdl } });
+
+  if (error) {
+    return (
+      <div className="mcp-panel">
+        <div className="mcp-empty">
+          <Icon name="close" size={30} strokeWidth={1.2} />
+          <p>{error}</p>
+          <button className="mcp-btn" onClick={refresh}>{t('Retry')}</button>
+        </div>
+      </div>
+    );
+  }
 
   if (!data) {
     return (
@@ -68,26 +87,22 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
     );
   }
 
-  const statusClass = data.running ? 'running' : 'stopped';
-  const external = !!data.external;
-  const tokenDisplay = revealToken ? data.token : '•'.repeat(Math.min(24, Math.max(12, data.token.length)));
-  // `writeMode: 'allow'` means writes run without asking; 'confirm' asks.
-  const autoApprove = data.writeMode === 'allow';
+  const tokenDisplay = data.tokenMasked || t('No token');
+  const allowed = data.allowedConnections.length > 0
+    ? data.allowedConnections.join(', ')
+    : t('No restriction');
+  const blocked = data.blockedTables.length > 0
+    ? data.blockedTables.join(', ')
+    : t('No restriction');
 
   return (
     <div className="mcp-panel">
       <div className="mcp-header">
         <div className="mcp-header-left">
-          <div className={`mcp-status-badge ${statusClass}`}>
+          <div className="mcp-status-badge running">
             <Icon name="dot" size={12} className="mcp-dot" />
             <span>{data.running ? t('Running') : t('Stopped')}</span>
           </div>
-          {external && (
-            <span className="mcp-external-note" title={t('Another VS Code window or IDE already started this server; all instances share it.')}>
-              {t('Shared with other windows/IDEs')}
-            </span>
-          )}
-          {/* Switch is on = Read & Write; off = Read-only (matches the label). */}
           <label
             className="mcp-switch"
             title={data.readOnly ? t('Access Mode: Read-only') : t('Access Mode: Read & Write')}
@@ -96,143 +111,85 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
             <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
             <span className="mcp-switch-label">{data.readOnly ? t('Read Only') : t('Read & Write')}</span>
           </label>
-          <label
-            className={`mcp-switch${autoApprove ? ' danger' : ''}${data.readOnly ? ' disabled' : ''}`}
-            title={data.readOnly
-              ? t('Switch to Read & Write first to enable writes')
-              : (autoApprove
-                ? t('Auto-approve is on: AI writes (INSERT/UPDATE/DELETE/CREATE/ALTER) run without confirmation. DROP and TRUNCATE are still blocked.')
-                : t('Every write asks for confirmation'))}
-          >
-            <input type="checkbox" checked={autoApprove} disabled={data.readOnly} onChange={toggleAutoApprove} />
-            <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
-            <span className="mcp-switch-label">
-              {autoApprove ? t('Auto Approve') : t('Confirm writes')}
-            </span>
-          </label>
-          {/* Confirmation display location — only relevant when writes ask
-              for confirmation (Auto Approve off). */}
-          {!autoApprove && !data.readOnly && (
-            <div
-              className="mcp-segmented"
-              title={t('Where to show write confirmations')}
-              role="radiogroup"
-            >
-              <button
-                className={`mcp-segment${(data.confirmNotification || 'panel') === 'panel' ? ' active' : ''}`}
-                onClick={() => setConfirmNotification('panel')}
-              >
-                {t('In AI Activity panel')}
-              </button>
-              <button
-                className={`mcp-segment${data.confirmNotification === 'notification' ? ' active' : ''}`}
-                onClick={() => setConfirmNotification('notification')}
-              >
-                {t('System notification bar')}
-              </button>
-            </div>
-          )}
         </div>
         <div className="mcp-header-actions">
           <button className="mcp-icon-btn" onClick={refresh} title={t('Refresh')}>
             <Icon name="refresh" size={14} />
           </button>
-          {data.running ? (
-            external ? (
-              <button className="mcp-icon-btn" disabled title={t('The server is owned by another window/IDE and cannot be stopped from here.')}>
-                <Icon name="stop" size={14} />
-              </button>
-            ) : (
-              <button className="mcp-icon-btn danger" onClick={stop} title={t('Stop Server')}>
-                <Icon name="stop" size={14} />
-              </button>
-            )
-          ) : (
-            <button className="mcp-icon-btn" onClick={start} title={t('Start Server')}>
-              <Icon name="play" size={14} />
-            </button>
-          )}
-          <button className="mcp-icon-btn" onClick={register} title={t('Register to Assistant...')}>
-            <Icon name="plug" size={14} />
-          </button>
         </div>
       </div>
 
-      {!data.enabled && (
-        <div className="mcp-banner">
-          <Icon name="lock" size={13} />
-          <span>{t('MCP server is disabled in settings (sqlens.mcp.enabled). You can still start it manually below.')}</span>
-        </div>
-      )}
-
-      {/* Endpoint + Token (merged) */}
       <section className="mcp-card">
         <div className="mcp-card-title">{t('Endpoint & Token')}</div>
-        {data.running ? (
-          <>
-            <div className="mcp-endpoint-row">
-              <code className="mcp-endpoint">{data.endpoint}</code>
-              <button className="mcp-btn" onClick={copyEndpoint} title={t('Copy Endpoint')}>
-                <Icon name="copy" size={13} />
-              </button>
-            </div>
-            <div className="mcp-endpoint-row">
-              <code className="mcp-token">{tokenDisplay}</code>
-              <button className="mcp-btn" onClick={() => setRevealToken(v => !v)} title={t('Reveal')}>
-                <Icon name={revealToken ? 'eye' : 'lock'} size={13} />
-              </button>
-              <button className="mcp-btn" onClick={regenerate} title={t('Regenerate')}>
-                <Icon name="refresh" size={13} />
-              </button>
-            </div>
-            <button
-              className="mcp-btn primary mcp-full"
-              onClick={copyConfig}
-              title={t('Copy full MCP config JSON (endpoint + bearer token)')}
-            >
-              <Icon name="copy" size={13} /> {t('Copy MCP Config')}
-            </button>
-          </>
-        ) : (
-          <div className="mcp-muted">{t('Start the server to expose the endpoint.')}</div>
-        )}
+        <div className="mcp-endpoint-row">
+          <code className="mcp-endpoint">{data.endpoint}</code>
+          <button className="mcp-btn" onClick={copyEndpoint} title={t('Copy Endpoint')}>
+            <Icon name="copy" size={13} />
+          </button>
+        </div>
+        <div className="mcp-endpoint-row">
+          <code className="mcp-token">{tokenDisplay}</code>
+        </div>
+        <button
+          className="mcp-btn primary mcp-full"
+          onClick={copyConfig}
+          title={t('Copy full MCP config JSON (endpoint + bearer token)')}
+        >
+          <Icon name="copy" size={13} /> {t('Copy MCP Config')}
+        </button>
         <div className="mcp-hint">{t('Bound to 127.0.0.1 only — not reachable from other machines.')}</div>
-        {external && (
-          <div className="mcp-hint">{t('Another VS Code window or IDE already started this server; every instance shares it.')}</div>
-        )}
       </section>
 
-      {/* Registered assistants */}
+      <section className="mcp-card">
+        <div className="mcp-card-title">{t('Write permissions')}</div>
+        <label className="mcp-switch" title={t('Allow AI to run INSERT/UPDATE/DELETE')}>
+          <input type="checkbox" checked={data.allowWrite} disabled={data.readOnly} onChange={toggleWrite} />
+          <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
+          <span className="mcp-switch-label">{t('Allow writes')}</span>
+        </label>
+        <label className="mcp-switch" title={t('Allow AI to run CREATE/ALTER')}>
+          <input type="checkbox" checked={data.allowDdl} disabled={data.readOnly} onChange={toggleDdl} />
+          <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
+          <span className="mcp-switch-label">{t('Allow DDL')}</span>
+        </label>
+        <div className="mcp-hint">{t('DROP and TRUNCATE are always blocked.')}</div>
+      </section>
+
+      <section className="mcp-card">
+        <div className="mcp-card-title">{t('Scope')}</div>
+        <div className="mcp-kv">
+          <span className="mcp-kv-key">{t('Allowed connections')}</span>
+          <span className="mcp-kv-value" title={allowed}>{allowed}</span>
+        </div>
+        <div className="mcp-kv">
+          <span className="mcp-kv-key">{t('Blocked tables')}</span>
+          <span className="mcp-kv-value" title={blocked}>{blocked}</span>
+        </div>
+        <div className="mcp-kv">
+          <span className="mcp-kv-key">{t('Max rows')}</span>
+          <span className="mcp-kv-value">{data.maxRows}</span>
+        </div>
+        <div className="mcp-kv">
+          <span className="mcp-kv-key">{t('Config source')}</span>
+          <span className="mcp-kv-value" title={data.configPath}>
+            {data.source === 'library' ? t('Library config') : t('Default endpoint')}
+          </span>
+        </div>
+      </section>
+
       <section className="mcp-card">
         <div className="mcp-card-title">
-          {t('Registered Assistants')}
-          <button className="mcp-link" onClick={register}>{t('Register more')}</button>
+          {t('Tools')}
+          <span className="mcp-muted">{data.toolCount}</span>
         </div>
-        {data.registeredAssistants.length === 0 ? (
-          <div className="mcp-muted">{t('No assistants detected.')}</div>
-        ) : (
-          <ul className="mcp-assistants">
-            {data.registeredAssistants.map(a => (
-              <li key={a.id} className={`mcp-assistant${a.registered ? ' on' : ''}`}>
-                <Icon name={a.registered ? 'checkCircle' : 'dot'} size={14} className={a.registered ? 'ok' : 'off'} />
-                <span className="mcp-assistant-name">{a.name}</span>
-                <span className="mcp-assistant-state">{a.registered ? t('Registered') : t('Not registered')}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* AI Activity */}
-      <section className="mcp-card">
-        <div className="mcp-card-title">{t('AI Activity')}</div>
-        <div className="mcp-activity-row">
-          <span className="mcp-activity-meta">
-            {t('{0} calls', data.activity.entries)}{data.activity.pending > 0 ? ` · ${t('{0} pending', data.activity.pending)}` : ''}
-          </span>
-          <button className="mcp-link" onClick={openActivity}>{t('View AI Activity')}</button>
-        </div>
-        <div className="mcp-hint">{t('Open the AI Activity panel to confirm or inspect AI queries.')}</div>
+        <ul className="mcp-tool-list">
+          {data.tools.map(tool => (
+            <li key={tool.name} className="mcp-tool">
+              <code className="mcp-tool-name">{tool.name}</code>
+              <span className="mcp-tool-desc" title={tool.description}>{tool.description}</span>
+            </li>
+          ))}
+        </ul>
       </section>
     </div>
   );

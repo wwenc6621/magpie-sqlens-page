@@ -1,4 +1,5 @@
-import type { QueryResult } from '../core/types';
+import type { ColumnHeader, ColumnInfo, QueryResult } from '../core/types';
+import type { DatabaseDriver } from '../core/drivers/DatabaseDriver';
 import { SecurityGuard } from '../core/mcp/SecurityGuard';
 import { Logger } from '../core/utils/Logger';
 import type { ConnectionService } from './connections';
@@ -125,7 +126,153 @@ export class QueryService {
       }
     }
 
+    // 驱动返回的列头通常只有协议层的通用类型（如 MySQL 的 VAR_STRING），
+    // 注释与声明类型都在数据库目录中，序列化前统一补齐，供结果表头展示。
+    result = await this.enrichColumnMeta(entry.driver, result);
+
     return serializeQueryResult(result);
+  }
+
+  /**
+   * 为查询结果列补齐数据库目录元数据。
+   *
+   * 补齐声明类型、精度与注释：PostgreSQL 的结果列只带 pg_class OID
+   * 与 attnum，需直接查询 pg_attribute；其他关系型驱动按来源表读取
+   * 列定义后按列名匹配。取不到来源表或读取失败时保留原列头。
+   */
+  private async enrichColumnMeta(
+    driver: DatabaseDriver,
+    result: QueryResult,
+  ): Promise<QueryResult> {
+    if (!result.columns?.length) { return result; }
+
+    try {
+      // 同一结果集的多个结果分片共享列定义缓存，避免重复查询目录。
+      const cache = new Map<string, ColumnInfo[]>();
+      const enriched = await this.resolveColumnMeta(driver, result.columns, cache);
+      const resultSets = result.resultSets?.length
+        ? await Promise.all(result.resultSets.map(async set => ({
+          ...set,
+          columns: await this.resolveColumnMeta(driver, set.columns, cache),
+        })))
+        : result.resultSets;
+      return { ...result, columns: enriched, ...(resultSets ? { resultSets } : {}) };
+    } catch (error) {
+      this.logger.logError('[query] enrich column meta failed', error);
+      return result;
+    }
+  }
+
+  /**
+   * 按驱动类型解析列元数据。
+   *
+   * PostgreSQL 使用 OID 与 attnum 精确匹配；MySQL、MSSQL 等驱动在
+   * 列头中带来源表名，读取该表的列定义后按名称匹配。
+   */
+  private async resolveColumnMeta(
+    driver: DatabaseDriver,
+    columns: ColumnHeader[],
+    cache: Map<string, ColumnInfo[]>,
+  ): Promise<ColumnHeader[]> {
+    if (driver.driverType === 'postgresql') {
+      return this.resolvePostgresMeta(driver, columns);
+    }
+
+    // SQLite 的 PRAGMA 不提供列注释，来源表解析也没有可用注释。
+    if (driver.driverType === 'sqlite') { return columns; }
+
+    const loadColumns = async (table: string, schema?: string): Promise<ColumnInfo[]> => {
+      const key = `${schema || ''}.${table}`;
+      let cached = cache.get(key);
+      if (!cached) {
+        try {
+          cached = await driver.getColumns(table, schema);
+        } catch {
+          cached = [];
+        }
+        cache.set(key, cached);
+      }
+      return cached;
+    };
+
+    const enriched: ColumnHeader[] = [];
+    for (const column of columns) {
+      if (!column.table) {
+        enriched.push(column);
+        continue;
+      }
+      const candidates = await loadColumns(column.table, column.schema);
+      const info = candidates.find(item => item.name.toLowerCase() === column.name.toLowerCase());
+      if (!info) {
+        enriched.push(column);
+        continue;
+      }
+      enriched.push({
+        ...column,
+        type: info.type || column.type,
+        rawType: info.type || column.rawType,
+        normalizedType: info.normalizedType || column.normalizedType,
+        maxLength: info.maxLength ?? column.maxLength,
+        precision: info.precision ?? column.precision,
+        scale: info.scale ?? column.scale,
+        comment: info.comment || column.comment,
+      });
+    }
+
+    const commentCount = enriched.filter(column => column.comment).length;
+    if (commentCount > 0) {
+      this.logger.logInfo(`[query] column meta resolved: ${driver.driverType} comments=${commentCount}/${columns.length}`);
+    }
+    return enriched;
+  }
+
+  /**
+   * 通过 PostgreSQL 系统目录补齐列类型与注释。
+   *
+   * 结果列头中的 table 为 pg_class OID，columnId 为 attnum，两者
+   * 组合可唯一确定字段，format_type 给出声明类型，col_description
+   * 给出注释。
+   */
+  private async resolvePostgresMeta(
+    driver: DatabaseDriver,
+    columns: ColumnHeader[],
+  ): Promise<ColumnHeader[]> {
+    const targets = columns.filter(column =>
+      column.table && Number.isFinite(Number(column.table)) && column.columnId !== undefined);
+    if (targets.length === 0) { return columns; }
+
+    const oids = [...new Set(targets.map(column => Number(column.table)))];
+    const meta = new Map<string, { type: string; comment: string }>();
+    const res = await driver.query(
+      `SELECT a.attrelid::text AS oid, a.attnum::text AS attnum,
+              format_type(a.atttypid, a.atttypmod) AS type,
+              col_description(a.attrelid, a.attnum) AS comment
+       FROM pg_attribute a
+       WHERE a.attrelid = ANY($1::oid[]) AND a.attnum > 0 AND NOT a.attisdropped`,
+      [oids],
+    );
+    for (const row of res.rows as unknown as unknown[][]) {
+      meta.set(`${row[0]}:${row[1]}`, {
+        type: typeof row[2] === 'string' ? row[2] : '',
+        comment: typeof row[3] === 'string' ? row[3] : '',
+      });
+    }
+
+    const enriched = columns.map(column => {
+      if (!column.table || column.columnId === undefined) { return column; }
+      const info = meta.get(`${column.table}:${column.columnId}`);
+      if (!info) { return column; }
+      return {
+        ...column,
+        type: info.type || column.type,
+        rawType: info.type || column.rawType,
+        comment: info.comment || column.comment,
+      };
+    });
+    if (meta.size > 0) {
+      this.logger.logInfo(`[query] postgres column meta resolved: ${meta.size}`);
+    }
+    return enriched;
   }
 
   /**

@@ -235,6 +235,8 @@
 }
 
 .mcp-switch-track {
+  display: inline-block;
+  flex: none;
   position: relative;
   width: 36px;
   height: 20px;
@@ -366,4 +368,72 @@
 .mcp-activity-meta {
   font-size: 13px;
   color: var(--vscode-foreground);
+}
+
+/* 作用域键值行：键固定宽度，值可截断并保留悬浮全文。 */
+.mcp-kv {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.mcp-kv-key {
+  flex: none;
+  width: 132px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.mcp-kv-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-foreground);
+}
+
+/* 工具清单：每行工具名与描述，描述过长时省略。 */
+.mcp-tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mcp-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 3px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--vscode-widget-border, rgba(255, 255, 255, 0.12)) 60%, transparent);
+}
+
+.mcp-tool:last-child {
+  border-bottom: none;
+}
+
+.mcp-tool-name {
+  flex: none;
+  width: 180px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-tool-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

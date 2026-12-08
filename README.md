@@ -10,7 +10,7 @@
 - 支持在页面内新建表；MySQL、MariaDB 与 PostgreSQL 支持新建数据库，列类型与常见约束由表单生成。
 - Redis 连接按键类型分组浏览，支持分组展开、按键名筛选、分页加载更多与单键条目查看。
 - 复用 sqlens 的连接文件与驱动实现，已覆盖 MySQL/MariaDB、PostgreSQL、SQLite、Redis、MongoDB、MSSQL、ClickHouse、Elasticsearch，并支持 SSH 隧道。
-- 插件加载时 `server()` 立即返回 `tool` 钩子，magpie 会把这些工具自动注册到 Library 的 MCP 页签，无需手写 `mcp.json`；页面服务与 Node daemon 在后台按需启动，不占用插件加载窗口。
+- 插件加载时 `server()` 立即返回 `tool` 钩子，同时在后台启动共享 MCP 服务，并把 `http://127.0.0.1:37421/mcp` 与共享令牌写入 magpie Library 的 `sqlens` 条目，无需手写 `mcp.json`；页面服务与 Node daemon 在后台按需启动，不占用插件加载窗口。
 - AI 默认只读；写操作、DDL、危险语句分别受设置与安全策略约束。
 
 ## 页面能力
@@ -49,6 +49,13 @@ magpie plugin add /Users/wwenc/Documents/code/extensions/magpie-sqlens-page
 - `/health` 只返回令牌的 SHA-256 前 16 位指纹，不暴露令牌本身。
 - 页面令牌失效后，页面停止日志轮询并将状态灯置为错误，提示从 magpie 侧栏重新打开；不会继续以 `401` 静默重试。
 
+MCP 服务与页面服务使用同一套接管规则，但监听独立端口 `37421`，并与 sqlens VS Code 扩展共用该端口：
+
+- 端口空闲时由本插件监听；端口上已有 `server` 为 `sqlens-mcp`、令牌指纹一致的服务时，直接接管端点，不重复监听。
+- 接管方每 5 秒探测一次；对方退出后立即接管端口，保证 `library.json` 中的端点始终可用。
+- 端口被陌生程序占用时只按 2 秒间隔重试，不顺延端口，避免整机出现第二个 MCP 服务。
+- 令牌指纹由 `~/.config/sqlens/mcp-token` 计算，`/health` 只返回指纹，不返回令牌。
+
 ## 本地调试
 
 ```bash
@@ -65,8 +72,10 @@ npm run dev
 | 收藏的 SQL | `~/.config/sqlens/saved-queries/<connectionId>/<name>.sql` |
 | 插件设置 | `~/.config/magpie/sqlens-page/settings.json` |
 | 仪表盘 | `~/.config/magpie/sqlens-page/dashboards.json` |
+| MCP 共享令牌 | `~/.config/sqlens/mcp-token` |
+| magpie MCP 清单 | `~/.config/magpie/library.json` |
 
-连接文件与收藏 SQL 均与 sqlens VS Code 扩展共用；页面只读取连接配置，凭据不会返回浏览器。仪表盘只保存查询语句与展示配置，不保存结果数据。Windows 下收藏目录为 `%APPDATA%\sqlens\saved-queries`。
+连接文件、收藏 SQL 与 MCP 令牌均与 sqlens VS Code 扩展共用；页面只读取连接配置，凭据不会返回浏览器。仪表盘只保存查询语句与展示配置，不保存结果数据。Windows 下收藏目录为 `%APPDATA%\sqlens\saved-queries`，MCP 令牌位于 `%APPDATA%\sqlens\mcp-token`。
 
 ## MCP 工具
 
@@ -116,11 +125,12 @@ npm run dev
 | `mcpAllowedConnections` | `[]` | AI 可用连接，按 id 或名称匹配；留空表示全部 |
 | `mcpBlockedTables` | `[]` | AI 禁用表，支持 `schema.table` |
 
-## 与旧 sqlens MCP 的取舍
+## 与 sqlens VS Code 扩展的 MCP 协作
 
 - 工具命名与 sqlens 自带 MCP 保持一致，已有提示词可以直接迁移。
-- 新插件由 magpie 自动注册工具，不再需要单独启动 `sqlens mcp` 进程。
-- 两者同时启用会出现同名工具。迁移完成后，建议移除 `~/.config/magpie/library.json` 中旧的 `sqlens` MCP 条目。
+- 插件启动后自动更新 `~/.config/magpie/library.json` 中的 `sqlens` 条目，写入真实的 `http://127.0.0.1:37421/mcp` 端点与 Bearer 令牌，并同步 `applied` 中各助手的 MCP 列表；无需手工编辑配置。
+- 本插件与 sqlens VS Code 扩展共用 `37421` 端口与 `~/.config/sqlens/mcp-token`，通过 `/health` 指纹互认，整机只运行一个 MCP 服务；先启动者持有端口，退出后另一方在 5 秒内接管。
+- 历史条目 `magpie-sqlens`、`sqlens-magpie` 会在注册时自动清理，避免同名工具重复下发。
 
 ## 已知限制
 

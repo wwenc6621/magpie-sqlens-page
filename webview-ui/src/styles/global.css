@@ -7,10 +7,12 @@
  * selectors are scoped to `.console-react` and cannot leak into the shell.
  */
 
-.console-react,
-.console-react *,
-.console-react *::before,
-.console-react *::after {
+/* 使用 :where() 将重置规则的特异性降为 0，避免其覆盖各面板自身的
+   padding/margin（例如页签条留白、MCP 面板内边距）。 */
+:where(.console-react),
+:where(.console-react *),
+:where(.console-react *::before),
+:where(.console-react *::after) {
   box-sizing: border-box;
   margin: 0;
   padding: 0;

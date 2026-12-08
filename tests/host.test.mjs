@@ -99,11 +99,31 @@ function withEnv(values) {
   };
 }
 
+/**
+ * 生成宿主测试使用的 MCP 环境变量。
+ *
+ * 把端口、共享令牌与 Library 全部指向临时目录，避免测试启动真实 MCP
+ * 服务并改写用户 `~/.config/magpie/library.json`。
+ *
+ * @param {{dataDir:string}} dirs 临时目录
+ * @param {number} mcpPort 测试用 MCP 端口
+ * @returns {Record<string,string>} 环境变量表
+ */
+function mcpEnv(dirs, mcpPort) {
+  return {
+    SQLENS_MCP_PORT: String(mcpPort),
+    SQLENS_MCP_TOKEN_FILE: join(dirs.dataDir, "mcp-token"),
+    SQLENS_LIBRARY_FILE: join(dirs.dataDir, "library.json"),
+  };
+}
+
 test("startHost 立即返回，页面目录不产生文件", async () => {
   const dirs = tempDirs();
+  const mcpPort = await freePort();
   const restoreEnv = withEnv({
     SQLENS_BIND_DELAY_MS: "0",
     SQLENS_PAGE_CONFIG: dirs.dataDir,
+    ...mcpEnv(dirs, mcpPort),
   });
   try {
     const started = Date.now();
@@ -142,9 +162,11 @@ test("startHost 立即返回，页面目录不产生文件", async () => {
 
 test("普通加载不创建 daemon，close 释放端口", async () => {
   const dirs = tempDirs();
+  const mcpPort = await freePort();
   const restoreEnv = withEnv({
     SQLENS_BIND_DELAY_MS: "0",
     SQLENS_PAGE_CONFIG: dirs.dataDir,
+    ...mcpEnv(dirs, mcpPort),
   });
   try {
     const host = startHost({ port: 0, pageDir: dirs.pageDir });
@@ -162,9 +184,11 @@ test("普通加载不创建 daemon，close 释放端口", async () => {
 
 test("共享令牌写入 0600，多个实例复用同一令牌", async () => {
   const dirs = tempDirs();
+  const mcpPort = await freePort();
   const restoreEnv = withEnv({
     SQLENS_BIND_DELAY_MS: "0",
     SQLENS_PAGE_CONFIG: dirs.dataDir,
+    ...mcpEnv(dirs, mcpPort),
   });
   try {
     const first = startHost({ port: 0, pageDir: dirs.pageDir });
@@ -187,10 +211,12 @@ test("共享令牌写入 0600，多个实例复用同一令牌", async () => {
 test("端口被同插件实例占用时接管，不重复启动 daemon", async () => {
   const dirs = tempDirs();
   const port = await freePort();
+  const mcpPort = await freePort();
   const restoreEnv = withEnv({
     SQLENS_BIND_DELAY_MS: "0",
     SQLENS_PAGE_CONFIG: dirs.dataDir,
     SQLENS_EXTERNAL_POLL_MS: "50",
+    ...mcpEnv(dirs, mcpPort),
   });
   const owner = startHost({ port, pageDir: dirs.pageDir });
   let adopter = null;
@@ -225,10 +251,12 @@ test("端口被同插件实例占用时接管，不重复启动 daemon", async (
 test("接管方在宿主退出后接管端口并启动自己的 daemon", async () => {
   const dirs = tempDirs();
   const port = await freePort();
+  const mcpPort = await freePort();
   const restoreEnv = withEnv({
     SQLENS_BIND_DELAY_MS: "0",
     SQLENS_PAGE_CONFIG: dirs.dataDir,
     SQLENS_EXTERNAL_POLL_MS: "50",
+    ...mcpEnv(dirs, mcpPort),
   });
   const owner = startHost({ port, pageDir: dirs.pageDir });
   let adopter = null;
@@ -270,6 +298,7 @@ test("接管方在宿主退出后接管端口并启动自己的 daemon", async (
 test("陌生服务占用端口时不接管，等其退出后再绑定", async () => {
   const dirs = tempDirs();
   const port = await freePort();
+  const mcpPort = await freePort();
   const foreign = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ server: "someone-else" }));
@@ -279,6 +308,7 @@ test("陌生服务占用端口时不接管，等其退出后再绑定", async ()
   const restoreEnv = withEnv({
     SQLENS_BIND_DELAY_MS: "0",
     SQLENS_PAGE_CONFIG: dirs.dataDir,
+    ...mcpEnv(dirs, mcpPort),
   });
   let host = null;
   try {

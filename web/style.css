@@ -39,7 +39,7 @@
   --r-s: 6px;
   --r-m: 9px;
   --r-l: 13px;
-  --rail-w: 254px;
+  --rail-w: 288px;
   --editor-h: 52%;
   --ease: cubic-bezier(.2, .7, .2, 1);
   color-scheme: light;
@@ -122,6 +122,14 @@ button[disabled] { cursor: default; opacity: .4; }
 input, select, textarea { outline: none; }
 svg { display: block; }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -1px; }
+
+/* 浏览器默认选区在部分平台被置为透明，这里显式给出可见高亮，
+   让表名、列名等可复制文本在选中时有明确反馈。 */
+::selection {
+  background: rgba(79, 70, 229, .32);
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--fg);
+}
 
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg) 18%, transparent) transparent; }
 *::-webkit-scrollbar { width: 9px; height: 9px; }
@@ -352,9 +360,14 @@ svg { display: block; }
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 3px 0 2px;
-  color: var(--muted);
+  padding: 0 3px 0 4px;
+  /* 分区标题作为独立横条，与下方树内容拉开层级。 */
+  border-top: 1px solid var(--line);
+  border-radius: var(--r-s) var(--r-s) 0 0;
+  background: var(--surface);
+  color: var(--fg-2);
 }
+.rail-pane:first-child .sec-head { border-top: 0; }
 .sec-toggle {
   display: flex;
   align-items: center;
@@ -364,12 +377,12 @@ svg { display: block; }
   padding: 0 4px;
   border-radius: 5px;
   color: inherit;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: .04em;
+  font-size: var(--fs-s);
+  font-weight: 650;
+  letter-spacing: .02em;
   white-space: nowrap;
 }
-.sec-toggle:hover { background: var(--surface); color: var(--fg-2); }
+.sec-toggle:hover { background: var(--surface-2); color: var(--fg); }
 .sec-toggle svg { width: 10px; height: 10px; color: var(--faint); }
 .sec.collapsed .sec-body { display: none; }
 /* 折叠态不再参与剩余空间分配，仅保留标题行高度。 */
@@ -378,7 +391,7 @@ svg { display: block; }
   min-width: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--card);
   color: var(--muted);
   font: 9.5px/14px var(--mono);
   text-align: center;
@@ -519,6 +532,25 @@ svg { display: block; }
 .tree-caret svg { width: 9px; height: 9px; }
 .tree-icon { width: 13px; height: 13px; flex: none; color: var(--muted); }
 .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 表与字段的名称、注释同行展示：名称允许选中复制，注释最多 8 个字符。 */
+.tree-name.selectable {
+  flex: 0 0 auto;
+  max-width: 62%;
+  user-select: text;
+  cursor: text;
+}
+.tree-desc {
+  /* 名称占位后由注释吸收剩余空间，避免注释被类型列挤压成省略号。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+.tree-row.column-row .tree-desc { color: var(--faint); }
 .tree-meta { flex: none; color: var(--faint); font: 9.5px/1 var(--mono); }
 .tree-row:hover .tree-meta { display: none; }
 .tree-actions { flex: none; display: none; gap: 0; }
@@ -528,12 +560,13 @@ svg { display: block; }
 .tree-row.schema-row { margin-top: 2px; color: var(--fg); }
 .tree-row.schema-row .tree-name { font-weight: 500; }
 .tree-row.table-row { padding-left: 22px; }
-.tree-row.column-row { padding-left: 43px; color: var(--muted); min-height: 23px; }
+.tree-row.column-row { padding-left: 34px; gap: 4px; color: var(--muted); min-height: 23px; }
 .tree-row.column-row .tree-name { font-family: var(--mono); font-size: 10.5px; }
 .tree-row.saved-query-row { padding-left: 17px; }
 .tree-row.saved-query-row > svg { color: var(--faint); }
 .tree-row > svg { width: 13px; height: 13px; flex: none; color: var(--muted); }
-.col-type { flex: none; color: var(--faint); font: 9.5px/1.4 var(--mono); max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 类型列只作辅助信息，宽度固定上限，把剩余空间留给字段注释。 */
+.col-type { flex: 0 0 auto; color: var(--faint); font: 9.5px/1.4 var(--mono); max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk-mark { flex: none; color: var(--amber); font: 9px/1 var(--mono); }
 .tree-loading { padding: 3px 8px 5px 22px; color: var(--faint); font-size: 10.5px; }
 
@@ -648,8 +681,9 @@ body.col-drag { cursor: col-resize; user-select: none; }
 .hsplit:hover:after, .hsplit.drag:after { background: color-mix(in srgb, var(--accent) 32%, transparent); }
 body.row-drag { cursor: row-resize; user-select: none; }
 
-.console-head { padding-left: 6px; }
-.tabs { display: flex; align-items: center; gap: 1px; }
+/* 与编辑器 pane-head 的左内边距对齐，避免结果页签条视觉上贴边。 */
+.console-head { padding-left: 11px; }
+.tabs { display: flex; align-items: center; gap: 1px; padding-left: 2px; }
 .tab {
   height: 26px;
   padding: 0 9px;
@@ -711,14 +745,16 @@ body.row-drag { cursor: row-resize; user-select: none; }
 .result-bar b { color: var(--fg-2); font-weight: 500; font-family: var(--mono); }
 .result-bar .warn { color: var(--amber); }
 .result-bar .pane-spacer { flex: 1; }
-.result-tabs { display: flex; gap: 2px; }
+.result-tabs { display: flex; gap: 4px; padding: 0 8px 0 4px; }
 .result-tab {
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
   color: var(--muted);
   font-size: 10px;
 }
+.result-tab:hover { background: var(--surface); color: var(--fg); }
 .result-tab.on { background: var(--surface-2); color: var(--fg); }
 .table-scroll { flex: 1; min-height: 0; overflow: auto; }
 table.grid {

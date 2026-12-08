@@ -17,6 +17,9 @@
   display: flex;
   align-items: stretch;
   flex: none;
+  /* 页签与容器左、右边缘保留呼吸空间，避免首个页签紧贴边界。 */
+  padding: 4px 8px 0;
+  gap: 4px;
   overflow-x: auto;
   overflow-y: hidden;
   background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background));
@@ -42,17 +45,20 @@
   white-space: nowrap;
   color: var(--vscode-tab-inactiveForeground, var(--vscode-descriptionForeground));
   background: var(--vscode-tab-inactiveBackground, transparent);
-  border-right: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(255, 255, 255, 0.08)));
-  border-top: 1px solid transparent;
+  border: 1px solid transparent;
+  border-radius: 5px 5px 0 0;
 }
 
 .panel-tab:hover {
   color: var(--vscode-tab-activeForeground, var(--vscode-foreground));
+  background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06));
 }
 
 .panel-tab.active {
   color: var(--vscode-tab-activeForeground, var(--vscode-foreground));
   background: var(--vscode-tab-activeBackground, var(--vscode-editor-background));
+  border-color: var(--vscode-panel-border, var(--vscode-widget-border, rgba(255, 255, 255, 0.08)));
+  border-bottom-color: transparent;
   border-top-color: var(--vscode-focusBorder, #007acc);
 }
 

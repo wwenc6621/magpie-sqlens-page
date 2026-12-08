@@ -6691,7 +6691,135 @@ var QueryService = class {
         result = { ...result, rows: masked.rows };
       }
     }
+    result = await this.enrichColumnMeta(entry.driver, result);
     return serializeQueryResult(result);
+  }
+  /**
+   * 为查询结果列补齐数据库目录元数据。
+   *
+   * 补齐声明类型、精度与注释：PostgreSQL 的结果列只带 pg_class OID
+   * 与 attnum，需直接查询 pg_attribute；其他关系型驱动按来源表读取
+   * 列定义后按列名匹配。取不到来源表或读取失败时保留原列头。
+   */
+  async enrichColumnMeta(driver, result) {
+    if (!result.columns?.length) {
+      return result;
+    }
+    try {
+      const cache = /* @__PURE__ */ new Map();
+      const enriched = await this.resolveColumnMeta(driver, result.columns, cache);
+      const resultSets = result.resultSets?.length ? await Promise.all(result.resultSets.map(async (set) => ({
+        ...set,
+        columns: await this.resolveColumnMeta(driver, set.columns, cache)
+      }))) : result.resultSets;
+      return { ...result, columns: enriched, ...resultSets ? { resultSets } : {} };
+    } catch (error) {
+      this.logger.logError("[query] enrich column meta failed", error);
+      return result;
+    }
+  }
+  /**
+   * 按驱动类型解析列元数据。
+   *
+   * PostgreSQL 使用 OID 与 attnum 精确匹配；MySQL、MSSQL 等驱动在
+   * 列头中带来源表名，读取该表的列定义后按名称匹配。
+   */
+  async resolveColumnMeta(driver, columns, cache) {
+    if (driver.driverType === "postgresql") {
+      return this.resolvePostgresMeta(driver, columns);
+    }
+    if (driver.driverType === "sqlite") {
+      return columns;
+    }
+    const loadColumns = async (table, schema) => {
+      const key = `${schema || ""}.${table}`;
+      let cached = cache.get(key);
+      if (!cached) {
+        try {
+          cached = await driver.getColumns(table, schema);
+        } catch {
+          cached = [];
+        }
+        cache.set(key, cached);
+      }
+      return cached;
+    };
+    const enriched = [];
+    for (const column of columns) {
+      if (!column.table) {
+        enriched.push(column);
+        continue;
+      }
+      const candidates = await loadColumns(column.table, column.schema);
+      const info = candidates.find((item) => item.name.toLowerCase() === column.name.toLowerCase());
+      if (!info) {
+        enriched.push(column);
+        continue;
+      }
+      enriched.push({
+        ...column,
+        type: info.type || column.type,
+        rawType: info.type || column.rawType,
+        normalizedType: info.normalizedType || column.normalizedType,
+        maxLength: info.maxLength ?? column.maxLength,
+        precision: info.precision ?? column.precision,
+        scale: info.scale ?? column.scale,
+        comment: info.comment || column.comment
+      });
+    }
+    const commentCount = enriched.filter((column) => column.comment).length;
+    if (commentCount > 0) {
+      this.logger.logInfo(`[query] column meta resolved: ${driver.driverType} comments=${commentCount}/${columns.length}`);
+    }
+    return enriched;
+  }
+  /**
+   * 通过 PostgreSQL 系统目录补齐列类型与注释。
+   *
+   * 结果列头中的 table 为 pg_class OID，columnId 为 attnum，两者
+   * 组合可唯一确定字段，format_type 给出声明类型，col_description
+   * 给出注释。
+   */
+  async resolvePostgresMeta(driver, columns) {
+    const targets = columns.filter((column) => column.table && Number.isFinite(Number(column.table)) && column.columnId !== void 0);
+    if (targets.length === 0) {
+      return columns;
+    }
+    const oids = [...new Set(targets.map((column) => Number(column.table)))];
+    const meta = /* @__PURE__ */ new Map();
+    const res = await driver.query(
+      `SELECT a.attrelid::text AS oid, a.attnum::text AS attnum,
+              format_type(a.atttypid, a.atttypmod) AS type,
+              col_description(a.attrelid, a.attnum) AS comment
+       FROM pg_attribute a
+       WHERE a.attrelid = ANY($1::oid[]) AND a.attnum > 0 AND NOT a.attisdropped`,
+      [oids]
+    );
+    for (const row of res.rows) {
+      meta.set(`${row[0]}:${row[1]}`, {
+        type: typeof row[2] === "string" ? row[2] : "",
+        comment: typeof row[3] === "string" ? row[3] : ""
+      });
+    }
+    const enriched = columns.map((column) => {
+      if (!column.table || column.columnId === void 0) {
+        return column;
+      }
+      const info = meta.get(`${column.table}:${column.columnId}`);
+      if (!info) {
+        return column;
+      }
+      return {
+        ...column,
+        type: info.type || column.type,
+        rawType: info.type || column.rawType,
+        comment: info.comment || column.comment
+      };
+    });
+    if (meta.size > 0) {
+      this.logger.logInfo(`[query] postgres column meta resolved: ${meta.size}`);
+    }
+    return enriched;
   }
   /**
    * 依次执行多条语句。
@@ -10254,6 +10382,11 @@ var ERDiagramService = class {
   }
 };
 
+// daemon/src/services/mcpStatus.ts
+import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
+import { homedir as homedir7 } from "node:os";
+import { join as join7 } from "node:path";
+
 // daemon/src/tools.ts
 var SQL_DRIVER_TYPES = /* @__PURE__ */ new Set([
   "mysql",
@@ -10369,6 +10502,148 @@ function assertSqlTablesAllowed(ctx, sql) {
     const schema = parts.length ? parts[parts.length - 1] : void 0;
     assertTableAllowed(ctx, table, schema);
   }
+}
+function toolDefinitions() {
+  const connectionArg = {
+    type: "string",
+    description: "Connection id from list_connections. Omit to use the active connection."
+  };
+  const schemaArg = {
+    type: "string",
+    description: 'Logical schema from list_schemas. SQLite uses "main" (not the database file name); MySQL and ClickHouse use the database name. Omit to use the default schema.'
+  };
+  return [
+    {
+      name: "list_connections",
+      description: "List database connections available in Sqlens. Returns id, name, type and database; credentials are never returned.",
+      parameters: { type: "object", properties: {}, additionalProperties: false }
+    },
+    {
+      name: "list_databases",
+      description: "List databases on an open connection. Call connect first when the connection is closed. For MySQL and ClickHouse this is also the schema namespace; for SQLite it returns the database file name.",
+      parameters: {
+        type: "object",
+        properties: { connectionId: connectionArg },
+        additionalProperties: false
+      }
+    },
+    {
+      name: "use_database",
+      description: "Switch the current database on a connected connection. Call list_databases first to see the available databases.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          database: { type: "string", description: "Database name to switch to." }
+        },
+        required: ["database"],
+        additionalProperties: false
+      }
+    },
+    {
+      name: "list_schemas",
+      description: 'List logical schemas on an open connection. SQLite returns "main"; MySQL and ClickHouse return none because the database is the namespace.',
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          database: {
+            type: "string",
+            description: "Database name from list_databases used to scope the listing. Omit for file-based connections such as SQLite."
+          }
+        },
+        additionalProperties: false
+      }
+    },
+    {
+      name: "list_tables",
+      description: "List tables and views in a schema. Omit schema to use the default schema.",
+      parameters: {
+        type: "object",
+        properties: { connectionId: connectionArg, schema: schemaArg },
+        additionalProperties: false
+      }
+    },
+    {
+      name: "describe_table",
+      description: "Describe columns, primary key and indexes of a table.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          table: { type: "string", description: "Table name." },
+          schema: schemaArg
+        },
+        required: ["table"],
+        additionalProperties: false
+      }
+    },
+    {
+      name: "explain_query",
+      description: "Get the execution plan of a read query WITHOUT executing it. SQL connections use EXPLAIN (SQLite: EXPLAIN QUERY PLAN); SQL Server uses SET STATISTICS PROFILE; MongoDB explains a find/aggregate call; Elasticsearch profiles a search request.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          sql: { type: "string", description: "The read statement or request to explain (not executed)." }
+        },
+        required: ["sql"],
+        additionalProperties: false
+      }
+    },
+    {
+      name: "search_schema",
+      description: "Search table and column names by keyword in the current schema.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          keyword: { type: "string", description: "Table or column name fragment." },
+          schema: schemaArg
+        },
+        required: ["keyword"],
+        additionalProperties: false
+      }
+    },
+    {
+      name: "table_stats",
+      description: "Get row count and index metadata for a table. Helps judge data volume before writing queries.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          table: { type: "string", description: "Table name." },
+          schema: schemaArg
+        },
+        required: ["table"],
+        additionalProperties: false
+      }
+    },
+    {
+      name: "run_query",
+      description: "Run one read-only SQL statement. Results are capped by maxRows. Use LIMIT for large tables.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectionId: connectionArg,
+          sql: { type: "string" },
+          maxRows: { type: "number", minimum: 1, maximum: 1e3 }
+        },
+        required: ["sql"],
+        additionalProperties: false
+      }
+    },
+    {
+      name: "write_query",
+      description: "Run one write statement. Disabled unless allowWrite is on in the plugin settings; UPDATE/DELETE must have a WHERE clause.",
+      parameters: {
+        type: "object",
+        properties: { connectionId: connectionArg, sql: { type: "string" } },
+        required: ["sql"],
+        additionalProperties: false
+      }
+    }
+  ];
 }
 async function executeTool(name, args, ctx) {
   const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
@@ -10548,6 +10823,138 @@ async function executeTool(name, args, ctx) {
   }
 }
 
+// daemon/src/services/mcpStatus.ts
+function libraryFilePath() {
+  if (process.env.SQLENS_LIBRARY_FILE) {
+    return process.env.SQLENS_LIBRARY_FILE;
+  }
+  const base = process.env.XDG_CONFIG_HOME || join7(homedir7(), ".config");
+  return join7(base, "magpie", "library.json");
+}
+function displayPath(path5) {
+  const home = homedir7();
+  return home && path5.startsWith(home) ? `~${path5.slice(home.length)}` : path5;
+}
+function maskAuthorization(headers) {
+  const raw = headers?.Authorization || headers?.authorization || "";
+  const match = /^(Bearer\s+)?(.+)$/i.exec(String(raw).trim());
+  if (!match) {
+    return "";
+  }
+  const scheme = match[1] || "";
+  const secret = match[2];
+  const tail = secret.length > 4 ? secret.slice(-4) : secret;
+  return `${scheme}${"\u2022".repeat(12)}${tail}`;
+}
+function endpointPort(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    return Number(url.port) || 37421;
+  } catch {
+    return 37421;
+  }
+}
+var McpStatusService = class {
+  settings;
+  serverName;
+  configPath;
+  /**
+   * @param settings 设置服务，提供只读、写入与行数上限
+   * @param serverName Library 中的 MCP 条目名
+   */
+  constructor(settings2, serverName = "sqlens") {
+    this.settings = settings2;
+    this.serverName = serverName;
+    this.configPath = libraryFilePath();
+  }
+  /**
+   * 读取 Library 中本插件的 MCP 条目。
+   *
+   * 文件缺失、JSON 损坏或条目不存在时返回 null，由调用方回退到默认
+   * 端点；任何情况下都不把异常抛给页面。
+   *
+   * @returns 条目视图或 null
+   */
+  readLibraryEntry() {
+    if (!existsSync5(this.configPath)) {
+      return null;
+    }
+    try {
+      const raw = JSON.parse(readFileSync6(this.configPath, "utf8"));
+      const list = Array.isArray(raw?.mcp) ? raw.mcp : [];
+      const entry = list.find((item) => item?.name === this.serverName);
+      if (!entry) {
+        return null;
+      }
+      const headers = entry.headers && typeof entry.headers === "object" ? entry.headers : {};
+      const agents = Array.isArray(entry.agents) ? entry.agents.filter((item) => typeof item === "string") : [];
+      return {
+        url: typeof entry.url === "string" ? entry.url : "",
+        headers,
+        agents
+      };
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * 生成页面展示用的 MCP 状态。
+   *
+   * 端点优先取 Library 配置，缺失时回退到本机默认端口；写入模式按
+   * readOnly、allowWrite、allowDdl 三级降级，与工具侧判定一致。
+   *
+   * @returns 状态对象
+   */
+  getStatus() {
+    const settings2 = this.settings.get();
+    const entry = this.readLibraryEntry();
+    const endpoint = entry?.url || `http://127.0.0.1:${process.env.SQLENS_MCP_PORT || 37421}/mcp`;
+    const definitions = toolDefinitions();
+    const writeMode = settings2.readOnly ? "readonly" : settings2.allowDdl ? "ddl" : settings2.allowWrite ? "write" : "readonly";
+    return {
+      running: true,
+      endpoint,
+      port: endpointPort(endpoint),
+      transport: "http",
+      tokenMasked: maskAuthorization(entry?.headers || {}),
+      hasToken: Boolean(entry?.headers?.Authorization || entry?.headers?.authorization),
+      readOnly: settings2.readOnly,
+      allowWrite: settings2.allowWrite,
+      allowDdl: settings2.allowDdl,
+      writeMode,
+      maxRows: settings2.maxRows,
+      allowedConnections: settings2.mcpAllowedConnections,
+      blockedTables: settings2.mcpBlockedTables,
+      toolCount: definitions.length,
+      tools: definitions.map((item) => ({ name: item.name, description: item.description })),
+      configPath: displayPath(this.configPath),
+      source: entry?.url ? "library" : "default"
+    };
+  }
+  /**
+   * 生成可复制的 MCP 客户端配置。
+   *
+   * 仅在用户点击「复制配置」时调用，返回完整令牌；页面只把它写入
+   * 剪贴板，不再回显。Library 缺少令牌时省略 headers。
+   *
+   * @returns MCP 客户端配置对象
+   */
+  getConfig() {
+    const entry = this.readLibraryEntry();
+    const endpoint = entry?.url || `http://127.0.0.1:${process.env.SQLENS_MCP_PORT || 37421}/mcp`;
+    const headers = entry?.headers && Object.keys(entry.headers).length > 0 ? entry.headers : void 0;
+    return {
+      mcpServers: {
+        [this.serverName]: {
+          type: "http",
+          url: endpoint,
+          ...headers ? { headers } : {}
+        }
+      }
+    };
+  }
+};
+
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
@@ -10565,6 +10972,7 @@ var grid = new GridService(connections, settings);
 var tableAdmin = new TableAdminService(connections);
 var dashboards = new DashboardService();
 var erDiagram = new ERDiagramService(connections);
+var mcpStatus = new McpStatusService(settings);
 var connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections
@@ -11046,6 +11454,17 @@ async function handle(req, res) {
   }
   if (method === "GET" && path5 === "/settings") {
     sendJson(res, 200, settings.get());
+    return;
+  }
+  if (method === "GET" && path5 === "/mcp/status") {
+    const status = mcpStatus.getStatus();
+    logger2.logInfo(`MCP \u72B6\u6001\u67E5\u8BE2\uFF1A${status.toolCount} \u4E2A\u5DE5\u5177\uFF0C${status.writeMode}`);
+    sendJson(res, 200, status);
+    return;
+  }
+  if (method === "GET" && path5 === "/mcp/config") {
+    logger2.logInfo("\u751F\u6210 MCP \u5BA2\u6237\u7AEF\u914D\u7F6E");
+    sendJson(res, 200, mcpStatus.getConfig());
     return;
   }
   if (method === "GET" && path5 === "/history") {

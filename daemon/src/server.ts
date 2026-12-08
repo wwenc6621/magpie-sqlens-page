@@ -11,6 +11,7 @@ import { ConnectionTransferService } from './services/connectionTransfer';
 import { TableAdminService } from './services/tableAdmin';
 import { DashboardService } from './services/dashboard';
 import { ERDiagramService } from './services/erDiagram';
+import { McpStatusService } from './services/mcpStatus';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
 import { loadSharedConnections, saveSharedConnections } from './core/connection/SharedConnectionFile';
@@ -32,6 +33,7 @@ const grid = new GridService(connections, settings);
 const tableAdmin = new TableAdminService(connections);
 const dashboards = new DashboardService();
 const erDiagram = new ERDiagramService(connections);
+const mcpStatus = new McpStatusService(settings);
 const connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections,
@@ -582,6 +584,21 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (method === 'GET' && path === '/settings') {
     sendJson(res, 200, settings.get());
+    return;
+  }
+
+  if (method === 'GET' && path === '/mcp/status') {
+    // 令牌在服务层脱敏，页面只拿到状态与末四位。
+    const status = mcpStatus.getStatus();
+    logger.logInfo(`MCP 状态查询：${status.toolCount} 个工具，${status.writeMode}`);
+    sendJson(res, 200, status);
+    return;
+  }
+
+  if (method === 'GET' && path === '/mcp/config') {
+    // 仅响应显式复制请求，返回完整 bearer 令牌供客户端配置使用。
+    logger.logInfo('生成 MCP 客户端配置');
+    sendJson(res, 200, mcpStatus.getConfig());
     return;
   }
 

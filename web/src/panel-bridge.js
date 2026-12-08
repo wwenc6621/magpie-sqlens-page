@@ -24,6 +24,8 @@ const chartConfigs = new Map();
 let currentDashboardId = "";
 /** 仪表盘页签固定实例 id，重复打开只激活已有页签。 */
 const DASHBOARD_INSTANCE_ID = "dashboard";
+/** MCP 配置页签固定实例 id，重复打开只激活已有页签。 */
+const MCP_INSTANCE_ID = "mcp-server";
 
 /** 读取当前页面语言。 */
 function locale() {
@@ -83,6 +85,11 @@ function dashboardTitle() {
 function erDiagramTitle(schema) {
   if (locale() !== "zh") { return schema ? `ER Diagram: ${schema}` : "ER Diagram"; }
   return schema ? `ER 图 · ${schema}` : "ER 图";
+}
+
+/** 生成 MCP 配置页签标题。 */
+function mcpTitle() {
+  return locale() === "zh" ? "MCP 配置" : "MCP Config";
 }
 
 /** 转义 HTML 文本与属性值，供桥接层自建的弹层使用。 */
@@ -559,6 +566,80 @@ async function openDashboard() {
 }
 
 /**
+ * 打开 MCP 配置页签。
+ *
+ * 端点与令牌由插件进程写入 magpie Library，页面从 Library 读取展示。页签
+ * 使用固定实例 id，重复点击只刷新状态并激活已有页签；状态在面板 ready
+ * 后才拉取，避免首个消息早于订阅者注册。
+ */
+function showMcpServer() {
+  remember(MCP_INSTANCE_ID, {
+    kind: "mcp",
+    tabTitle: mcpTitle(),
+  });
+  emit({
+    type: "mcpStatus",
+    instanceId: MCP_INSTANCE_ID,
+    tabKind: "mcp",
+    tabTitle: mcpTitle(),
+    activate: true,
+    remount: true,
+    data: null,
+  });
+  showResults("mcp");
+  console.info("[panel-bridge] open mcp config tab", MCP_INSTANCE_ID);
+}
+
+/**
+ * 拉取 MCP 状态并回发给面板。
+ *
+ * 令牌在服务端已脱敏，页面只展示掩码；失败时回发 error，避免面板
+ * 长时间停留在加载态。
+ */
+async function loadMcpStatus(instanceId = MCP_INSTANCE_ID) {
+  try {
+    const status = await api("/mcp/status");
+    emit({ type: "mcpStatus", instanceId, data: status });
+    console.info("[panel-bridge] mcp status loaded", status?.endpoint, status?.writeMode);
+  } catch (error) {
+    emit({ type: "error", instanceId, data: { message: `读取 MCP 配置失败：${errorText(error)}` } });
+  }
+}
+
+/**
+ * 复制 MCP 客户端配置。
+ *
+ * 完整令牌只在此处进入剪贴板，不回显到页面，避免误截图泄露。
+ */
+async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
+  try {
+    const config = await api("/mcp/config");
+    const ok = await writeClipboard(JSON.stringify(config, null, 2));
+    notify(ok ? "MCP 配置已复制到剪贴板" : "复制失败，请检查剪贴板权限", ok ? "ok" : "err");
+    console.info("[panel-bridge] mcp config copied", ok);
+  } catch (error) {
+    notify(`复制 MCP 配置失败：${errorText(error)}`, "err");
+  }
+}
+
+/**
+ * 更新 MCP 访问策略。
+ *
+ * 只读、允许写入与允许 DDL 三项共同决定工具侧判定；写入后重新拉取
+ * 状态，保证页面显示与服务端一致。
+ */
+async function updateMcpPolicy(instanceId, patch) {
+  try {
+    await api("/settings", { method: "PUT", body: patch });
+    await loadMcpStatus(instanceId);
+    notify("MCP 访问策略已更新", "ok");
+    console.info("[panel-bridge] mcp policy updated", JSON.stringify(patch));
+  } catch (error) {
+    notify(`更新 MCP 策略失败：${errorText(error)}`, "err");
+  }
+}
+
+/**
  * 执行仪表盘中的全部卡片查询并回发结果。
  *
  * 单个卡片失败只写入该卡片的 error，不影响其他卡片；仪表盘不存在时
@@ -929,6 +1010,33 @@ function rowsForExport(message, context) {
   };
 }
 
+/**
+ * 合并分页结果列与首屏列元数据。
+ *
+ * 分页接口重新执行 SELECT，列头由驱动生成，不含注释、主键等目录信息；
+ * 按列名把上下文中的元数据合并回来，列顺序仍以分页结果为准。驱动对
+ * 分页结果只能给出 VAR_STRING 一类通用类型，因此类型等目录信息以首屏
+ * 元数据为准，避免翻页后表头类型退化。
+ */
+function mergeColumnMeta(columns, knownColumns) {
+  const resultColumns = Array.isArray(columns) ? columns : [];
+  const known = new Map(
+    (Array.isArray(knownColumns) ? knownColumns : [])
+      .filter(column => column && column.name)
+      .map(column => [column.name, column]),
+  );
+  return resultColumns.map(column => {
+    const meta = known.get(column.name);
+    if (!meta) { return column; }
+    return {
+      ...column,
+      ...meta,
+      name: column.name,
+      comment: column.comment || meta.comment,
+    };
+  });
+}
+
 /** 读取一页数据并回发 pageData。 */
 async function fetchPage(message) {
   const instanceId = message.instanceId;
@@ -954,11 +1062,15 @@ async function fetchPage(message) {
         columns: context.columns || [],
       },
     });
-    remember(instanceId, { hasMore: response.hasMore, columns: response.result?.columns || context.columns });
+    // /grid/page 的列头由驱动重新生成，注释等元数据会丢失；按列名
+    // 合并首屏上下文中的列信息，保证翻页后表头提示保持一致。
+    const resultColumns = mergeColumnMeta(response.result?.columns, context.columns);
+    const result = response.result ? { ...response.result, columns: resultColumns } : response.result;
+    remember(instanceId, { hasMore: response.hasMore, columns: resultColumns });
     emit({
       type: "pageData",
       instanceId,
-      data: response.result,
+      data: result,
       page: response.page,
       hasMore: response.hasMore,
       pageSize,
@@ -1118,6 +1230,9 @@ async function post(message) {
       } else if (message.instanceId && context?.kind === "erDiagram") {
         // ER 图每次挂载或重试都重新扫描，避免展示过期结构。
         await loadErDiagram(message.instanceId);
+      } else if (message.instanceId && context?.kind === "mcp") {
+        // MCP 配置页签每次挂载都重新读取，保证端点与策略为最新值。
+        await loadMcpStatus(message.instanceId);
       } else if (message.instanceId && context?.lastMessage) {
         emit(context.lastMessage);
       } else if (message.instanceId && context?.lastResult) {
@@ -1233,6 +1348,30 @@ async function post(message) {
     case "saveImage":
       downloadBase64(message.data?.fileName, message.data?.base64);
       return;
+    case "mcpGetStatus":
+      await loadMcpStatus(message.instanceId);
+      return;
+    case "mcpCopyEndpoint": {
+      const endpoint = message.data?.endpoint || "";
+      const ok = await writeClipboard(endpoint);
+      notify(ok ? "MCP 端点已复制" : "复制失败，请检查剪贴板权限", ok ? "ok" : "err");
+      return;
+    }
+    case "mcpCopyConfig":
+      await copyMcpConfig(message.instanceId);
+      return;
+    case "mcpToggleReadOnly":
+      await updateMcpPolicy(message.instanceId, { readOnly: Boolean(message.data?.readOnly) });
+      return;
+    case "mcpToggleWrite":
+      await updateMcpPolicy(message.instanceId, {
+        readOnly: false,
+        allowWrite: Boolean(message.data?.allowWrite),
+      });
+      return;
+    case "mcpToggleDdl":
+      await updateMcpPolicy(message.instanceId, { allowDdl: Boolean(message.data?.allowDdl) });
+      return;
     case "closePanelTab":
       contexts.delete(message.instanceId);
       chartConfigs.delete(message.instanceId);
@@ -1285,6 +1424,7 @@ function install() {
     showTableStructure,
     showErDiagram,
     openDashboard,
+    showMcpServer,
     clear: clearResults,
     clearResults,
   };
@@ -1299,6 +1439,7 @@ export {
   showTableStructure,
   showErDiagram,
   openDashboard,
+  showMcpServer,
   activate,
   clearResults,
   emit,

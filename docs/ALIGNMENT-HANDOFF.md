@@ -98,7 +98,7 @@
 | `quickView` | 已有 | 无 | DataGrid 内部已有 Quick View 侧栏 | 独立页签暂非必要 |
 | `chart` | 已有 | `chartData` / `chartState` / `saveImage` | DataGrid `visualizeResult` | 已完成 |
 | `dashboard` | 已有 | `dashboardData` | 头部 `btnDashboard` 与 `addToDashboard` | 已完成 |
-| `mcp` | 已有 | 无 | 源扩展由 MCP 活动触发 | 需确认本期范围 |
+| `mcp` | 已有 | `mcpStatus` | 左栏 MCP 配置入口 | 已完成 |
 | `logDetail` | 已有 | 无 | 源扩展由日志详情触发 | 需确认本期范围 |
 | `aiActivity` | 已有 | 无 | 源扩展由 AI 活动触发 | 需确认本期范围 |
 
@@ -332,7 +332,7 @@ interface Dashboard {
 
 1. 编辑器头部新增“仪表盘”按钮（id 为 `btnDashboard`），点击后打开固定 `dashboard` 页签。
 2. `createTable` 保留旧页面弹窗，React 页签迁移列为后续可选项。
-3. `quickView`、`mcp`、`logDetail`、`aiActivity` 记录为后续能力，不阻塞当前范围。
+3. `quickView`、`logDetail`、`aiActivity` 记录为后续能力，不阻塞当前范围。
 4. `README.md` 已补充图表与仪表盘能力、`dashboards.json` 数据位置与令牌失效行为，并移除“暂未实现结果图表、仪表盘”的说明。
 
 ### 阶段五：ER 图
@@ -343,6 +343,41 @@ interface Dashboard {
 4. 新增 `tests/erDiagram.test.mjs`，覆盖多 schema、指定 schema、MySQL 单库、空库、非关系型拒绝与单表失败。
 5. `README.md` 与本文档同步 ER 图能力、限制与验收结果。
 6. 补齐 `--vscode-editorGroupHeader-tabsBackground` 映射，并让导出画布从 `.console-react` 读取主题变量，表头与导出图均与页面浅色主题一致。实测本机 MySQL `mall` 库渲染 26 张表，表头背景为 `rgb(249, 249, 251)`、文字为 `rgb(28, 28, 33)`，对比度正常；导出的 `er-diagram.png` 使用同一浅色配色，表名与列名清晰可读。
+
+## 实现细节：MCP 自动注册与跨产品单例
+
+### 目标
+
+插件启动后自动把 MCP 服务写入 magpie Library，并与 `sqlens-vscode` 保持整机单例：两个产品共用 `127.0.0.1:37421` 与共享令牌，任一时刻只有一个进程真正监听。
+
+### 共享约定
+
+- 端口固定为 `37421`，可用 `SQLENS_MCP_PORT` 覆盖；令牌存放在 `~/.config/sqlens/mcp-token`，权限 `0600`，可用 `SQLENS_MCP_TOKEN_FILE` 覆盖。
+- `/health` 返回 `{ ok, server: "sqlens-mcp", token, port, owner, tools }`，其中 `token` 为共享令牌的 SHA-256 前 16 位指纹，不含原始令牌。
+- `/mcp` 仅接受 `POST` 并要求 `Authorization: Bearer <共享令牌>`，按无状态 Streamable HTTP 处理 `initialize`、`notifications/*`、`ping`、`tools/list`、`tools/call` 与批量请求。
+
+### 单例与接管
+
+- 启动时先扫描配置端口起 10 个端口，命中同令牌的 `sqlens-mcp` 即接管端点，不再重复监听。
+- 端口被陌生服务占用时不顺延端口，只按 2 秒间隔重试，避免整机出现第二个 MCP 服务；这一点与旧扩展的端口顺延策略不同，属于刻意收敛。
+- 接管方每 5 秒探测被接管端点，对方退出后重新绑定端口，`library.json` 中的端点无需变更。
+- 关闭流程新增 `starting`、`closing` 两个 Promise：`start()` 在每次 `await` 后复查 `stopped`，`listen()` 回调若已进入关闭流程立即 `close()`，`close()` 等待进行中的启动结束后再释放监听，可重复调用且不会遗留端口。
+
+### Library 注册
+
+- `lib/mcpRegistry.mjs` 读取 `~/.config/magpie/library.json`，更新或新增 `name` 为 `sqlens` 的条目，写入 `transport: "http"`、`url` 与 `headers.Authorization`，保留其他字段与助手列表。
+- 同步 `applied[agent].mcp`，保证已启用的助手能拿到该条目；内容无变化时不重写文件，写入使用同目录临时文件加 `rename` 的原子方式，权限 `0600`。
+- 注册时清理 `magpie-sqlens`、`sqlens-magpie` 两个历史条目，避免同名工具重复下发。
+- `lib/host.mjs` 的 `publishMcp(info)` 在首次监听成功或接管成功后触发注册；MCP 服务独立于页面端口启动，页面被接管时仍由本实例维护端点。
+
+### 验证结果
+
+- `tests/mcpServer.test.mjs` 覆盖健康检查、令牌与方法校验、JSON-RPC 协议、同令牌接管、持有者退出后接管、异令牌不接管。
+- `tests/mcpRegistry.test.mjs` 覆盖新增、更新、历史条目清理、内容不变不重写。
+- `tests/mcpStatus.test.mjs` 校验 daemon 端点默认值为 `37421`。
+- `npm test` 共 112 项全部通过；`node build.mjs`、`npm run build:webview`、`npx tsc --noEmit` 无错误。
+- 实测同时启动两个开发实例时，后启动者日志输出「MCP 端口 37421 已有同令牌服务，直接复用」；终止持有者后，`/health` 在 5 秒内恢复，`tools/list` 返回 11 个工具。
+- 测试全程使用临时 `SQLENS_LIBRARY_FILE`，真实 `~/.config/magpie/library.json` 无差异。
 
 ## 验收与命令
 
@@ -383,8 +418,10 @@ npx tsc --noEmit
 以下能力不影响当前验收，按需要单独立项：
 
 1. 建表迁移：`createTable` 页签组件已就绪，当前仍使用旧页面弹窗。
-2. `mcp`、`logDetail`、`aiActivity` 页签：源扩展由运行时事件触发，需先确定页面内的触发场景。
+2. `logDetail`、`aiActivity` 页签：源扩展由运行时事件触发，需先确定页面内的触发场景。
 3. SQLite 图表：驱动将所有列映射为 `TEXT`，`chartSuggest` 无法识别数值列；如需 SQLite 出图，可在建议逻辑中按样本值推断，驱动行为保持不变。
+
+具体改动点、验收标准与排期见 `docs/ROADMAP.md`。
 
 新会话启动提示：
 

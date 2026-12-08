@@ -15,6 +15,7 @@ import {
   showErDiagram as showReactErDiagram,
   showQueryPlan as showReactQueryPlan,
   showQueryResult as showReactQueryResult,
+  showMcpServer as showReactMcpServer,
   showTableStructure as showReactTableStructure,
 } from "./panel-bridge.js";
 
@@ -54,7 +55,7 @@ const PATHS = {
   copy: '<rect x="7" y="7" width="8.4" height="9" rx="1.6"/><path d="M12.4 7V5.6A1.6 1.6 0 0 0 10.8 4H5.6A1.6 1.6 0 0 0 4 5.6v7.2a1.6 1.6 0 0 0 1.6 1.6H7"/>',
   close: '<path d="M5 5l10 10M15 5L5 15"/>',
   search: '<circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>',
-  settings: '<circle cx="10" cy="10" r="2.3"/><path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"/>',
+  settings: '<path d="M16.27 8.7l1.66.24v2.12l-1.66.24-1.32 3.19 1.01 1.34-1.51 1.51-1.34-1.01-3.19 1.32-.24 1.66H8.94l-.24-1.66-3.19-1.32-1.34 1.01-1.51-1.51 1.01-1.34-1.32-3.19-1.66-.24V8.94l1.66-.24 1.32-3.19-1.01-1.34 1.51-1.51 1.34 1.01 3.19-1.32.24-1.66h2.12l.24 1.66 3.19 1.32 1.34-1.01 1.51 1.51-1.01 1.34z"/><circle cx="10" cy="10" r="2.6"/>',
   empty: '<path d="M4 5.5h12v9H4z"/><path d="M7 9h6M7 11.5h4"/>',
   download: '<path d="M10 3.5v9M6.2 9l3.8 3.8L13.8 9"/><path d="M4 16.5h12"/>',
   filter: '<path d="M3.5 5.5h13l-5 5.5v4.2l-3 1.3v-5.5z"/>',
@@ -267,6 +268,19 @@ function matchesFilter(text) {
   return !state.filter || String(text || "").toLowerCase().includes(state.filter);
 }
 
+/**
+ * 整理表或字段注释，供左栏树展示。
+ *
+ * MySQL 会把视图的类型名写成注释 `VIEW`，这类占位文本不作为业务注释
+ * 展示；连续空白压缩为单个空格。左栏宽度有限，注释与名称同行展示，
+ * 超过 8 个字符即截断，完整内容由悬浮提示补全。
+ */
+function treeComment(comment, limit = 8) {
+  const text = String(comment ?? "").replace(/\s+/g, " ").trim();
+  if (!text || text.toUpperCase() === "VIEW") { return ""; }
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
 /** 渲染左侧三栏：连接、收藏 SQL 与 Schema 自上而下各占一块，块内独立滚动。 */
 function renderRail() {
   const conn = activeConnection();
@@ -454,7 +468,11 @@ function renderConnectionsSection(conn) {
  * 点击查询打开到编辑器，悬停后可重命名或删除。
  */
 function renderSavedQueriesSection() {
-  const groups = state.savedQueries || [];
+  const conn = activeConnection();
+  // 收藏按连接隔离：只展示当前连接下的收藏，避免跨库误用。
+  const groups = conn
+    ? (state.savedQueries || []).filter(group => group.connectionId === conn.id)
+    : [];
   const total = groups.reduce((sum, group) => sum + (group.queries?.length || 0), 0);
   const rows = [];
 
@@ -487,9 +505,11 @@ function renderSavedQueriesSection() {
 
   const empty = state.savedLoading
     ? `<div class="sec-empty">正在读取收藏…</div>`
-    : groups.length
-      ? `<div class="sec-empty">没有匹配的收藏 SQL</div>`
-      : `<div class="sec-empty">还没有收藏的 SQL。保存后写入 <b>~/.config/sqlens/saved-queries</b>，与 VS Code 的 Sqlens 扩展共用。</div>`;
+    : !conn
+      ? `<div class="sec-empty">选择连接后查看该连接的收藏 SQL。</div>`
+      : groups.length
+        ? `<div class="sec-empty">没有匹配的收藏 SQL</div>`
+        : `<div class="sec-empty">「<b>${esc(conn.name)}</b>」还没有收藏的 SQL。保存后写入 <b>~/.config/sqlens/saved-queries</b>，与 VS Code 的 Sqlens 扩展共用。</div>`;
 
   return `
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
@@ -547,7 +567,7 @@ function renderSchemaSection(conn) {
     const expanded = state.schemaExpanded.has(name) || Boolean(state.filter);
     const tables = state.tables.get(name) || [];
     const loading = state.schemaLoading.has(name);
-    const visibleTables = tables.filter(table => matchesFilter(`${table.name} ${name}`));
+    const visibleTables = tables.filter(table => matchesFilter(`${table.name} ${table.comment || ""} ${name}`));
     const count = tables.length ? `${tables.length}` : "";
     rows.push(`
       <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name)}" tabindex="0" role="button">
@@ -570,11 +590,13 @@ function renderSchemaSection(conn) {
       const open = state.tableExpanded.has(key);
       const columns = state.columns.get(key) || [];
       const columnLoading = state.tableLoading.has(key);
+      const tableComment = treeComment(table.comment);
       rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button">
+        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
           <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
           ${icon("table")}
-          <span class="tree-name">${esc(table.name)}</span>
+          <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
+          ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
           <span class="tree-meta">${esc(table.type === "view" ? "view" : "")}</span>
           <span class="tree-actions">
             <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
@@ -589,10 +611,12 @@ function renderSchemaSection(conn) {
       }
       for (const column of columns) {
         const type = column.type || column.rawType || "";
+        const comment = treeComment(column.comment);
         rows.push(`
-          <div class="tree-row column-row" data-action="insert-column" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" tabindex="0" role="button" title="插入列名">
+          <div class="tree-row column-row" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
             ${icon("column")}
-            <span class="tree-name">${esc(column.name)}</span>
+            <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
+            ${comment ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment)}</span>` : ""}
             ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
             <span class="col-type">${esc(String(type).slice(0, 28))}</span>
           </div>`);
@@ -1900,6 +1924,23 @@ async function openErDiagram() {
   console.info("[sqlens] dispatch er diagram", conn.id, scope || "all");
 }
 
+/**
+ * 打开 MCP 配置页签。
+ *
+ * MCP 端点由插件进程在 37421 提供并写入 magpie Library，页面只做只读
+ * 展示与访问策略切换，不提供启停与令牌重置。
+ */
+function openMcpServer() {
+  state.query.useReact = true;
+  state.query.reactKind = "mcp";
+  showReactMcpServer();
+  showReactConsole();
+  state.consoleTab = "result";
+  setConsoleTab("result");
+  dom.consoleMeta.textContent = "MCP 配置";
+  console.info("[sqlens] dispatch mcp config tab");
+}
+
 /** 查看表 DDL。 */
 async function showTableDdl(schema, table) {
   const conn = activeConnection();
@@ -2582,7 +2623,7 @@ function scheduleDraftSave() {
 function shouldUseReactResult() {
   if (!state.query.useReact) { return false; }
   // 图表、仪表盘与 ER 图页签由桥接层直接建立，不依赖旧查询结果。
-  if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram"].includes(state.query.reactKind)) { return true; }
+  if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram", "mcp"].includes(state.query.reactKind)) { return true; }
   const result = state.query.result;
   return Boolean(
     result?.columns?.length &&
@@ -4905,6 +4946,15 @@ function wireRail() {
   dom.railStack.addEventListener("click", event => {
     const target = event.target.closest("[data-action]");
     if (!target) { return; }
+    // 表名、字段名允许选中复制：若本次点击落在名称文本且已产生选区，
+    // 不触发展开或插入，避免重绘把用户刚选中的文本清掉。
+    const nameNode = event.target.closest(".tree-name.selectable");
+    const selection = window.getSelection();
+    if (nameNode && selection && !selection.isCollapsed
+      && selection.toString().trim()
+      && (selection.containsNode(nameNode, true) || nameNode.contains(selection.anchorNode))) {
+      return;
+    }
     const action = target.dataset.action;
     if (action === "toggle-section") {
       const section = target.dataset.section;
@@ -4967,7 +5017,6 @@ function wireRail() {
     if (action === "create-database") { openCreateDatabase(); return; }
     if (action === "insert-table") { editor.insert(qualifiedTable(target.dataset.table, target.dataset.schema)); editor.focus(); return; }
     if (action === "preview-table") { void previewTable(target.dataset.schema, target.dataset.table); return; }
-    if (action === "insert-column") { editor.insert(target.dataset.column); editor.focus(); return; }
   });
 
   dom.railStack.addEventListener("change", event => {
@@ -5002,6 +5051,7 @@ function wireWorkbench() {
   $("btnFormat").addEventListener("click", () => { editor.format(); });
   $("btnSaveQuery").addEventListener("click", () => { saveCurrentQuery(); });
   $("btnDashboard")?.addEventListener("click", () => { void openReactDashboard(); });
+  $("btnMcp")?.addEventListener("click", () => { openMcpServer(); });
 
   // React 结果面板通过自定义事件与旧外壳通信：提示统一走旧 toast，
   // 结构变更后按 schema 重新拉取表列表，保证左栏与结果页签一致。
@@ -5015,7 +5065,7 @@ function wireWorkbench() {
   window.addEventListener("sqlens:show-results", event => {
     const kind = event.detail?.kind || "";
     state.query.useReact = true;
-    state.query.reactKind = ["dashboard", "erDiagram"].includes(kind) ? kind : "chart";
+    state.query.reactKind = ["dashboard", "erDiagram", "mcp"].includes(kind) ? kind : "chart";
     state.consoleTab = "result";
     showReactConsole();
     setConsoleTab("result");
