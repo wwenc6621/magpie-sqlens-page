@@ -1,10 +1,10 @@
 # Magpie Sqlens Page
 
-把 `sqlens-vscode` 的数据库能力搬进 magpie：一个双栏工作台，同时向 magpie Library 自动注册 MCP 工具。原有 VS Code 扩展工程保持不变。
+把 `sqlens-vscode` 的数据库能力搬进 magpie：一个三栏工作台，同时向 magpie Library 自动注册 MCP 工具。原有 VS Code 扩展工程保持不变。
 
 ## 结论
 
-- 布局为双栏结构：左侧连接与 Schema，右侧上方 SQL 编辑器、下方 SQL 控制台。
+- 布局为三栏结构：左侧依次为连接、收藏 SQL 与 Schema 三栏，右侧上方 SQL 编辑器、下方 SQL 控制台；左侧使用灰色背景，右侧编辑区与结果区使用白色背景。
 - 左侧提供「收藏 SQL」分区，读写 sqlens VS Code 扩展共用的 `saved-queries` 目录；支持打开、重命名与删除。
 - 表节点提供右键菜单：关系型驱动支持查看结构与 DDL、复制建表语句、生成测试数据、导出与导入数据、重命名、复制、清空与删除；ClickHouse 支持复制建表语句、导出与导入数据。
 - 支持在页面内新建表；MySQL、MariaDB 与 PostgreSQL 支持新建数据库，列类型与常见约束由表单生成。
@@ -141,5 +141,5 @@ npm run build     # 构建 daemon 与前端
 - `lib/host.mjs`：页面宿主、令牌校验、API 代理与 daemon 生命周期。
 - `lib/tools.mjs`：暴露给 magpie 的 11 个工具钩子。
 - `daemon/src/`：数据库驱动、查询、设置与安全策略。
-- `web/src/`：双栏页面源码。
+- `web/src/`：三栏页面源码。
 - `page/`：magpie 沙箱入口与带路脚本。

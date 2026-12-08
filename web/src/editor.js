@@ -111,7 +111,7 @@ const baseTheme = EditorView.theme({
   "&": {
     height: "100%",
     color: "var(--fg)",
-    backgroundColor: "var(--bg)",
+    backgroundColor: "var(--card)",
     fontSize: "11.8px",
   },
   ".cm-content": {
@@ -121,7 +121,7 @@ const baseTheme = EditorView.theme({
   },
   ".cm-line": { padding: "0 12px" },
   ".cm-gutters": {
-    backgroundColor: "var(--bg)",
+    backgroundColor: "var(--card)",
     color: "var(--faint)",
     border: "none",
     borderRight: "1px solid var(--line-2)",
