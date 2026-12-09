@@ -12,6 +12,7 @@ import { TableAdminService } from './services/tableAdmin';
 import { DashboardService } from './services/dashboard';
 import { ERDiagramService } from './services/erDiagram';
 import { McpStatusService } from './services/mcpStatus';
+import { AiActivityService } from './services/aiActivity';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
 import { loadSharedConnections, saveSharedConnections } from './core/connection/SharedConnectionFile';
@@ -34,11 +35,82 @@ const tableAdmin = new TableAdminService(connections);
 const dashboards = new DashboardService();
 const erDiagram = new ERDiagramService(connections);
 const mcpStatus = new McpStatusService(settings);
+const aiActivity = new AiActivityService();
 const connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections,
 });
 const logger = Logger.getInstance();
+
+/**
+ * 生成工具调用的参数摘要。
+ *
+ * 页面与 AI 活动页签只需要一眼看清调用意图，因此优先展示 SQL，其余
+ * 参数压缩为键值对；超长内容由活动服务统一截断。
+ */
+function summarizeToolArgs(name: string, args: Record<string, unknown>): string {
+  const sql = typeof args.sql === 'string' ? args.sql.trim() : '';
+  if (sql) { return sql.replace(/\s+/g, ' ').slice(0, 300); }
+  const pairs = Object.entries(args)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => `${key}=${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
+  if (!pairs.length) { return name; }
+  return pairs.join(', ');
+}
+
+/**
+ * 从请求头解析发起调用的客户端名称。
+ *
+ * magpie 工具钩子会把 agent 名称写入 x-sqlens-client；原生 MCP 端点没有
+ * 该头时回退为 MCP，保证活动列表始终有可读来源。
+ */
+function clientOf(req: http.IncomingMessage): string {
+  const value = req.headers['x-sqlens-client'];
+  const text = Array.isArray(value) ? value[0] : value;
+  return String(text || '').trim() || 'MCP';
+}
+
+/**
+ * 记录一次工具调用结果。
+ *
+ * 从返回值中提取行数与 SQL，失败时写入错误信息；连接名按 connectionId
+ * 反查，便于用户在活动列表里直接定位数据库。
+ */
+function recordToolActivity(
+  name: string,
+  args: Record<string, unknown>,
+  client: string,
+  startedAt: number,
+  output: unknown,
+  error?: unknown,
+): void {
+  const connectionId = typeof args.connectionId === 'string' ? args.connectionId : undefined;
+  let connectionName: string | undefined;
+  try {
+    connectionName = connections.list().find(item => item.id === connectionId)?.name;
+  } catch {
+    connectionName = undefined;
+  }
+  const result = output as { rows?: unknown[]; affectedRows?: number } | undefined;
+  const rowCount = Array.isArray(result?.rows)
+    ? result.rows.length
+    : (typeof result?.affectedRows === 'number' ? result.affectedRows : undefined);
+  const errorText = error instanceof Error ? error.message : (error ? String(error) : '');
+  // 被安全策略拦截的调用单独标记，页面据此显示锁图标而不是普通失败。
+  const blocked = /blocked|not allowed|read-only|read only|Multiple statements/i.test(errorText);
+  aiActivity.add({
+    tool: name,
+    client,
+    argsSummary: summarizeToolArgs(name, args),
+    ...(typeof args.sql === 'string' && args.sql.trim() ? { sql: String(args.sql) } : {}),
+    ...(connectionName ? { connectionName } : {}),
+    durationMs: Date.now() - startedAt,
+    ...(rowCount === undefined ? {} : { rowCount }),
+    success: !error,
+    ...(errorText ? { error: errorText } : {}),
+    ...(blocked ? { blocked: true } : {}),
+  });
+}
 
 /** 读取并解析 JSON 请求体，超过上限时拒绝。 */
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -573,12 +645,56 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   const toolMatch = /^\/tool\/([^/]+)$/.exec(path);
   if (method === 'POST' && toolMatch) {
     const body = await readJson(req);
-    const output = await executeTool(
-      decodeURIComponent(toolMatch[1]),
-      body as Record<string, unknown>,
-      { connections, queries, settings },
-    );
+    const name = decodeURIComponent(toolMatch[1]);
+    const client = clientOf(req);
+    const startedAt = Date.now();
+    let output: unknown;
+    try {
+      output = await executeTool(name, body as Record<string, unknown>, { connections, queries, settings });
+    } catch (error) {
+      // 失败调用同样进入活动列表，用户才能看到被策略拦截的请求。
+      recordToolActivity(name, body as Record<string, unknown>, client, startedAt, undefined, error);
+      throw error;
+    }
+    recordToolActivity(name, body as Record<string, unknown>, client, startedAt, output);
     sendJson(res, 200, output);
+    return;
+  }
+
+  if (method === 'GET' && path === '/ai-activity') {
+    sendJson(res, 200, aiActivity.snapshot());
+    return;
+  }
+
+  if (method === 'DELETE' && path === '/ai-activity') {
+    aiActivity.clear();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (method === 'GET' && path === '/ai-activity/stream') {
+    // 页面订阅活动变化；首帧先回放当前快照，避免打开页签时列表为空。
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    const send = (snapshot: unknown) => {
+      if (res.destroyed || res.writableEnded) { return; }
+      try { res.write(`data: ${JSON.stringify(snapshot)}\n\n`); } catch { /* 页面已关闭 */ }
+    };
+    send(aiActivity.snapshot());
+    const off = aiActivity.onDidChange(send);
+    const timer = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) { res.write(': ping\n\n'); }
+    }, 15_000);
+    const cleanup = () => {
+      clearInterval(timer);
+      off();
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
     return;
   }
 

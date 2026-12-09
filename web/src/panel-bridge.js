@@ -6,7 +6,7 @@
  * 重放给后挂载的面板，保证两套 UI 的时序互不依赖。
  */
 
-import { api } from "./api.js";
+import { api, stream } from "./api.js";
 
 const DEFAULT_PAGE_SIZE = 1000;
 /** 图表最多渲染的行数，与 React 图表组件的上限保持一致。 */
@@ -26,6 +26,18 @@ let currentDashboardId = "";
 const DASHBOARD_INSTANCE_ID = "dashboard";
 /** MCP 配置页签固定实例 id，重复打开只激活已有页签。 */
 const MCP_INSTANCE_ID = "mcp-server";
+/** AI 活动页签固定实例 id，重复打开只激活已有页签。 */
+const AI_ACTIVITY_INSTANCE_ID = "ai-activity";
+/** 最近一次活动快照；面板晚于事件挂载时用它回放，避免列表短暂为空。 */
+let activitySnapshot = { entries: [], pending: [] };
+/** 活动流是否已订阅，避免重复建立 SSE 连接。 */
+let activityStreamStarted = false;
+/** 活动流断线后的重连定时器；页面存活期间按固定间隔重试。 */
+let activityRetryTimer = 0;
+/** 本页面会话是否已因新调用自动打开过活动页签。 */
+let activityAutoOpened = false;
+/** 订阅建立时的首条记录 id，用于区分历史回放与新调用。 */
+let activityBaselineId = "";
 
 /** 读取当前页面语言。 */
 function locale() {
@@ -90,6 +102,11 @@ function erDiagramTitle(schema) {
 /** 生成 MCP 配置页签标题。 */
 function mcpTitle() {
   return locale() === "zh" ? "MCP 配置" : "MCP Config";
+}
+
+/** 生成 AI 活动页签标题。 */
+function aiActivityTitle() {
+  return locale() === "zh" ? "AI 活动" : "AI Activity";
 }
 
 /** 转义 HTML 文本与属性值，供桥接层自建的弹层使用。 */
@@ -603,6 +620,124 @@ async function loadMcpStatus(instanceId = MCP_INSTANCE_ID) {
     console.info("[panel-bridge] mcp status loaded", status?.endpoint, status?.writeMode);
   } catch (error) {
     emit({ type: "error", instanceId, data: { message: `读取 MCP 配置失败：${errorText(error)}` } });
+  }
+}
+
+/**
+ * 打开 AI 活动页签。
+ *
+ * 页签先建立，面板挂载后的 ready 会触发活动拉取；同时把已有快照
+ * 一并推给面板，避免首帧空白。
+ */
+function showAiActivity(payload = {}) {
+  remember(AI_ACTIVITY_INSTANCE_ID, {
+    kind: "aiActivity",
+    tabTitle: aiActivityTitle(),
+  });
+  emit({
+    type: "aiActivityData",
+    instanceId: AI_ACTIVITY_INSTANCE_ID,
+    tabKind: "aiActivity",
+    tabTitle: aiActivityTitle(),
+    activate: payload.activate !== false,
+    data: activitySnapshot,
+  });
+  showResults("aiActivity");
+  startActivityStream();
+  console.info("[panel-bridge] open ai activity tab", activitySnapshot.entries.length);
+}
+
+/**
+ * 拉取 AI 活动快照并回发给面板。
+ *
+ * 面板重新挂载或页面刚打开时调用；失败只回发错误，不阻断其他页签。
+ */
+async function loadAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
+  try {
+    const snapshot = await api("/ai-activity");
+    activitySnapshot = {
+      entries: Array.isArray(snapshot?.entries) ? snapshot.entries : [],
+      pending: Array.isArray(snapshot?.pending) ? snapshot.pending : [],
+    };
+    emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
+    console.info("[panel-bridge] ai activity loaded", activitySnapshot.entries.length);
+  } catch (error) {
+    emit({ type: "error", instanceId, data: { message: `读取 AI 活动失败：${errorText(error)}` } });
+  }
+}
+
+/**
+ * 判断活动页签当前是否已经建立。
+ *
+ * 仅在页签已存在时静默推送，避免每次工具调用都弹出新页签。
+ */
+function activityTabOpen() {
+  return contextOf(AI_ACTIVITY_INSTANCE_ID).kind === "aiActivity";
+}
+
+/**
+ * 推送最新活动快照。
+ *
+ * 页签已打开时直接更新列表；页签未打开且出现新的 AI 调用时，按源扩展
+ * 的默认行为自动打开一次，让用户能立即看到 agent 的调用。
+ */
+function pushActivitySnapshot(snapshot) {
+  const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+  const pending = Array.isArray(snapshot?.pending) ? snapshot.pending : [];
+  const newestId = entries[0]?.id || "";
+  // 首帧只是历史回放，不触发自动打开；之后出现新的 id 才视为新调用。
+  const hasBaseline = Boolean(activityBaselineId);
+  const hasNew = hasBaseline && Boolean(newestId) && newestId !== activityBaselineId;
+  activitySnapshot = { entries, pending };
+  if (!hasBaseline) { activityBaselineId = newestId; }
+  if (activityTabOpen()) {
+    emit({ type: "aiActivityData", instanceId: AI_ACTIVITY_INSTANCE_ID, data: activitySnapshot });
+  }
+  if (hasNew && !activityTabOpen() && !activityAutoOpened) {
+    activityAutoOpened = true;
+    showAiActivity();
+    console.info("[panel-bridge] ai activity auto opened", newestId);
+    return;
+  }
+  activityBaselineId = newestId || activityBaselineId;
+}
+
+/**
+ * 订阅 daemon 的活动流。
+ *
+ * 页面只建立一个 SSE 连接；连接失败时退化为手动刷新，不重复重连，
+ * 避免 magpie 页面在后台被反复唤醒。
+ */
+function startActivityStream() {
+  if (activityStreamStarted) { return; }
+  activityStreamStarted = true;
+  void stream("/ai-activity/stream", {
+    onEvent: snapshot => {
+      pushActivitySnapshot(snapshot);
+    },
+  }).catch(error => {
+    activityStreamStarted = false;
+    console.error("[panel-bridge] ai activity stream failed", error);
+    // daemon 可能尚未启动或正在重启；稍后重连，保证页面停留期间仍能收到记录。
+    if (activityRetryTimer) { return; }
+    activityRetryTimer = setTimeout(() => {
+      activityRetryTimer = 0;
+      startActivityStream();
+    }, 10_000);
+  });
+}
+
+/** 清空 AI 活动记录，并同步刷新已打开的页签。 */
+async function clearAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
+  try {
+    await api("/ai-activity", { method: "DELETE" });
+    activitySnapshot = { entries: [], pending: [] };
+    activityBaselineId = "";
+    emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
+    notify("AI 活动已清空", "ok");
+    console.info("[panel-bridge] ai activity cleared");
+  } catch (error) {
+    notify(`清空 AI 活动失败：${errorText(error)}`, "err");
   }
 }
 
@@ -1285,6 +1420,9 @@ async function post(message) {
       } else if (message.instanceId && context?.kind === "mcp") {
         // MCP 配置页签每次挂载都重新读取，保证端点与策略为最新值。
         await loadMcpStatus(message.instanceId);
+      } else if (message.instanceId && context?.kind === "aiActivity") {
+        // AI 活动页签每次挂载都重新读取，保证面板拿到最新调用记录。
+        await loadAiActivity(message.instanceId);
       } else if (message.instanceId && context?.lastMessage) {
         emit(context.lastMessage);
       } else if (message.instanceId && context?.lastResult) {
@@ -1429,6 +1567,19 @@ async function post(message) {
         allowDdl: Boolean(message.data?.allowDdl),
       });
       return;
+    case "clearAiActivity":
+      await clearAiActivity(message.instanceId || AI_ACTIVITY_INSTANCE_ID);
+      return;
+    case "openAiResultTab": {
+      // 当前 MCP 调用不保留独立结果页签，只提示用户记录中可查看 SQL。
+      const entry = activitySnapshot.entries.find(item => item.id === message.activityId);
+      notify(entry?.sql ? `该调用没有独立结果页签，SQL 见活动记录` : "该调用没有独立结果页签", "ok");
+      return;
+    }
+    case "aiActivityResult":
+      // magpie 版写权限为开关式，没有逐次确认流程，这里仅记录忽略。
+      console.info("[panel-bridge] ai activity action ignored", JSON.stringify(message.data || {}));
+      return;
     case "closePanelTab":
       contexts.delete(message.instanceId);
       chartConfigs.delete(message.instanceId);
@@ -1482,6 +1633,8 @@ function install() {
     showErDiagram,
     openDashboard,
     showMcpServer,
+    showAiActivity,
+    startActivityStream,
     clear: clearResults,
     clearResults,
   };
@@ -1497,6 +1650,8 @@ export {
   showErDiagram,
   openDashboard,
   showMcpServer,
+  showAiActivity,
+  startActivityStream,
   activate,
   clearResults,
   emit,
