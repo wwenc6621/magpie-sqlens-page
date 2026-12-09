@@ -141,6 +141,9 @@ const state = {
   schemaLoading: new Set(),
   tableLoading: new Set(),
   selectedTable: null,
+  // 编辑器页签：每个页签独立保存 SQL 文本与展示标题。
+  editorTabs: [],
+  activeEditorTabId: "",
   // 表行双击判定：单击会整体重绘左栏并替换 DOM 节点，原生 dblclick 不可靠，
   // 这里记录上一次单击的表与时间戳，由 click 事件自行判定双击。
   lastTableClick: null,
@@ -204,6 +207,7 @@ const state = {
 
 let editor;
 let draftTimer = 0;
+let editorTabSeq = 0;
 let logRetryTimer = 0;
 let sessionExpired = false;
 let savedDraft = "";
@@ -211,6 +215,7 @@ let addedRowSeq = 0;
 let gridSaving = false;
 
 const DRAFT_KEY = "sqlens.draft";
+const EDITOR_TABS_KEY = "sqlens.tabs";
 
 /* ── 提示与状态 ───────────────────────────────────────────── */
 
@@ -292,17 +297,17 @@ function treeComment(comment, limit = 8) {
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
 
-/** 渲染左侧三栏：连接、收藏 SQL 与 Schema 自上而下各占一块，块内独立滚动。 */
+/** 渲染左侧三栏：连接、Schema 与收藏 SQL 自上而下各占一块，块内独立滚动。 */
 function renderRail() {
   const conn = activeConnection();
   // 三个分区各自滚动：真正滚动的是分区内的 .sec-body，整体替换 innerHTML
   // 会把滚动容器一并重建并让 scrollTop 归零，因此先记录偏移，重绘后写回。
-  const panes = [dom.railConnections, dom.railSaved, dom.railSchema];
+  const panes = [dom.railConnections, dom.railSchema, dom.railSaved];
   const scrollTops = panes.map(container => container?.querySelector(".sec-body")?.scrollTop || 0);
   dom.railMeta.textContent = `${state.connections.length} 连接`;
   dom.railConnections.innerHTML = renderConnectionsSection(conn);
-  dom.railSaved.innerHTML = renderSavedQueriesSection();
   dom.railSchema.innerHTML = renderSchemaSection(conn);
+  dom.railSaved.innerHTML = renderSavedQueriesSection();
   panes.forEach((container, index) => {
     const top = scrollTops[index];
     const body = container?.querySelector(".sec-body");
@@ -3138,9 +3143,165 @@ function loadDraft() {
   }
 }
 
-/** 立即把编辑器内容写入本地草稿。 */
+/** 生成编辑器页签标识。 */
+function nextEditorTabId() {
+  editorTabSeq += 1;
+  return `tab-${Date.now().toString(36)}-${editorTabSeq}`;
+}
+
+/** 返回当前页签。 */
+function activeEditorTab() {
+  return state.editorTabs.find(tab => tab.id === state.activeEditorTabId) || null;
+}
+
+/**
+ * 把编辑器当前内容写回所属页签。
+ *
+ * 收藏页签带固定标题，用户改动内容后改为按 SQL 内容显示标题，
+ * 避免页签名称与实际语句不一致。
+ */
+function captureActiveTab() {
+  const tab = activeEditorTab();
+  if (!tab || !editor) { return; }
+  const value = editor.getValue();
+  if (value === tab.sql) { return; }
+  tab.sql = value;
+  if (tab.title && tab.titleBase !== undefined && value !== tab.titleBase) {
+    tab.title = "";
+    tab.titleBase = undefined;
+  }
+}
+
+/** 返回页签展示标题；空页签显示“未命名”。 */
+function editorTabTitle(tab) {
+  if (tab.title) { return tab.title; }
+  return String(tab.sql || "").trim() ? queryTabTitle(tab.sql) : "未命名";
+}
+
+/** 渲染编辑器页签栏，并把当前页签滚入可视区域。 */
+function renderEditorTabs() {
+  const host = dom.editorTabs;
+  if (!host) { return; }
+  if (!state.editorTabs.length) {
+    host.innerHTML = '<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="新建查询">+</button>';
+    return;
+  }
+  host.innerHTML = state.editorTabs.map(tab => {
+    const active = tab.id === state.activeEditorTabId;
+    const title = editorTabTitle(tab);
+    return `<div class="editor-tab ${active ? "active" : ""}" role="presentation">
+      <button class="editor-tab-label" type="button" role="tab" aria-selected="${active}" data-action="editor-tab" data-tab="${esc(tab.id)}" title="${esc(title)}">${esc(title)}</button>
+      <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="关闭页签" aria-label="关闭页签">×</button>
+    </div>`;
+  }).join("") + '<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="新建查询">+</button>';
+  host.querySelector(".editor-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** 把全部页签与当前页签写入本地存储。 */
+function persistEditorTabs() {
+  try {
+    localStorage.setItem(EDITOR_TABS_KEY, JSON.stringify({
+      activeId: state.activeEditorTabId,
+      tabs: state.editorTabs.map(tab => ({ id: tab.id, sql: tab.sql, title: tab.title || "" })),
+    }));
+  } catch {
+    /* 本地存储不可用时页签只在本次会话内有效 */
+  }
+}
+
+/**
+ * 恢复页签；旧版本只有单份草稿时迁移为单个页签。
+ */
+function restoreEditorTabs() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(EDITOR_TABS_KEY) || "null");
+    if (parsed && Array.isArray(parsed.tabs)) {
+      const tabs = parsed.tabs
+        .filter(tab => tab && typeof tab.sql === "string")
+        .map(tab => ({
+          id: String(tab.id || nextEditorTabId()),
+          sql: tab.sql,
+          title: typeof tab.title === "string" ? tab.title : "",
+        }));
+      if (tabs.length) {
+        const activeId = tabs.some(tab => tab.id === parsed.activeId) ? parsed.activeId : tabs[0].id;
+        console.info("[sqlens] 恢复编辑器页签", tabs.length);
+        return { tabs, activeId };
+      }
+    }
+  } catch (error) {
+    console.warn("[sqlens] 页签恢复失败，回退到单份草稿", error);
+  }
+  const tab = { id: nextEditorTabId(), sql: loadDraft(), title: "" };
+  return { tabs: [tab], activeId: tab.id };
+}
+
+/** 切换页签；切换前先把当前编辑内容写回旧页签。 */
+function selectEditorTab(id) {
+  const tab = state.editorTabs.find(item => item.id === id);
+  if (!tab) { return; }
+  if (tab.id === state.activeEditorTabId) {
+    editor.focus();
+    return;
+  }
+  captureActiveTab();
+  state.activeEditorTabId = tab.id;
+  editor.setValue(tab.sql, true);
+  renderEditorTabs();
+  scheduleDraftSave();
+  console.info("[sqlens] 切换编辑器页签", tab.id);
+}
+
+/**
+ * 新建页签并切换过去。
+ *
+ * title 仅用于收藏 SQL 一类有明确名称的内容；用户改动后恢复按内容命名。
+ */
+function addEditorTab(sql = "", title = "") {
+  captureActiveTab();
+  const tab = {
+    id: nextEditorTabId(),
+    sql: String(sql || ""),
+    title: String(title || ""),
+    titleBase: title ? String(sql || "") : undefined,
+  };
+  state.editorTabs.push(tab);
+  state.activeEditorTabId = tab.id;
+  editor.setValue(tab.sql, true);
+  renderEditorTabs();
+  scheduleDraftSave();
+  console.info("[sqlens] 新建编辑器页签", tab.id, title || "未命名");
+  return tab;
+}
+
+/** 关闭页签；关闭最后一个时保留一个空白页签。 */
+function closeEditorTab(id) {
+  const index = state.editorTabs.findIndex(tab => tab.id === id);
+  if (index < 0) { return; }
+  const closingActive = state.activeEditorTabId === id;
+  if (closingActive) { captureActiveTab(); }
+  state.editorTabs.splice(index, 1);
+  if (!state.editorTabs.length) {
+    const tab = { id: nextEditorTabId(), sql: "", title: "" };
+    state.editorTabs.push(tab);
+    state.activeEditorTabId = tab.id;
+    editor.setValue("", true);
+  } else if (closingActive) {
+    const next = state.editorTabs[Math.min(index, state.editorTabs.length - 1)];
+    state.activeEditorTabId = next.id;
+    editor.setValue(next.sql, true);
+  }
+  renderEditorTabs();
+  scheduleDraftSave();
+  console.info("[sqlens] 关闭编辑器页签", id);
+}
+
+/** 立即把编辑器内容写入本地草稿与页签存储。 */
 function saveDraftNow() {
   if (!editor) { return; }
+  captureActiveTab();
+  persistEditorTabs();
+  renderEditorTabs();
   const value = editor.getValue() || "";
   if (value === savedDraft) { return; }
   savedDraft = value;
@@ -4814,7 +4975,8 @@ async function openSavedQuery(connectionId, name) {
     return;
   }
 
-  editor.setValue(query.sql, true);
+  // 收藏 SQL 在独立页签中打开，保留当前正在编辑的内容。
+  addEditorTab(query.sql, query.name);
   toast(`已打开收藏「${query.name}」`, "ok");
 
   const conn = state.connections.find(item => item.id === connectionId);
@@ -5641,6 +5803,19 @@ function wireRail() {
 
 /** 绑定编辑器与控制台事件。 */
 function wireWorkbench() {
+  // 编辑器页签：点击切换、关闭或新建；关闭按钮不触发页签切换。
+  dom.editorTabs?.addEventListener("click", event => {
+    const target = event.target.closest("[data-action]");
+    if (!target) { return; }
+    const action = target.dataset.action;
+    if (action === "editor-tab") { selectEditorTab(target.dataset.tab); return; }
+    if (action === "editor-tab-close") {
+      event.stopPropagation();
+      closeEditorTab(target.dataset.tab);
+      return;
+    }
+    if (action === "editor-tab-add") { addEditorTab(); }
+  });
   $("btnRun").addEventListener("click", () => { void runQuery(); });
   $("btnExplain").addEventListener("click", () => { void explainQuery(); });
   $("btnCancel").addEventListener("click", () => { void cancelQuery(); });
@@ -6352,15 +6527,20 @@ async function refreshCompletionStatements(text, pos) {
 
 /** 初始化编辑器。 */
 function initEditor() {
+  const restored = restoreEditorTabs();
+  state.editorTabs = restored.tabs;
+  state.activeEditorTabId = restored.activeId;
+  const active = activeEditorTab();
   editor = createEditor({
     parent: dom.editorHost,
-    initial: "SELECT 1;",
+    initial: active?.sql || "SELECT 1;",
     onChange: () => scheduleDraftSave(),
     onCursor: (line, column) => { dom.cursorPos.textContent = `行 ${line}，列 ${column}`; },
     onRun: runSelectionOrStatement,
     onRunAll: () => { void runQuery(editor.getValue()); },
     completion: provideSqlCompletions,
   });
+  renderEditorTabs();
 }
 
 /**
