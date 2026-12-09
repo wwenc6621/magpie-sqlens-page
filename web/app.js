@@ -25959,6 +25959,44 @@ ${match.trim().toUpperCase()} `);
       },
       indentWithTab
     ]);
+    const schemaCompletion2 = async (context) => {
+      if (!options.completion) {
+        return null;
+      }
+      const text = context.state.doc.toString();
+      if (insideCommentOrString(text, context.pos)) {
+        console.debug("[sqlens] \u8865\u5168\u8DF3\u8FC7\uFF1A\u4F4D\u4E8E\u5B57\u7B26\u4E32\u6216\u6CE8\u91CA\u5185");
+        return null;
+      }
+      const word = context.matchBefore(/[\w$]*/);
+      if (!word) {
+        return null;
+      }
+      const afterDot = word.from > 0 && text[word.from - 1] === ".";
+      const afterClause = word.from === word.to && clauseBefore(text, word.from);
+      if (word.from === word.to && !afterDot && !afterClause && !context.explicit) {
+        return null;
+      }
+      let items = [];
+      try {
+        items = await options.completion({ text, pos: context.pos, tableOnly: afterClause && !afterDot });
+      } catch (error) {
+        console.error("[sqlens] \u8865\u5168\u6570\u636E\u52A0\u8F7D\u5931\u8D25", error);
+        return null;
+      }
+      if (!items || !items.length) {
+        return null;
+      }
+      console.debug("[sqlens] \u8865\u5168\u5019\u9009", {
+        prefix: text.slice(word.from, word.to),
+        afterDot,
+        afterClause,
+        explicit: context.explicit,
+        count: items.length
+      });
+      return { from: word.from, options: items, validFor: /^[\w$]*$/ };
+    };
+    const schemaCompletionData = EditorState.languageData.of(() => [{ autocomplete: schemaCompletion2 }]);
     const view = new EditorView({
       parent: options.parent,
       state: EditorState.create({
@@ -25971,6 +26009,7 @@ ${match.trim().toUpperCase()} `);
           uppercaseFilter,
           updateListener2,
           runKey,
+          schemaCompletionData,
           EditorView.lineWrapping
         ]
       })
@@ -26040,6 +26079,60 @@ ${match.trim().toUpperCase()} `);
       getStatementAtCursor,
       focus: () => view.focus()
     };
+  }
+  function insideCommentOrString(text, position) {
+    let quote = "";
+    let lineComment = false;
+    let blockComment = false;
+    for (let index = 0; index < position; index += 1) {
+      const char = text[index];
+      const next = text[index + 1];
+      if (lineComment) {
+        if (char === "\n") {
+          lineComment = false;
+        }
+        continue;
+      }
+      if (blockComment) {
+        if (char === "*" && next === "/") {
+          blockComment = false;
+          index += 1;
+        }
+        continue;
+      }
+      if (quote) {
+        if (char === "\\") {
+          index += 1;
+          continue;
+        }
+        if (char === quote) {
+          if (next === quote) {
+            index += 1;
+            continue;
+          }
+          quote = "";
+        }
+        continue;
+      }
+      if (char === "-" && next === "-") {
+        lineComment = true;
+        index += 1;
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        blockComment = true;
+        index += 1;
+        continue;
+      }
+      if (char === "'") {
+        quote = char;
+      }
+    }
+    return Boolean(quote || lineComment || blockComment);
+  }
+  function clauseBefore(text, position) {
+    const head = text.slice(0, position);
+    return /\b(from|join|update|into|table|describe|desc)\s+$/i.test(head);
   }
   function splitStatements(text) {
     const ranges = [];
@@ -28794,6 +28887,7 @@ ${match.trim().toUpperCase()} `);
   async function loadDatabaseContext() {
     const conn = activeConnection();
     closeTableMenu();
+    completionTableLoad = null;
     state.tables.clear();
     state.columns.clear();
     state.tableExpanded.clear();
@@ -28924,6 +29018,7 @@ ${match.trim().toUpperCase()} `);
         return;
       }
       state.schemas = [];
+      completionTableLoad = null;
       state.tables.clear();
       state.columns.clear();
       const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
@@ -33208,6 +33303,281 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
     });
   }
+  var completionTableLoad = null;
+  var completionStatements = [];
+  var SQL_COMPLETION_KEYWORDS = /* @__PURE__ */ new Set([
+    "where",
+    "group",
+    "order",
+    "having",
+    "limit",
+    "offset",
+    "union",
+    "join",
+    "left",
+    "right",
+    "inner",
+    "outer",
+    "full",
+    "cross",
+    "on",
+    "using",
+    "set",
+    "values",
+    "select",
+    "and",
+    "or",
+    "as",
+    "returning",
+    "window",
+    "partition"
+  ]);
+  async function fetchTablesForCompletion(conn, schema) {
+    const query = new URLSearchParams({ schema });
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables?${query}`);
+    state.tables.set(schema, (data.tables || []).map((item) => typeof item === "string" ? { name: item } : item));
+  }
+  function ensureTablesForCompletion() {
+    if (completionTableLoad) {
+      return completionTableLoad;
+    }
+    const conn = activeConnection();
+    if (!conn || !conn.connected || isRedisConnection(conn)) {
+      return Promise.resolve();
+    }
+    const pending = state.schemas.map((schema) => schema.name || schema).filter((name2) => name2 && !state.tables.has(name2));
+    if (!pending.length) {
+      completionTableLoad = Promise.resolve();
+      return completionTableLoad;
+    }
+    console.info("[sqlens] \u9884\u52A0\u8F7D\u8865\u5168\u8868\u6E05\u5355", pending.length);
+    completionTableLoad = Promise.allSettled(pending.map((name2) => fetchTablesForCompletion(conn, name2))).then(() => {
+      if (activeConnection()?.id === conn.id) {
+        renderRail();
+      }
+    });
+    return completionTableLoad;
+  }
+  async function ensureColumnsForCompletion(conn, schema, table) {
+    const key = `${schema}\0${table}`;
+    if (state.columns.has(key)) {
+      return state.columns.get(key);
+    }
+    try {
+      const query = new URLSearchParams({ table, schema });
+      const data = await api(`/connections/${encodeURIComponent(conn.id)}/columns?${query}`);
+      const columns = (data.columns || []).map((item) => typeof item === "string" ? { name: item, type: "" } : item);
+      state.columns.set(key, columns);
+      return columns;
+    } catch (error) {
+      console.error("[sqlens] \u8865\u5168\u5B57\u6BB5\u52A0\u8F7D\u5931\u8D25", schema, table, error);
+      return [];
+    }
+  }
+  function parseCompletionPrefix(text, pos) {
+    const before = text.slice(0, pos);
+    const match = /([\w$`"]*(?:\.[\w$`"]*)*)$/.exec(before);
+    const chain = match ? match[1] : "";
+    const parts = chain.split(".");
+    const prefix = parts.pop() ?? "";
+    return { parts, prefix, from: pos - prefix.length };
+  }
+  function bareIdentifier(value) {
+    return String(value || "").replace(/^[`"]|[`"]$/g, "");
+  }
+  function findCompletionTable(parts, skipAlias = false) {
+    const name2 = bareIdentifier(parts[parts.length - 1]);
+    if (!name2) {
+      return null;
+    }
+    if (parts.length === 1 && !skipAlias) {
+      const aliasTarget = resolveAliasTable(name2);
+      if (aliasTarget) {
+        return aliasTarget;
+      }
+    }
+    const schemaName = parts.length >= 2 ? bareIdentifier(parts[parts.length - 2]) : "";
+    const schemas = schemaName ? [schemaName] : state.schemas.map((schema) => schema.name || schema);
+    for (const schema of schemas) {
+      const tables = state.tables.get(schema) || [];
+      const hit = tables.find((table) => String(table.name).toLowerCase() === name2.toLowerCase());
+      if (hit) {
+        return { schema, table: hit.name };
+      }
+    }
+    return null;
+  }
+  function resolveAliasTable(alias) {
+    const wanted = String(alias || "").toLowerCase();
+    if (!wanted) {
+      return null;
+    }
+    for (const statement of completionStatements) {
+      for (const [aliasName, target] of statement.aliases) {
+        if (aliasName === wanted) {
+          return target;
+        }
+      }
+    }
+    return null;
+  }
+  async function provideSqlCompletions({ text, pos, tableOnly = false }) {
+    const conn = activeConnection();
+    if (!conn || !conn.connected || isRedisConnection(conn)) {
+      return [];
+    }
+    await ensureTablesForCompletion();
+    await refreshCompletionStatements(text, pos);
+    const { parts } = parseCompletionPrefix(text, pos);
+    if (parts.length) {
+      if (parts.length === 1) {
+        const schemaName = bareIdentifier(parts[0]);
+        const tables = state.tables.get(schemaName);
+        if (tables && !resolveAliasTable(schemaName)) {
+          return tables.map((table) => ({
+            label: table.name,
+            type: "type",
+            detail: schemaName,
+            info: table.comment || ""
+          }));
+        }
+      }
+      let target = findCompletionTable(parts);
+      if (!target) {
+        await ensureTablesForCompletion();
+        target = findCompletionTable(parts);
+      }
+      if (!target) {
+        return [];
+      }
+      const columns = await ensureColumnsForCompletion(conn, target.schema, target.table);
+      console.info("[sqlens] \u8865\u5168\u5B57\u6BB5", target.schema, target.table, columns.length);
+      return columns.map((column) => ({
+        label: column.name,
+        type: "property",
+        detail: column.type || "",
+        info: column.comment || ""
+      }));
+    }
+    if (tableOnly) {
+      const tablesOnly = [];
+      for (const [schema, tables] of state.tables) {
+        for (const table of tables) {
+          tablesOnly.push({
+            label: table.name,
+            type: "type",
+            detail: schema,
+            info: table.comment || ""
+          });
+        }
+      }
+      return tablesOnly.slice(0, 800);
+    }
+    const statementTables = await resolveStatementTables(text, pos);
+    for (const target of statementTables) {
+      await ensureColumnsForCompletion(conn, target.schema, target.table);
+    }
+    const options = [];
+    const seen = /* @__PURE__ */ new Set();
+    const statementKeys = new Set(statementTables.map((item) => `${item.schema}\0${item.table}`));
+    for (const [key, columns] of state.columns) {
+      if (!statementKeys.has(key)) {
+        continue;
+      }
+      const [schema, table] = key.split("\0");
+      for (const column of columns) {
+        const id = `column\0${schema}\0${table}\0${column.name}`;
+        if (seen.has(id)) {
+          continue;
+        }
+        seen.add(id);
+        options.push({
+          label: column.name,
+          type: "property",
+          detail: `${table}.${column.name}`,
+          info: column.comment || ""
+        });
+      }
+    }
+    for (const [schema, tables] of state.tables) {
+      for (const table of tables) {
+        const key = `table\0${schema}\0${table.name}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        options.push({
+          label: table.name,
+          type: "type",
+          detail: schema,
+          info: table.comment || ""
+        });
+      }
+    }
+    for (const [key, columns] of state.columns) {
+      if (statementKeys.has(key)) {
+        continue;
+      }
+      const [schema, table] = key.split("\0");
+      for (const column of columns) {
+        const id = `column\0${schema}\0${table}\0${column.name}`;
+        if (seen.has(id)) {
+          continue;
+        }
+        seen.add(id);
+        options.push({
+          label: column.name,
+          type: "property",
+          detail: `${table}.${column.name}`,
+          info: column.comment || ""
+        });
+      }
+    }
+    return options.slice(0, 800);
+  }
+  async function resolveStatementTables(text, pos) {
+    const before = text.slice(0, pos);
+    const after = text.slice(pos);
+    const start = Math.max(before.lastIndexOf(";") + 1, 0);
+    const endIndex = after.indexOf(";");
+    const statement = text.slice(start, endIndex >= 0 ? pos + endIndex : text.length);
+    const found = [];
+    const seen = /* @__PURE__ */ new Set();
+    const pattern = /\b(?:from|join|update|into)\s+([`"\w$]+(?:\.[`"\w$]+)?)(?:\s+(?:as\s+)?([`"\w$]+))?/gi;
+    let match;
+    while (match = pattern.exec(statement)) {
+      const parts = match[1].split(".");
+      let target = findCompletionTable(parts, true);
+      if (!target) {
+        await ensureTablesForCompletion();
+        target = findCompletionTable(parts, true);
+      }
+      if (!target) {
+        continue;
+      }
+      const aliasName = bareIdentifier(match[2] || "").toLowerCase();
+      const isKeyword = SQL_COMPLETION_KEYWORDS.has(aliasName);
+      const key = `${target.schema}\0${target.table}`;
+      let entry = found.find((item) => `${item.schema}\0${item.table}` === key);
+      if (!entry) {
+        entry = { ...target, aliases: /* @__PURE__ */ new Map() };
+        found.push(entry);
+        seen.add(key);
+      }
+      if (aliasName && !isKeyword) {
+        entry.aliases.set(aliasName, target);
+      }
+    }
+    return found;
+  }
+  async function refreshCompletionStatements(text, pos) {
+    try {
+      completionStatements = await resolveStatementTables(text, pos);
+    } catch (error) {
+      console.error("[sqlens] \u89E3\u6790\u8865\u5168\u8BED\u53E5\u5931\u8D25", error);
+      completionStatements = [];
+    }
+  }
   function initEditor() {
     editor = createEditor({
       parent: dom.editorHost,
@@ -33219,7 +33589,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       onRun: runSelectionOrStatement,
       onRunAll: () => {
         void runQuery(editor.getValue());
-      }
+      },
+      completion: provideSqlCompletions
     });
   }
   function runSelectionOrStatement() {

@@ -1529,6 +1529,8 @@ async function selectConnection(id) {
 async function loadDatabaseContext() {
   const conn = activeConnection();
   closeTableMenu();
+  // 结构变化后补全缓存必须重建，否则会提示上一个连接的表与字段。
+  completionTableLoad = null;
   state.tables.clear();
   state.columns.clear();
   state.tableExpanded.clear();
@@ -1681,6 +1683,7 @@ async function switchDatabase(database) {
       return;
     }
     state.schemas = [];
+    completionTableLoad = null;
     state.tables.clear();
     state.columns.clear();
     const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
@@ -6002,6 +6005,309 @@ function wireTableMenu() {
 
 /* ── 启动 ─────────────────────────────────────────────────── */
 
+/* ── SQL 补全 ─────────────────────────────────────────────── */
+
+/** 补全用的表清单预加载任务；连接或数据库切换时重置。 */
+let completionTableLoad = null;
+
+/** 当前语句引用的表与别名；每次补全前重建。 */
+let completionStatements = [];
+
+/** 解析表别名时需要剔除的 SQL 关键字，避免把 FROM t WHERE 的 WHERE 当成别名。 */
+const SQL_COMPLETION_KEYWORDS = new Set([
+  "where", "group", "order", "having", "limit", "offset", "union", "join",
+  "left", "right", "inner", "outer", "full", "cross", "on", "using", "set",
+  "values", "select", "and", "or", "as", "returning", "window", "partition",
+]);
+
+/**
+ * 读取并缓存指定 schema 的表清单，供补全使用。
+ *
+ * 与左栏的 loadTables 分开，避免补全预加载时反复重绘左栏。
+ */
+async function fetchTablesForCompletion(conn, schema) {
+  const query = new URLSearchParams({ schema });
+  const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables?${query}`);
+  state.tables.set(schema, (data.tables || []).map(item => typeof item === "string" ? { name: item } : item));
+}
+
+/**
+ * 预加载当前连接全部 schema 的表清单。
+ *
+ * 首次触发补全时后台执行一次，完成后重绘左栏，后续补全直接读缓存。
+ */
+function ensureTablesForCompletion() {
+  if (completionTableLoad) { return completionTableLoad; }
+  const conn = activeConnection();
+  if (!conn || !conn.connected || isRedisConnection(conn)) { return Promise.resolve(); }
+  const pending = state.schemas
+    .map(schema => schema.name || schema)
+    .filter(name => name && !state.tables.has(name));
+  if (!pending.length) {
+    completionTableLoad = Promise.resolve();
+    return completionTableLoad;
+  }
+  console.info("[sqlens] 预加载补全表清单", pending.length);
+  completionTableLoad = Promise.allSettled(pending.map(name => fetchTablesForCompletion(conn, name)))
+    .then(() => {
+      if (activeConnection()?.id === conn.id) { renderRail(); }
+    });
+  return completionTableLoad;
+}
+
+/**
+ * 读取指定表的字段，优先使用左栏缓存。
+ *
+ * 补全在表名后输入点时按需读取，避免一次性加载全部字段。
+ */
+async function ensureColumnsForCompletion(conn, schema, table) {
+  const key = `${schema}\u0000${table}`;
+  if (state.columns.has(key)) { return state.columns.get(key); }
+  try {
+    const query = new URLSearchParams({ table, schema });
+    const data = await api(`/connections/${encodeURIComponent(conn.id)}/columns?${query}`);
+    const columns = (data.columns || []).map(item => typeof item === "string" ? { name: item, type: "" } : item);
+    state.columns.set(key, columns);
+    return columns;
+  } catch (error) {
+    console.error("[sqlens] 补全字段加载失败", schema, table, error);
+    return [];
+  }
+}
+
+/**
+ * 解析光标前的标识符链。
+ *
+ * 返回限定符数组与当前输入前缀，例如 `db.users.na` 得到
+ * parts = ["db", "users"]、prefix = "na"。
+ */
+function parseCompletionPrefix(text, pos) {
+  const before = text.slice(0, pos);
+  const match = /([\w$`"]*(?:\.[\w$`"]*)*)$/.exec(before);
+  const chain = match ? match[1] : "";
+  const parts = chain.split(".");
+  const prefix = parts.pop() ?? "";
+  return { parts, prefix, from: pos - prefix.length };
+}
+
+/** 去掉标识符两侧的反引号或双引号。 */
+function bareIdentifier(value) {
+  return String(value || "").replace(/^[`"]|[`"]$/g, "");
+}
+
+/**
+ * 按限定符查找表。
+ *
+ * 支持 `table`、`schema.table` 两种写法；未指定 schema 时遍历全部 schema。
+ */
+function findCompletionTable(parts, skipAlias = false) {
+  const name = bareIdentifier(parts[parts.length - 1]);
+  if (!name) { return null; }
+  // 单段限定符可能是表别名（FROM t1 x WHERE x.），先按别名解析。
+  if (parts.length === 1 && !skipAlias) {
+    const aliasTarget = resolveAliasTable(name);
+    if (aliasTarget) { return aliasTarget; }
+  }
+  const schemaName = parts.length >= 2 ? bareIdentifier(parts[parts.length - 2]) : "";
+  const schemas = schemaName
+    ? [schemaName]
+    : state.schemas.map(schema => schema.name || schema);
+  for (const schema of schemas) {
+    const tables = state.tables.get(schema) || [];
+    const hit = tables.find(table => String(table.name).toLowerCase() === name.toLowerCase());
+    if (hit) { return { schema, table: hit.name }; }
+  }
+  return null;
+}
+
+/**
+ * 按表别名查找语句中引用的表。
+ *
+ * 解析 `FROM 表 [AS] 别名`、`JOIN 表 [AS] 别名`，用于 `别名.` 触发的字段补全。
+ */
+function resolveAliasTable(alias) {
+  const wanted = String(alias || "").toLowerCase();
+  if (!wanted) { return null; }
+  for (const statement of completionStatements) {
+    for (const [aliasName, target] of statement.aliases) {
+      if (aliasName === wanted) { return target; }
+    }
+  }
+  return null;
+}
+
+/**
+ * 为编辑器提供表名与字段补全。
+ *
+ * 无限定符时返回全部表与已缓存字段；`表.` 或 `schema.表.` 后只返回该表字段。
+ */
+async function provideSqlCompletions({ text, pos, tableOnly = false }) {
+  const conn = activeConnection();
+  if (!conn || !conn.connected || isRedisConnection(conn)) { return []; }
+  // 表清单是表名、字段与别名补全的共同前提，首次触发时先等待加载完成。
+  await ensureTablesForCompletion();
+  // 每次补全前刷新当前语句的表与别名映射，供 `表.`、`别名.` 两种写法使用。
+  await refreshCompletionStatements(text, pos);
+  const { parts } = parseCompletionPrefix(text, pos);
+
+  if (parts.length) {
+    // 单段限定符可能直接是 schema 名（`mall.`），此时列出该 schema 的表。
+    if (parts.length === 1) {
+      const schemaName = bareIdentifier(parts[0]);
+      const tables = state.tables.get(schemaName);
+      if (tables && !resolveAliasTable(schemaName)) {
+        return tables.map(table => ({
+          label: table.name,
+          type: "type",
+          detail: schemaName,
+          info: table.comment || "",
+        }));
+      }
+    }
+    let target = findCompletionTable(parts);
+    if (!target) {
+      // 表清单可能尚未加载，补载一次后再解析。
+      await ensureTablesForCompletion();
+      target = findCompletionTable(parts);
+    }
+    if (!target) { return []; }
+    const columns = await ensureColumnsForCompletion(conn, target.schema, target.table);
+    console.info("[sqlens] 补全字段", target.schema, target.table, columns.length);
+    return columns.map(column => ({
+      label: column.name,
+      type: "property",
+      detail: column.type || "",
+      info: column.comment || "",
+    }));
+  }
+
+  // 表名位置（FROM/JOIN 等子句之后）只给出表清单，不混入字段。
+  if (tableOnly) {
+    const tablesOnly = [];
+    for (const [schema, tables] of state.tables) {
+      for (const table of tables) {
+        tablesOnly.push({
+          label: table.name,
+          type: "type",
+          detail: schema,
+          info: table.comment || "",
+        });
+      }
+    }
+    return tablesOnly.slice(0, 800);
+  }
+
+  // 当前语句 FROM / JOIN 引用的表优先补全字段，覆盖未在左栏展开的表。
+  const statementTables = await resolveStatementTables(text, pos);
+  for (const target of statementTables) {
+    await ensureColumnsForCompletion(conn, target.schema, target.table);
+  }
+
+  const options = [];
+  const seen = new Set();
+  const statementKeys = new Set(statementTables.map(item => `${item.schema}\u0000${item.table}`));
+
+  // 先放当前语句涉及表的字段，保证排序靠前。
+  for (const [key, columns] of state.columns) {
+    if (!statementKeys.has(key)) { continue; }
+    const [schema, table] = key.split("\u0000");
+    for (const column of columns) {
+      const id = `column\u0000${schema}\u0000${table}\u0000${column.name}`;
+      if (seen.has(id)) { continue; }
+      seen.add(id);
+      options.push({
+        label: column.name,
+        type: "property",
+        detail: `${table}.${column.name}`,
+        info: column.comment || "",
+      });
+    }
+  }
+
+  for (const [schema, tables] of state.tables) {
+    for (const table of tables) {
+      const key = `table\u0000${schema}\u0000${table.name}`;
+      if (seen.has(key)) { continue; }
+      seen.add(key);
+      options.push({
+        label: table.name,
+        type: "type",
+        detail: schema,
+        info: table.comment || "",
+      });
+    }
+  }
+  for (const [key, columns] of state.columns) {
+    if (statementKeys.has(key)) { continue; }
+    const [schema, table] = key.split("\u0000");
+    for (const column of columns) {
+      const id = `column\u0000${schema}\u0000${table}\u0000${column.name}`;
+      if (seen.has(id)) { continue; }
+      seen.add(id);
+      options.push({
+        label: column.name,
+        type: "property",
+        detail: `${table}.${column.name}`,
+        info: column.comment || "",
+      });
+    }
+  }
+  return options.slice(0, 800);
+}
+
+/**
+ * 解析当前语句中 FROM / JOIN / UPDATE / INTO 引用的表。
+ *
+ * 只用于补全候选，解析失败时返回空数组，不影响其它补全来源。
+ */
+async function resolveStatementTables(text, pos) {
+  const before = text.slice(0, pos);
+  const after = text.slice(pos);
+  const start = Math.max(before.lastIndexOf(";") + 1, 0);
+  const endIndex = after.indexOf(";");
+  const statement = text.slice(start, endIndex >= 0 ? pos + endIndex : text.length);
+  const found = [];
+  const seen = new Set();
+  const pattern = /\b(?:from|join|update|into)\s+([`"\w$]+(?:\.[`"\w$]+)?)(?:\s+(?:as\s+)?([`"\w$]+))?/gi;
+  let match;
+  while ((match = pattern.exec(statement))) {
+    const parts = match[1].split(".");
+    // 解析表名时不查别名，避免别名与表名互相递归。
+    let target = findCompletionTable(parts, true);
+    if (!target) {
+      await ensureTablesForCompletion();
+      target = findCompletionTable(parts, true);
+    }
+    if (!target) { continue; }
+    const aliasName = bareIdentifier(match[2] || "").toLowerCase();
+    // 别名后紧跟关键字时（如 FROM t WHERE），正则会把关键字当成别名，这里剔除。
+    const isKeyword = SQL_COMPLETION_KEYWORDS.has(aliasName);
+    const key = `${target.schema}\u0000${target.table}`;
+    let entry = found.find(item => `${item.schema}\u0000${item.table}` === key);
+    if (!entry) {
+      entry = { ...target, aliases: new Map() };
+      found.push(entry);
+      seen.add(key);
+    }
+    if (aliasName && !isKeyword) { entry.aliases.set(aliasName, target); }
+  }
+  return found;
+}
+
+/**
+ * 重建当前语句的表与别名映射。
+ *
+ * `别名.` 补全依赖这份映射，每次补全前刷新，避免引用上一条语句的别名。
+ */
+async function refreshCompletionStatements(text, pos) {
+  try {
+    completionStatements = await resolveStatementTables(text, pos);
+  } catch (error) {
+    console.error("[sqlens] 解析补全语句失败", error);
+    completionStatements = [];
+  }
+}
+
 /** 初始化编辑器。 */
 function initEditor() {
   editor = createEditor({
@@ -6011,6 +6317,7 @@ function initEditor() {
     onCursor: (line, column) => { dom.cursorPos.textContent = `行 ${line}，列 ${column}`; },
     onRun: runSelectionOrStatement,
     onRunAll: () => { void runQuery(editor.getValue()); },
+    completion: provideSqlCompletions,
   });
 }
 
