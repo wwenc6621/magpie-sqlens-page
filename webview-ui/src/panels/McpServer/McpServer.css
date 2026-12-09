@@ -24,12 +24,30 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
 }
 
 .mcp-header-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 14px;
+}
+
+/* 顶栏分隔线：区分访问模式与写权限开关。 */
+.mcp-header-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+
+/* 顶栏权限说明：紧随开关行，保持单行并可自动换行。 */
+.mcp-header-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vscode-descriptionForeground);
 }
 
 .mcp-header-actions {

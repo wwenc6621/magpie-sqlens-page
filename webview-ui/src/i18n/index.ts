@@ -43,6 +43,7 @@ const zh: Record<string, string> = {
   'Allow AI to run INSERT/UPDATE/DELETE': '允许 AI 执行 INSERT/UPDATE/DELETE',
   'Allow AI to run CREATE/ALTER': '允许 AI 执行 CREATE/ALTER',
   'DROP and TRUNCATE are always blocked.': 'DROP 与 TRUNCATE 始终禁止。',
+  'Turning on writes or DDL also switches the access mode to Read & Write.': '开启写操作或 DDL 时，访问模式会自动切换为读写。',
   'Scope': '访问范围',
   'Allowed connections': '允许的连接',
   'Blocked tables': '禁止的表',
