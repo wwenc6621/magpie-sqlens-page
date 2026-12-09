@@ -124,7 +124,7 @@ export class McpStatusService {
    * @param settings 设置服务，提供只读、写入与行数上限
    * @param serverName Library 中的 MCP 条目名
    */
-  constructor(settings: SettingsService, serverName = 'sqlens') {
+  constructor(settings: SettingsService, serverName = 'magpie-sqlens-page') {
     this.settings = settings;
     this.serverName = serverName;
     this.configPath = libraryFilePath();

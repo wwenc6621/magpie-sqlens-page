@@ -10,7 +10,7 @@
 - 支持在页面内新建表；MySQL、MariaDB 与 PostgreSQL 支持新建数据库，列类型与常见约束由表单生成。
 - Redis 连接按键类型分组浏览，支持分组展开、按键名筛选、分页加载更多与单键条目查看。
 - 复用 sqlens 的连接文件与驱动实现，已覆盖 MySQL/MariaDB、PostgreSQL、SQLite、Redis、MongoDB、MSSQL、ClickHouse、Elasticsearch，并支持 SSH 隧道。
-- 插件加载时 `server()` 立即返回 `tool` 钩子，同时在后台启动共享 MCP 服务，并把 `http://127.0.0.1:37421/mcp` 与共享令牌写入 magpie Library 的 `sqlens` 条目，无需手写 `mcp.json`；页面服务与 Node daemon 在后台按需启动，不占用插件加载窗口。
+- 插件加载时 `server()` 立即返回 `tool` 钩子，同时在后台启动共享 MCP 服务，并把 `http://127.0.0.1:37421/mcp` 与共享令牌写入 magpie Library 的 `magpie-sqlens-page` 条目；该条目由 magpie 为插件自动生成，插件只补充请求头与下发助手，不会产生重复工具。无需手写 `mcp.json`；页面服务与 Node daemon 在后台按需启动，不占用插件加载窗口。
 - AI 默认只读；写操作、DDL、危险语句分别受设置与安全策略约束。
 
 ## 页面能力
@@ -136,10 +136,10 @@ npm run dev
 ## 与 sqlens VS Code 扩展的 MCP 协作
 
 - 工具命名与 sqlens 自带 MCP 保持一致，已有提示词可以直接迁移。
-- 插件启动后自动更新 `~/.config/magpie/library.json` 中的 `sqlens` 条目，写入真实的 `http://127.0.0.1:37421/mcp` 端点与 Bearer 令牌，并同步 `applied` 中各助手的 MCP 列表；无需手工编辑配置。
+- 插件启动后自动更新 `~/.config/magpie/library.json` 中的 `magpie-sqlens-page` 条目：magpie 托管的条目只补充 Bearer 令牌与 `applied` 中各助手的 MCP 列表，保留 magpie 生成的网关地址；条目不存在时才写入 `http://127.0.0.1:37421/mcp` 直连端点。无需手工编辑配置。
 - 资源库写入后，需执行 `magpie library sync`（或在 magpie 应用内触发同步）才会下发到 Claude、Codex 等助手；安装插件本身不包含实时轮询。
 - 本插件与 sqlens VS Code 扩展共用 `37421` 端口与 `~/.config/sqlens/mcp-token`，通过 `/health` 指纹互认，整机只运行一个 MCP 服务；先启动者持有端口，退出后另一方在 5 秒内接管。
-- 历史条目 `magpie-sqlens`、`sqlens-magpie` 会在注册时自动清理，避免同名工具重复下发。
+- 历史条目 `magpie-sqlens`、`sqlens-magpie` 以及旧版本写入的本机 `sqlens` 条目会在注册时自动清理，避免同名工具重复下发；指向外网的 `sqlens` 条目保持不动。
 
 ## 已知限制
 

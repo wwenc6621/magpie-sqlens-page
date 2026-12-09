@@ -82,7 +82,7 @@ test("Library 端点生效且令牌脱敏", async () => {
   const ctx = await createService({
     library: {
       mcp: [{
-        name: "sqlens",
+        name: "magpie-sqlens-page",
         url: "http://127.0.0.1:37421/mcp",
         headers: { Authorization: `Bearer ${TOKEN}` },
         agents: ["codex"],
@@ -108,7 +108,7 @@ test("复制配置返回完整 Authorization", async () => {
   const ctx = await createService({
     library: {
       mcp: [{
-        name: "sqlens",
+        name: "magpie-sqlens-page",
         url: "http://127.0.0.1:37421/mcp",
         headers: { Authorization: `Bearer ${TOKEN}` },
         agents: [],
@@ -117,9 +117,9 @@ test("复制配置返回完整 Authorization", async () => {
   });
   try {
     const config = ctx.service.getConfig();
-    assert.equal(config.mcpServers.sqlens.type, "http");
-    assert.equal(config.mcpServers.sqlens.url, "http://127.0.0.1:37421/mcp");
-    assert.equal(config.mcpServers.sqlens.headers.Authorization, `Bearer ${TOKEN}`);
+    assert.equal(config.mcpServers["magpie-sqlens-page"].type, "http");
+    assert.equal(config.mcpServers["magpie-sqlens-page"].url, "http://127.0.0.1:37421/mcp");
+    assert.equal(config.mcpServers["magpie-sqlens-page"].headers.Authorization, `Bearer ${TOKEN}`);
   } finally {
     restore(ctx.previous);
   }
