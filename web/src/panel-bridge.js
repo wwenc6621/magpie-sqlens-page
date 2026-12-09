@@ -1416,13 +1416,18 @@ async function post(message) {
       await updateMcpPolicy(message.instanceId, { readOnly: Boolean(message.data?.readOnly) });
       return;
     case "mcpToggleWrite":
+      // 开启写权限必须同时退出只读模式，否则服务端仍按只读拦截。
       await updateMcpPolicy(message.instanceId, {
-        readOnly: false,
+        readOnly: message.data?.readOnly === undefined ? false : Boolean(message.data.readOnly),
         allowWrite: Boolean(message.data?.allowWrite),
       });
       return;
     case "mcpToggleDdl":
-      await updateMcpPolicy(message.instanceId, { allowDdl: Boolean(message.data?.allowDdl) });
+      // 开启 DDL 时同样退出只读模式，保证开关立即生效。
+      await updateMcpPolicy(message.instanceId, {
+        readOnly: message.data?.readOnly === undefined ? false : Boolean(message.data.readOnly),
+        allowDdl: Boolean(message.data?.allowDdl),
+      });
       return;
     case "closePanelTab":
       contexts.delete(message.instanceId);

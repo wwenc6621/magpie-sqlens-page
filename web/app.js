@@ -27299,12 +27299,15 @@ ${match.trim().toUpperCase()} `);
         return;
       case "mcpToggleWrite":
         await updateMcpPolicy(message.instanceId, {
-          readOnly: false,
+          readOnly: message.data?.readOnly === void 0 ? false : Boolean(message.data.readOnly),
           allowWrite: Boolean(message.data?.allowWrite)
         });
         return;
       case "mcpToggleDdl":
-        await updateMcpPolicy(message.instanceId, { allowDdl: Boolean(message.data?.allowDdl) });
+        await updateMcpPolicy(message.instanceId, {
+          readOnly: message.data?.readOnly === void 0 ? false : Boolean(message.data.readOnly),
+          allowDdl: Boolean(message.data?.allowDdl)
+        });
         return;
       case "closePanelTab":
         contexts.delete(message.instanceId);

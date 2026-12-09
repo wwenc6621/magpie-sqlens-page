@@ -59,10 +59,21 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
   const copyConfig = () => post({ type: 'mcpCopyConfig' });
   /** 切换只读与读写模式。 */
   const toggleReadOnly = () => post({ type: 'mcpToggleReadOnly', data: { readOnly: !data?.readOnly } });
-  /** 切换写操作许可。 */
-  const toggleWrite = () => post({ type: 'mcpToggleWrite', data: { allowWrite: !data?.allowWrite } });
-  /** 切换 DDL 许可。 */
-  const toggleDdl = () => post({ type: 'mcpToggleDdl', data: { allowDdl: !data?.allowDdl } });
+  /**
+   * 切换写操作许可。
+   *
+   * 只读模式下直接开启写权限时，同时退出只读模式；否则开关看似可点
+   * 却不会生效，用户会误以为功能失效。
+   */
+  const toggleWrite = () => {
+    const next = !data?.allowWrite;
+    post({ type: 'mcpToggleWrite', data: { allowWrite: next, readOnly: next ? false : data?.readOnly } });
+  };
+  /** 切换 DDL 许可，开启时同样自动退出只读模式。 */
+  const toggleDdl = () => {
+    const next = !data?.allowDdl;
+    post({ type: 'mcpToggleDdl', data: { allowDdl: next, readOnly: next ? false : data?.readOnly } });
+  };
 
   if (error) {
     return (
@@ -111,12 +122,26 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
             <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
             <span className="mcp-switch-label">{data.readOnly ? t('Read Only') : t('Read & Write')}</span>
           </label>
+          <span className="mcp-header-divider" aria-hidden="true" />
+          <label className="mcp-switch" title={t('Allow AI to run INSERT/UPDATE/DELETE')}>
+            <input type="checkbox" checked={data.allowWrite} onChange={toggleWrite} />
+            <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
+            <span className="mcp-switch-label">{t('Allow writes')}</span>
+          </label>
+          <label className="mcp-switch" title={t('Allow AI to run CREATE/ALTER')}>
+            <input type="checkbox" checked={data.allowDdl} onChange={toggleDdl} />
+            <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
+            <span className="mcp-switch-label">{t('Allow DDL')}</span>
+          </label>
         </div>
         <div className="mcp-header-actions">
           <button className="mcp-icon-btn" onClick={refresh} title={t('Refresh')}>
             <Icon name="refresh" size={14} />
           </button>
         </div>
+      </div>
+      <div className="mcp-header-hint">
+        {t('DROP and TRUNCATE are always blocked.')} {t('Turning on writes or DDL also switches the access mode to Read & Write.')}
       </div>
 
       <section className="mcp-card">
@@ -141,21 +166,6 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
         <div className="mcp-hint">
           {t('This config goes through the magpie gateway; the VS Code extension connects directly to 127.0.0.1:37421. Both expose the same tools.')}
         </div>
-      </section>
-
-      <section className="mcp-card">
-        <div className="mcp-card-title">{t('Write permissions')}</div>
-        <label className="mcp-switch" title={t('Allow AI to run INSERT/UPDATE/DELETE')}>
-          <input type="checkbox" checked={data.allowWrite} disabled={data.readOnly} onChange={toggleWrite} />
-          <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
-          <span className="mcp-switch-label">{t('Allow writes')}</span>
-        </label>
-        <label className="mcp-switch" title={t('Allow AI to run CREATE/ALTER')}>
-          <input type="checkbox" checked={data.allowDdl} disabled={data.readOnly} onChange={toggleDdl} />
-          <span className="mcp-switch-track"><span className="mcp-switch-thumb" /></span>
-          <span className="mcp-switch-label">{t('Allow DDL')}</span>
-        </label>
-        <div className="mcp-hint">{t('DROP and TRUNCATE are always blocked.')}</div>
       </section>
 
       <section className="mcp-card">
