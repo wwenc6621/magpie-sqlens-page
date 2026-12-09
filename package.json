@@ -1,9 +1,28 @@
 {
   "name": "magpie-sqlens-page",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Sqlens database workspace for Magpie: connections, schema and a SQL console.",
+  "license": "MIT",
+  "author": "wangwc5",
+  "homepage": "https://github.com/wwenc6621/magpie-sqlens-page#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wwenc6621/magpie-sqlens-page.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wwenc6621/magpie-sqlens-page/issues"
+  },
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "sql",
+    "sqlens",
+    "database",
+    "mysql",
+    "postgresql",
+    "clickhouse"
+  ],
   "main": "./index.mjs",
   "files": [
     "index.mjs",
