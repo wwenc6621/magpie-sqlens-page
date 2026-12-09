@@ -398,7 +398,17 @@ svg { display: block; }
 }
 .sec-actions { margin-left: auto; display: flex; gap: 1px; }
 .sec-actions .ibtn { width: 22px; height: 22px; }
-.sec-actions .ibtn svg { width: 13px; height: 13px; }
+.sec-actions .ibtn svg { width: 14px; height: 14px; }
+/*
+ * 分区标题行与顶栏图标尺寸小、描边细，用 --muted 时在浅色底上对比度不足，
+ * 视觉上接近“图标消失”。这两组按钮统一提升到正文次级色并加粗描边。
+ */
+.sec-actions .ibtn,
+.rail-actions .ibtn { color: var(--fg-2); }
+.sec-actions .ibtn svg,
+.rail-actions .ibtn svg { stroke-width: 1.8; }
+.sec-actions .ibtn:hover,
+.rail-actions .ibtn:hover { color: var(--fg); }
 .sec-body {
   flex: 1;
   min-height: 0;
@@ -460,7 +470,13 @@ svg { display: block; }
 .row-actions { flex: none; display: none; align-items: center; gap: 1px; }
 .row:hover .row-actions, .row:focus-within .row-actions { display: flex; }
 .row-actions .ibtn { width: 21px; height: 21px; }
-.row-actions .ibtn svg { width: 12px; height: 12px; }
+/*
+ * 行内操作按钮只在悬停时出现，尺寸更小。沿用 --muted 时图标几乎与底色融为一体，
+ * 这里统一提高对比度并加粗描边，保证悬停后能立刻看清按钮。
+ */
+.row-actions .ibtn { color: var(--fg-2); }
+.row-actions .ibtn svg { width: 13px; height: 13px; stroke-width: 1.8; }
+.row-actions .ibtn:hover { color: var(--fg); }
 .row-tail { flex: none; color: var(--faint); font: 9.5px/1 var(--mono); }
 .row:hover .row-tail { display: none; }
 
@@ -556,7 +572,10 @@ svg { display: block; }
 .tree-actions { flex: none; display: none; gap: 0; }
 .tree-row:hover .tree-actions { display: flex; }
 .tree-actions .ibtn { width: 19px; height: 19px; }
-.tree-actions .ibtn svg { width: 11px; height: 11px; }
+/* 与行内操作按钮同理：小尺寸图标需要更高对比度，否则悬停时看不清。 */
+.tree-actions .ibtn { color: var(--fg-2); }
+.tree-actions .ibtn svg { width: 12px; height: 12px; stroke-width: 1.8; }
+.tree-actions .ibtn:hover { color: var(--fg); }
 .tree-row.schema-row { margin-top: 2px; color: var(--fg); }
 .tree-row.schema-row .tree-name { font-weight: 500; }
 .tree-row.table-row { padding-left: 22px; }
