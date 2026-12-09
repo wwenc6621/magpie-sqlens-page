@@ -34,6 +34,14 @@ npm run build
 magpie plugin add /Users/wwenc/Documents/code/extensions/magpie-sqlens-page
 ```
 
+也可以从远端安装，或直接使用命令行安装：
+
+```bash
+magpie plugin add github:wwenc6621/magpie-sqlens-page
+```
+
+仓库已打 `magpie-plugin` topic，magpie 会在 Plugins → Discover → Unofficial 中列出，按 star 数排序。发布线为 `main` 分支，`release/x.y.z` 分支与 `vX.Y.Z` tag 用于回溯。
+
 安装后从 magpie 侧栏打开「Sqlens」。插件固定监听 `127.0.0.1:3488`；端口被占用时在后台重试，不顺延到其他端口。带路页直接导航到该端口，宿主运行期间不向插件目录写入任何文件，避免 magpie 的路径监视把整个插件宿主判定为过期并重启。
 
 插件加载阶段只创建宿主对象并返回工具钩子，不等待端口绑定，也不启动 Node daemon。首次打开页面或首次调用 MCP 工具时，才启动 daemon。这样单个插件不会阻塞 magpie 的共享插件宿主，也不会连带影响同宿主的 Agent Console。
