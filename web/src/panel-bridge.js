@@ -1038,11 +1038,6 @@ function clearResults() {
   lastResultMessage = null;
 }
 
-/** 聚焦编辑器；表页签的“新查询”按钮使用该入口。 */
-function activate() {
-  document.getElementById("editorHost")?.scrollIntoView({ block: "nearest" });
-}
-
 /**
  * 在剪贴板不可用时打开手动复制弹窗。
  *
@@ -1520,9 +1515,6 @@ async function post(message) {
     case "executeDDL":
       await executeDdl(message);
       return;
-    case "openNewTab":
-      activate();
-      return;
     case "saveGridQuery":
       document.getElementById("btnSaveQuery")?.click();
       return;
@@ -1631,7 +1623,6 @@ function install() {
       return () => handlers.delete(handler);
     },
     emit,
-    activate,
     showQueryResult,
     showExecutionResult,
     showQueryPlan,
@@ -1658,7 +1649,6 @@ export {
   showMcpServer,
   showAiActivity,
   startActivityStream,
-  activate,
   clearResults,
   emit,
 };

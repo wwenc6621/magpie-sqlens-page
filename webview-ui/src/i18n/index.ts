@@ -395,7 +395,6 @@ const zh: Record<string, string> = {
   'Loading...': '加载中…',
   'Reload (Ctrl+R)': '刷新（Ctrl+R）',
   'Filter with WHERE SQL': '使用 WHERE SQL 筛选',
-  'Open New Query Tab': '打开新查询标签页',
   'Go to Column (locate column on current row)': '跳转到列（定位当前行中的列）',
   'Select all (Ctrl+A)': '全选（Ctrl+A）',
   'Filter rows...': '筛选行…',

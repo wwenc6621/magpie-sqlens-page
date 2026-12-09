@@ -27011,9 +27011,6 @@ ${match.trim().toUpperCase()} `);
     }
     lastResultMessage = null;
   }
-  function activate() {
-    document.getElementById("editorHost")?.scrollIntoView({ block: "nearest" });
-  }
   function showManualCopy(text, label = "MCP \u914D\u7F6E") {
     const scrim = document.createElement("div");
     scrim.className = "modal-scrim manual-copy-scrim";
@@ -27454,9 +27451,6 @@ ${match.trim().toUpperCase()} `);
       case "executeDDL":
         await executeDdl(message);
         return;
-      case "openNewTab":
-        activate();
-        return;
       case "saveGridQuery":
         document.getElementById("btnSaveQuery")?.click();
         return;
@@ -27557,7 +27551,6 @@ ${match.trim().toUpperCase()} `);
         return () => handlers2.delete(handler);
       },
       emit,
-      activate,
       showQueryResult,
       showExecutionResult,
       showQueryPlan,

@@ -2113,7 +2113,6 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         <div className="toolbar-left">
           <button className="toolbar-btn icon-btn" onClick={handleReload} title={t('Reload (Ctrl+R)')}><Icon name="refresh" /></button>
           <button className={`toolbar-btn icon-btn ${showWhereInput ? 'btn-active' : ''}`} onClick={() => setShowWhereInput(v => !v)} title={t('Filter with WHERE SQL')}><Icon name="search" /></button>
-          <button className="toolbar-btn icon-btn" onClick={() => post({ type: 'openNewTab' })} title={t('Open New Query Tab')}>sql</button>
           <button
             className="toolbar-btn icon-btn"
             onClick={() => { if (selectedRow >= 0) openColumnLocator(selectedRow); }}
