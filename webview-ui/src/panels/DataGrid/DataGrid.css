@@ -657,7 +657,18 @@ th,
 .page-btn.active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 /* 弹层改为相对 .datagrid 定位，按钮容器不再建立定位上下文。 */
 .column-menu-wrap { position: static; }
-.column-menu-btn { font-size: 11px; min-width: 68px; }
+/* 列管理按钮在中文下只有一个字，使用固定的小尺寸，避免被全局按钮内边距撑成大块。 */
+.datagrid-pagination .pagination-right .column-menu-btn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 34px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 3px;
+}
 .column-menu-popover {
   position: absolute;
   right: 12px;
