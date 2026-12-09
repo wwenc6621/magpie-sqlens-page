@@ -142,6 +142,8 @@ const state = {
   tableLoading: new Set(),
   selectedTable: null,
   settings: null,
+  // 左栏浮层菜单状态：表操作与右键菜单共用同一套渲染与关闭逻辑。
+  // kind 为 table 时表示表的“更多”菜单，其余值对应右键目标类型。
   tableMenu: null,
   redis: {
     groups: [],
@@ -1742,7 +1744,10 @@ function openTableMenu(target) {
   if (!table) { return; }
   const tableInfo = (state.tables.get(schema) || []).find(item => item.name === table);
   const rect = target.getBoundingClientRect();
+  // kind 区分“更多”按钮与右键菜单，两者共用同一套浮层渲染。
+  closeTableMenu();
   state.tableMenu = {
+    kind: "table",
     schema,
     table,
     type: tableInfo?.type || "table",
@@ -1760,16 +1765,12 @@ function closeTableMenu() {
 }
 
 /**
- * 渲染表操作菜单浮层。
+ * 生成表操作菜单条目。
  *
- * 浮层挂到 body 并使用 fixed 定位，避免左栏重绘时被覆盖；
- * 菜单项与 sqlens VS Code 扩展的右键菜单保持一致，视图仅保留打开操作。
+ * 条目与 sqlens VS Code 扩展的右键菜单保持一致，视图仅保留打开操作；
+ * 不支持结构变更或数据导入导出的驱动会自动收敛菜单项。
  */
-function renderTableMenu() {
-  const menu = state.tableMenu;
-  if (!menu) { return; }
-  // 只移除旧的浮层节点，保留本次菜单状态。
-  document.querySelector(".tree-menu")?.remove();
+function tableMenuEntries(menu) {
   const conn = activeConnection();
   const relational = supportsRelationalTableAdmin(conn);
   const dataCapable = supportsTableData(conn);
@@ -1802,6 +1803,21 @@ function renderTableMenu() {
       );
     }
   }
+  return entries;
+}
+
+/**
+ * 渲染左栏浮层菜单。
+ *
+ * 浮层挂到 body 并使用 fixed 定位，避免左栏重绘时被覆盖；
+ * 表操作与右键菜单共用 .tree-menu 样式与关闭逻辑。
+ */
+function renderTableMenu() {
+  const menu = state.tableMenu;
+  if (!menu) { return; }
+  // 只移除旧的浮层节点，保留本次菜单状态。
+  document.querySelector(".tree-menu")?.remove();
+  const entries = menu.entries || tableMenuEntries(menu);
 
   const element = document.createElement("div");
   element.className = "tree-menu";
@@ -1826,13 +1842,37 @@ function renderTableMenu() {
   setTimeout(() => element.querySelector(".tree-menu-item")?.focus(), 0);
 }
 
-/** 执行表菜单动作。 */
+/**
+ * 执行浮层菜单动作。
+ *
+ * 表操作沿用原有分支；右键菜单按 kind 分派到各自的处理函数，
+ * 两侧动作互不影响，避免表操作逻辑被右键分支污染。
+ */
 async function runTableMenuAction(action) {
   const menu = state.tableMenu;
   if (!menu) { return; }
+  // 连接、分组、收藏、Schema 等右键菜单走独立分支。
+  if (menu.kind !== "table" && menu.kind !== "table-row") {
+    closeTableMenu();
+    try {
+      await runContextMenuAction(action, menu.context || {}, menu);
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    }
+    return;
+  }
   const { schema, table } = menu;
   closeTableMenu();
   try {
+    if (action === "copy-table-name") {
+      await writeClipboard(qualifiedTable(table, schema), "表名");
+      return;
+    }
+    if (action === "insert-table-name") {
+      editor.insert(qualifiedTable(table, schema));
+      editor.focus();
+      return;
+    }
     if (action === "open") { await previewTable(schema, table); return; }
     if (action === "structure") { await openTableStructure(schema, table); return; }
     if (action === "ddl") { await showTableDdl(schema, table); return; }
@@ -1847,6 +1887,454 @@ async function runTableMenuAction(action) {
   } catch (error) {
     toast(error.message || String(error), "err");
   }
+}
+
+/**
+ * 写入剪贴板。
+ *
+ * 优先使用异步剪贴板 API；宿主沙箱未授予权限时回退到隐藏文本域，
+ * 两条路径都失败再提示用户，避免右键复制静默无效。
+ */
+async function writeClipboard(text, label = "内容") {
+  const value = String(text ?? "");
+  if (!value) {
+    toast(`没有可复制的${label}`, "err");
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(value);
+    toast(`已复制${label}`, "ok");
+    return true;
+  } catch (error) {
+    console.info("[sqlens] async clipboard unavailable, fallback to execCommand", error?.message || error);
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    textarea.remove();
+    if (ok) {
+      toast(`已复制${label}`, "ok");
+      return true;
+    }
+  } catch (error) {
+    console.info("[sqlens] execCommand clipboard failed", error?.message || error);
+  }
+  toast("复制失败，请检查剪贴板权限", "err");
+  return false;
+}
+
+/** 右键菜单条目工厂，统一生成普通项与分隔线。 */
+function menuEntry(action, label, extra = {}) {
+  return { action, label, ...extra };
+}
+
+/**
+ * 根据右键目标生成菜单条目。
+ *
+ * 返回 null 表示该位置不提供菜单，调用方不拦截浏览器默认行为。
+ */
+function contextMenuEntries(target) {
+  // 连接行：连接状态、编辑、复制与删除。
+  const connRow = target.closest(".conn-row");
+  if (connRow) {
+    const item = state.connections.find(entry => entry.id === connRow.dataset.id);
+    if (!item) { return null; }
+    return {
+      kind: "connection",
+      context: { id: item.id },
+      entries: [
+        menuEntry("toggle-connect", item.connected ? "断开连接" : "连接"),
+        menuEntry("edit", "编辑连接"),
+        menuEntry("copy-uri", "复制连接 URI"),
+        menuEntry("save-current", "收藏当前 SQL"),
+        { divider: true },
+        menuEntry("refresh", "刷新连接"),
+        menuEntry("delete", "删除连接", { danger: true }),
+      ],
+    };
+  }
+
+  // 连接分组标题：分组维护。
+  const groupHead = target.closest(".conn-group-head");
+  if (groupHead) {
+    if (groupHead.dataset.action === "toggle-saved-group") {
+      const connectionId = groupHead.dataset.connectionId;
+      return {
+        kind: "saved-group",
+        context: { connectionId },
+        entries: [
+          menuEntry("toggle", "展开 / 收起"),
+          menuEntry("refresh", "刷新收藏"),
+          menuEntry("save-current", "收藏当前 SQL"),
+        ],
+      };
+    }
+    return {
+      kind: "group",
+      context: { group: groupHead.dataset.group || "" },
+      entries: [
+        menuEntry("toggle", "展开 / 收起"),
+        menuEntry("add-group", "新建分组"),
+        menuEntry("rename-group", "重命名分组"),
+        { divider: true },
+        menuEntry("delete-group", "删除分组", { danger: true }),
+      ],
+    };
+  }
+
+  // 收藏 SQL 行：打开、重命名、复制与删除。
+  const savedRow = target.closest(".saved-query-row");
+  if (savedRow) {
+    return {
+      kind: "saved",
+      context: {
+        connectionId: savedRow.dataset.connectionId || "",
+        name: savedRow.dataset.name || "",
+      },
+      entries: [
+        menuEntry("open", "打开"),
+        menuEntry("copy-sql", "复制 SQL"),
+        { divider: true },
+        menuEntry("rename", "重命名"),
+        menuEntry("delete", "删除", { danger: true }),
+      ],
+    };
+  }
+
+  // 字段行：复制与插入完整列名；点击仍不插入，保持既有交互。
+  const columnRow = target.closest(".column-row");
+  if (columnRow) {
+    const schema = columnRow.dataset.schema || "";
+    const table = columnRow.dataset.table || "";
+    const column = columnRow.dataset.column || "";
+    return {
+      kind: "column",
+      context: { schema, table, column },
+      entries: [
+        menuEntry("copy-column", "复制列名"),
+        menuEntry("copy-qualified", "复制表名.列名"),
+        { divider: true },
+        menuEntry("insert-column", "插入列名"),
+      ],
+    };
+  }
+
+  // 表行：复用“更多”菜单条目，并补充复制与插入表名。
+  const tableRow = target.closest(".table-row");
+  if (tableRow && tableRow.dataset.table) {
+    // Redis 键行同样使用 table-row 样式，但动作是打开键值，不提供表级操作。
+    if (tableRow.dataset.action === "redis-key") {
+      return {
+        kind: "redis-key",
+        context: {
+          group: tableRow.dataset.group || "",
+          key: tableRow.dataset.key || "",
+          type: tableRow.dataset.type || "",
+        },
+        entries: [
+          menuEntry("open-redis-key", "打开键值"),
+          menuEntry("copy-redis-key", "复制键名"),
+        ],
+      };
+    }
+    const schema = tableRow.dataset.schema || "";
+    const table = tableRow.dataset.table || "";
+    const tableInfo = (state.tables.get(schema) || []).find(item => item.name === table);
+    const entries = tableMenuEntries({
+      schema,
+      table,
+      type: tableInfo?.type || "table",
+    });
+    entries.push(
+      { divider: true },
+      menuEntry("copy-table-name", "复制表名"),
+      menuEntry("insert-table-name", "插入表名"),
+    );
+    return {
+      kind: "table-row",
+      context: { schema, table },
+      entries,
+    };
+  }
+
+  // Schema 行：展开、刷新与结构管理。
+  const schemaRow = target.closest(".schema-row");
+  if (schemaRow) {
+    if (schemaRow.dataset.action === "toggle-redis-group") {
+      return {
+        kind: "schema",
+        context: { group: schemaRow.dataset.group || "" },
+        entries: [
+          menuEntry("toggle-redis", "展开 / 收起"),
+          menuEntry("refresh-redis", "刷新键分组"),
+        ],
+      };
+    }
+    return {
+      kind: "schema",
+      context: { schema: schemaRow.dataset.schema || "" },
+      entries: [
+        menuEntry("toggle", "展开 / 收起"),
+        menuEntry("refresh-schema", "刷新表"),
+        { divider: true },
+        menuEntry("create-table", "新建表"),
+        menuEntry("create-database", "新建数据库"),
+        menuEntry("er-diagram", "查看 ER 图"),
+      ],
+    };
+  }
+
+  // 分区标题：提供该分区最常用的批量操作。
+  const sectionHead = target.closest(".sec-head");
+  if (sectionHead) {
+    const section = sectionHead.querySelector(".sec-toggle")?.dataset.section || "";
+    if (section === "connections") {
+      return {
+        kind: "section",
+        context: { section },
+        entries: [
+          menuEntry("add-connection", "新增连接"),
+          menuEntry("add-group", "新建分组"),
+          menuEntry("refresh", "刷新连接"),
+        ],
+      };
+    }
+    if (section === "saved") {
+      return {
+        kind: "section",
+        context: { section },
+        entries: [
+          menuEntry("save-current", "收藏当前 SQL"),
+          menuEntry("refresh", "刷新收藏"),
+        ],
+      };
+    }
+    if (section === "schema") {
+      return {
+        kind: "section",
+        context: { section },
+        entries: [
+          menuEntry("create-table", "新建表"),
+          menuEntry("create-database", "新建数据库"),
+          menuEntry("refresh-schema", "刷新 Schema"),
+          menuEntry("er-diagram", "查看 ER 图"),
+        ],
+      };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * 打开右键菜单。
+ *
+ * 在左栏命中可操作节点时阻止浏览器默认菜单；未命中时保留默认行为，
+ * 便于在空白处使用系统菜单。
+ */
+function openContextMenu(event) {
+  const target = event.target;
+  const spec = contextMenuEntries(target);
+  if (!spec) { return; }
+  event.preventDefault();
+  event.stopPropagation();
+  closeTableMenu();
+  const menu = {
+    kind: spec.kind,
+    context: spec.context,
+    entries: spec.entries,
+    x: event.clientX,
+    y: event.clientY,
+  };
+  // 表行右键复用表操作分支，需要补齐 schema 与表名。
+  if (spec.kind === "table-row") {
+    menu.schema = spec.context.schema;
+    menu.table = spec.context.table;
+    const tableInfo = (state.tables.get(menu.schema) || []).find(item => item.name === menu.table);
+    menu.type = tableInfo?.type || "table";
+  }
+  state.tableMenu = menu;
+  console.info("[sqlens] context menu", spec.kind, spec.entries.length);
+  renderTableMenu();
+}
+
+/**
+ * 执行右键菜单动作。
+ *
+ * 按菜单类型分派，动作失败统一由调用方捕获并提示。
+ */
+async function runContextMenuAction(action, context, menu = state.tableMenu) {
+  const conn = activeConnection();
+  const kind = menu?.kind || "";
+  if (action === "refresh") {
+    if (kind === "saved-group" || kind === "saved") {
+      await loadSavedQueries();
+      toast("收藏已刷新", "ok");
+      return;
+    }
+    await loadConnections();
+    toast("连接已刷新", "ok");
+    return;
+  }
+  if (action === "add-group") { createConnectionGroup(); return; }
+  if (action === "rename-group") { renameConnectionGroup(context.group); return; }
+  if (action === "delete-group") { deleteConnectionGroup(context.group); return; }
+  if (action === "toggle") {
+    if (kind === "group") {
+      const group = context.group;
+      if (state.groupCollapsed.has(group)) { state.groupCollapsed.delete(group); }
+      else { state.groupCollapsed.add(group); }
+      renderRail();
+      return;
+    }
+    if (kind === "saved-group") {
+      const connectionId = context.connectionId;
+      if (state.savedGroupCollapsed.has(connectionId)) { state.savedGroupCollapsed.delete(connectionId); }
+      else { state.savedGroupCollapsed.add(connectionId); }
+      renderRail();
+      return;
+    }
+    if (kind === "schema") {
+      await toggleSchema(context.schema);
+      return;
+    }
+  }
+  if (action === "toggle-redis") {
+    await toggleRedisGroup(context.group);
+    return;
+  }
+  if (action === "refresh-redis") {
+    await loadRedisGroups();
+    toast("Redis 键分组已刷新", "ok");
+    return;
+  }
+  if (action === "toggle-connect") {
+    const item = state.connections.find(entry => entry.id === context.id);
+    if (item?.connected) { await disconnectConnection(context.id); }
+    else { await connectConnection(context.id); }
+    return;
+  }
+  if (action === "edit") { await openConnectionForm({ mode: "edit", id: context.id }); return; }
+  if (action === "copy-uri") { await copyConnectionUri(context.id); return; }
+  if (action === "save-current") { saveCurrentQuery(); return; }
+  // 删除动作按菜单来源分派：收藏行删除收藏，连接行删除连接，避免误删连接配置。
+  if (action === "delete") {
+    if (kind === "saved") { deleteSavedQuery(context.connectionId, context.name); return; }
+    deleteConnection(context.id);
+    return;
+  }
+  if (action === "open") { await openSavedQuery(context.connectionId, context.name); return; }
+  if (action === "rename") { renameSavedQuery(context.connectionId, context.name); return; }
+  if (action === "copy-sql") {
+    const query = findSavedQuery(context.connectionId, context.name);
+    if (!query) { toast("收藏 SQL 不存在，可能已被其他编辑器删除", "err"); return; }
+    await writeClipboard(query.sql, " SQL");
+    return;
+  }
+  if (action === "copy-column") { await writeClipboard(context.column, "列名"); return; }
+  if (action === "copy-qualified") {
+    await writeClipboard(`${qualifiedTable(context.table, context.schema)}.${quoteIdent(context.column, conn?.type)}`, "表名.列名");
+    return;
+  }
+  if (action === "insert-column") {
+    editor.insert(quoteIdent(context.column, conn?.type));
+    editor.focus();
+    return;
+  }
+  if (action === "refresh-schema") {
+    await loadDatabaseContext();
+    toast("Schema 已刷新", "ok");
+    return;
+  }
+  if (action === "open-redis-key") {
+    await openRedisKey(context.group, context.key, context.type);
+    return;
+  }
+  if (action === "copy-redis-key") { await writeClipboard(context.key, "键名"); return; }
+  if (action === "create-table") { openCreateTable(); return; }
+  if (action === "create-database") { openCreateDatabase(); return; }
+  if (action === "er-diagram") { await openErDiagram(); return; }
+  if (action === "add-connection") { await openConnectionForm({ mode: "create" }); return; }
+}
+
+/**
+ * 重命名连接分组。
+ *
+ * 分组名只存在于连接配置与页面声明列表，重命名时逐条更新组内连接，
+ * 保证与 VS Code 扩展共用同一份分组信息。
+ */
+function renameConnectionGroup(group) {
+  openPrompt({
+    title: "重命名分组",
+    label: "分组名称",
+    value: group,
+    placeholder: "例如：生产环境",
+    confirmText: "保存",
+    onConfirm: async nextName => {
+      if (!nextName || nextName === group) { closeModal(); return; }
+      if (state.declaredGroups.has(nextName) || state.knownGroups.has(nextName)) {
+        toast("分组已存在", "err");
+        return;
+      }
+      const members = state.connections.filter(item => connectionGroupName(item) === group);
+      for (const item of members) {
+        await api(`/connections/${encodeURIComponent(item.id)}`, {
+          method: "PUT",
+          body: { group: nextName },
+        });
+      }
+      const groups = new Set(state.declaredGroups);
+      groups.delete(group);
+      if (!members.length) { groups.add(nextName); }
+      state.declaredGroups = groups;
+      saveDeclaredGroups(groups);
+      state.knownGroups.delete(group);
+      state.knownGroups.add(nextName);
+      state.groupCollapsed.delete(nextName);
+      closeModal();
+      await loadConnections();
+      toast(`分组已重命名为「${nextName}」`, "ok");
+    },
+  });
+}
+
+/**
+ * 删除连接分组。
+ *
+ * 组内连接不会删除，统一移动到“未分组”，避免误删数据库配置。
+ */
+function deleteConnectionGroup(group) {
+  const members = state.connections.filter(item => connectionGroupName(item) === group);
+  openConfirm({
+    title: "删除分组",
+    message: members.length
+      ? `确定删除分组「${group}」？组内 ${members.length} 个连接将移动到“未分组”，连接配置本身不会删除。`
+      : `确定删除空分组「${group}」？`,
+    confirmText: "删除",
+    onConfirm: async () => {
+      for (const item of members) {
+        await api(`/connections/${encodeURIComponent(item.id)}`, {
+          method: "PUT",
+          body: { group: "" },
+        });
+      }
+      const groups = new Set(state.declaredGroups);
+      groups.delete(group);
+      state.declaredGroups = groups;
+      saveDeclaredGroups(groups);
+      state.knownGroups.delete(group);
+      state.groupCollapsed.delete(group);
+      closeModal();
+      await loadConnections();
+      toast("分组已删除", "ok");
+    },
+  });
 }
 
 /** 读取表的完整结构，包括列、索引、外键与 DDL。 */
@@ -5049,6 +5537,9 @@ function wireRail() {
     event.preventDefault();
     target.click();
   });
+
+  // 左栏右键菜单：连接、分组、收藏、Schema、表与字段统一在此拦截。
+  dom.railStack.addEventListener("contextmenu", openContextMenu);
 
   dom.railFilter.addEventListener("input", debounce(() => {
     state.filter = dom.railFilter.value.trim().toLowerCase();
