@@ -1078,7 +1078,8 @@ function showManualCopy(text, label = "MCP 配置") {
     if (event.key === "Escape") { close(); }
   }
   scrim.addEventListener("click", event => {
-    if (event.target === scrim || event.target.closest("[data-close]")) { close(); }
+    // 与页面其余弹窗保持一致：只允许显式关闭，点击遮罩不关闭。
+    if (event.target.closest("[data-close]")) { close(); }
   });
   document.addEventListener("keydown", onKeydown, true);
   document.body.appendChild(scrim);

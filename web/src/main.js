@@ -1020,8 +1020,7 @@ async function openConnectionForm(options) {
       <button class="btn ghost" type="button" data-close>取消</button>
       <button class="btn primary" type="button" id="connSave">保存</button>
     </div>`;
-  // 连接表单改为持久弹窗：点击遮罩不再关闭，避免误操作丢失填写内容。
-  modalSticky = true;
+  // 连接表单为持久弹窗：点击遮罩不再关闭，避免误操作丢失填写内容。
   dom.modalScrim.hidden = false;
   console.log("[sqlens] 打开连接表单", options.mode, options.id || "new");
 
@@ -5329,20 +5328,11 @@ function applySettings(settings) {
   }
 }
 
-/**
- * 标记当前弹窗是否只能通过关闭入口退出。
- *
- * 连接表单包含大量输入，误点遮罩会丢失未保存内容，因此只允许点击
- * 关闭按钮或按 Esc 退出；其余弹窗保持原有的点遮罩关闭行为。
- */
-let modalSticky = false;
-
 /** 关闭弹窗。 */
 function closeModal() {
   dom.modalScrim.hidden = true;
   dom.modal.innerHTML = "";
   dom.modal.classList.remove("conn-modal", "import-modal", "wide");
-  modalSticky = false;
 }
 
 /* ── 编辑器 ───────────────────────────────────────────────── */
@@ -6266,9 +6256,8 @@ function openRowDetail(rowIndex) {
 /** 绑定弹窗关闭。 */
 function wireModal() {
   dom.modalScrim.addEventListener("click", event => {
-    // 关闭按钮与取消按钮始终可用；持久弹窗忽略遮罩点击。
+    // 所有弹窗都只允许显式关闭，点击遮罩不再关闭，避免误操作丢失填写内容。
     if (event.target.closest("[data-close]")) { closeModal(); return; }
-    if (event.target === dom.modalScrim && !modalSticky) { closeModal(); }
   });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !dom.modalScrim.hidden) { closeModal(); }

@@ -179,7 +179,7 @@ export default function QuickView({ instanceId = 'default' }: { instanceId?: str
       </div>
       {toast && <div className={`quickview-toast ${toast.kind}`}>{toast.text}</div>}
       {expandedField && (
-        <div className="quickview-modal-backdrop" onClick={() => setExpandedField(null)}>
+        <div className="quickview-modal-backdrop">
           <div className="quickview-modal" onClick={e => e.stopPropagation()}>
             <div className="quickview-modal-header">
               <div>
