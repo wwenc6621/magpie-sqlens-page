@@ -458,6 +458,9 @@ svg { display: block; }
   font-size: var(--fs-m);
 }
 .row.on .row-name { font-weight: 500; }
+/* 单击选中连接仅做浅色高亮，双击才建立连接，避免误点触发连接。 */
+.row.sel { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.row.sel.on { background: var(--accent-soft); }
 .row-sub {
   min-width: 0;
   overflow: hidden;
