@@ -485,10 +485,12 @@ svg { display: block; }
   height: 8px;
   flex: none;
   border-radius: 50%;
-  background: var(--c, var(--faint));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--faint)) 16%, transparent);
+  /* 已连接默认显示绿色圆点；连接自定义颜色时以 --c 覆盖。 */
+  background: var(--c, var(--green));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--green)) 16%, transparent);
 }
-.conn-dot.off { box-shadow: none; opacity: .45; }
+/* 未连接统一回落为灰色圆点。 */
+.conn-dot.off { background: var(--faint); box-shadow: none; opacity: .45; }
 .type-badge {
   flex: none;
   padding: 0 4px;

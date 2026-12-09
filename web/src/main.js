@@ -141,6 +141,9 @@ const state = {
   schemaLoading: new Set(),
   tableLoading: new Set(),
   selectedTable: null,
+  // 表行双击判定：单击会整体重绘左栏并替换 DOM 节点，原生 dblclick 不可靠，
+  // 这里记录上一次单击的表与时间戳，由 click 事件自行判定双击。
+  lastTableClick: null,
   settings: null,
   // 左栏浮层菜单状态：表操作与右键菜单共用同一套渲染与关闭逻辑。
   // kind 为 table 时表示表的“更多”菜单，其余值对应右键目标类型。
@@ -596,7 +599,7 @@ function renderSchemaSection(conn) {
       const columnLoading = state.tableLoading.has(key);
       const tableComment = treeComment(table.comment);
       rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
+        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="select-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
           <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
           ${icon("table")}
           <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
@@ -1644,6 +1647,19 @@ async function toggleTable(schema, table) {
   if (!state.columns.has(key)) {
     await loadColumns(schema, table).catch(error => toast(error.message, "err"));
   }
+}
+
+/**
+ * 仅选中表，不展开字段。
+ *
+ * 单击表行用于选中与复制表名，展开/收起字段改由双击触发，
+ * 避免单击误展开导致列表跳动。
+ */
+function selectTable(schema, table) {
+  console.log(`[sqlens] 选中表 ${schema}.${table}`);
+  state.selectedTable = { schema, table };
+  renderRail();
+  updateContext();
 }
 
 /** 切换数据库。 */
@@ -5463,6 +5479,8 @@ function wireRail() {
       return;
     }
     const action = target.dataset.action;
+    // 任何非表行点击都重置双击判定，避免跨目标误判为双击。
+    if (action !== "select-table") { state.lastTableClick = null; }
     if (action === "toggle-section") {
       const section = target.dataset.section;
       if (state.sectionCollapsed.has(section)) { state.sectionCollapsed.delete(section); }
@@ -5501,6 +5519,29 @@ function wireRail() {
     if (action === "rename-saved-query") { renameSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "delete-saved-query") { deleteSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "toggle-schema") { void toggleSchema(target.dataset.schema); return; }
+    if (action === "select-table") {
+      // 表行的折叠箭头仍保持单击展开，其余区域单击只做选中。
+      if (event.target.closest(".tree-caret")) {
+        state.lastTableClick = null;
+        void toggleTable(target.dataset.schema, target.dataset.table);
+        return;
+      }
+      // 单击重绘会替换行节点，原生 dblclick 无法落在同一元素上，
+      // 因此按“同一张表 + 时间阈值”在 click 中判定双击，命中时展开/折叠字段。
+      const schema = target.dataset.schema;
+      const table = target.dataset.table;
+      const now = Date.now();
+      const last = state.lastTableClick;
+      if (last && last.schema === schema && last.table === table && now - last.at <= 400) {
+        state.lastTableClick = null;
+        console.log(`[sqlens] 双击切换表字段 ${schema}.${table}`);
+        void toggleTable(schema, table);
+        return;
+      }
+      state.lastTableClick = { schema, table, at: now };
+      selectTable(target.dataset.schema, target.dataset.table);
+      return;
+    }
     if (action === "toggle-table") { void toggleTable(target.dataset.schema, target.dataset.table); return; }
     if (action === "table-menu") {
       event.stopPropagation();
