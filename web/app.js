@@ -30516,7 +30516,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         body: {
           connectionId: conn.id,
           sql: sql2,
-          maxRows: Number(dom.limitSelect.value) || 1e3
+          maxRows: Number(dom.limitSelect.value) || 10
         },
         signal: state.query.controller.signal
       });
@@ -30534,7 +30534,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           tabTitle: queryTabTitle(sql2),
           activate: true,
           data: result,
-          pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 1e3,
+          pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 10,
           hasMore: false,
           querySql: sql2
         });
@@ -32285,7 +32285,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     if (!conn) {
       return;
     }
-    const pageSize = Number(state.settings?.defaultRowsPerPage) || Number(dom.limitSelect.value) || 1e3;
+    const pageSize = Number(state.settings?.defaultRowsPerPage) || Number(dom.limitSelect.value) || 10;
     state.selectedTable = { schema, table };
     state.query.error = "";
     state.query.sql = "";

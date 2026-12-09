@@ -3243,7 +3243,7 @@ async function runQuery(sqlOverride, options = {}) {
       body: {
         connectionId: conn.id,
         sql,
-        maxRows: Number(dom.limitSelect.value) || 1000,
+        maxRows: Number(dom.limitSelect.value) || 10,
       },
       signal: state.query.controller.signal,
     });
@@ -3262,7 +3262,7 @@ async function runQuery(sqlOverride, options = {}) {
         tabTitle: queryTabTitle(sql),
         activate: true,
         data: result,
-        pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 1000,
+        pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 10,
         hasMore: false,
         querySql: sql,
       });
@@ -5135,7 +5135,7 @@ async function previewTable(schema, table) {
 
   const pageSize = Number(state.settings?.defaultRowsPerPage)
     || Number(dom.limitSelect.value)
-    || 1000;
+    || 10;
   state.selectedTable = { schema, table };
   state.query.error = "";
   state.query.sql = "";
