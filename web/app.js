@@ -26569,8 +26569,8 @@ ${match.trim().toUpperCase()} `);
   async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
     try {
       const config2 = await api("/mcp/config");
-      const ok = await writeClipboard(JSON.stringify(config2, null, 2));
-      notify(ok ? "MCP \u914D\u7F6E\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", ok ? "ok" : "err");
+      const ok = await writeClipboard(JSON.stringify(config2, null, 2), "MCP \u914D\u7F6E");
+      notify(ok ? "MCP \u914D\u7F6E\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F" : "\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236", ok ? "ok" : "err");
       console.info("[panel-bridge] mcp config copied", ok);
     } catch (error) {
       notify(`\u590D\u5236 MCP \u914D\u7F6E\u5931\u8D25\uFF1A${errorText(error)}`, "err");
@@ -26825,11 +26825,50 @@ ${match.trim().toUpperCase()} `);
   function activate() {
     document.getElementById("editorHost")?.scrollIntoView({ block: "nearest" });
   }
-  async function writeClipboard(text) {
+  function showManualCopy(text, label = "MCP \u914D\u7F6E") {
+    const scrim = document.createElement("div");
+    scrim.className = "modal-scrim manual-copy-scrim";
+    scrim.innerHTML = `
+    <div class="modal manual-copy-modal" role="dialog" aria-modal="true">
+      <div class="modal-head">\u624B\u52A8\u590D\u5236 ${escapeHtml(label)}
+        <button class="ibtn" type="button" data-close title="\u5173\u95ED">\xD7</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">\u5F53\u524D\u9875\u9762\u53D7\u6D4F\u89C8\u5668\u6C99\u7BB1\u9650\u5236\uFF0C\u65E0\u6CD5\u76F4\u63A5\u5199\u5165\u526A\u8D34\u677F\u3002\u5185\u5BB9\u5DF2\u5168\u9009\uFF0C\u8BF7\u6309 <b>\u2318C</b>\uFF08Windows \u4E3A <b>Ctrl+C</b>\uFF09\u590D\u5236\u3002</p>
+        <textarea class="manual-copy-text" readonly spellcheck="false"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-close>\u5173\u95ED</button>
+      </div>
+    </div>`;
+    const textarea = scrim.querySelector(".manual-copy-text");
+    textarea.value = text;
+    const close = () => {
+      scrim.remove();
+      document.removeEventListener("keydown", onKeydown, true);
+    };
+    function onKeydown(event) {
+      if (event.key === "Escape") {
+        close();
+      }
+    }
+    scrim.addEventListener("click", (event) => {
+      if (event.target === scrim || event.target.closest("[data-close]")) {
+        close();
+      }
+    });
+    document.addEventListener("keydown", onKeydown, true);
+    document.body.appendChild(scrim);
+    textarea.focus();
+    textarea.select();
+    console.info("[panel-bridge] manual copy dialog opened", label, text.length);
+  }
+  async function writeClipboard(text, label) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
+    } catch (error) {
+      console.info("[panel-bridge] async clipboard unavailable", errorText(error));
       const textarea = document.createElement("textarea");
       textarea.value = text;
       textarea.style.position = "fixed";
@@ -26838,6 +26877,9 @@ ${match.trim().toUpperCase()} `);
       textarea.select();
       const ok = document.execCommand("copy");
       textarea.remove();
+      if (!ok) {
+        showManualCopy(text, label);
+      }
       return ok;
     }
   }
@@ -27245,8 +27287,8 @@ ${match.trim().toUpperCase()} `);
         return;
       case "mcpCopyEndpoint": {
         const endpoint = message.data?.endpoint || "";
-        const ok = await writeClipboard(endpoint);
-        notify(ok ? "MCP \u7AEF\u70B9\u5DF2\u590D\u5236" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", ok ? "ok" : "err");
+        const ok = await writeClipboard(endpoint, "MCP \u7AEF\u70B9");
+        notify(ok ? "MCP \u7AEF\u70B9\u5DF2\u590D\u5236" : "\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236", ok ? "ok" : "err");
         return;
       }
       case "mcpCopyConfig":
@@ -30871,7 +30913,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       <div class="result-empty">
         ${icon("empty")}
         <b>${state.query.running ? "\u6B63\u5728\u6267\u884C\u67E5\u8BE2" : "\u8FD8\u6CA1\u6709\u7ED3\u679C"}</b>
-        <span>${state.query.running ? "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002" : "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u8FD0\u884C SQL\u3002"}</span>
+        <span>${state.query.running ? "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002" : "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u6216 \u2318R \u8FD0\u884C SQL\u3002"}</span>
       </div>`;
       return;
     }
@@ -32534,19 +32576,47 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       onCursor: (line, column) => {
         dom.cursorPos.textContent = `\u884C ${line}\uFF0C\u5217 ${column}`;
       },
-      onRun: () => {
-        const selection = editor.getSelection();
-        if (selection.trim()) {
-          void runQuery(selection, { keepEditor: true });
-          return;
-        }
-        const statement = editor.getStatementAtCursor();
-        void runQuery(statement || void 0, statement ? { keepEditor: true } : {});
-      },
+      onRun: runSelectionOrStatement,
       onRunAll: () => {
         void runQuery(editor.getValue());
       }
     });
+  }
+  function runSelectionOrStatement() {
+    if (!editor) {
+      return;
+    }
+    const selection = editor.getSelection();
+    if (selection.trim()) {
+      console.info("[sqlens] run shortcut: selection", selection.length);
+      void runQuery(selection, { keepEditor: true });
+      return;
+    }
+    const statement = editor.getStatementAtCursor();
+    console.info("[sqlens] run shortcut: statement", Boolean(statement));
+    void runQuery(statement || void 0, statement ? { keepEditor: true } : {});
+  }
+  function wireRunShortcuts() {
+    window.addEventListener("keydown", (event) => {
+      const key = event.key.toLowerCase();
+      const runAll = event.shiftKey;
+      const isRunKey = (event.metaKey || event.ctrlKey) && key === "r";
+      const isF5 = event.key === "F5";
+      if (!isRunKey && !isF5) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (!dom.modalScrim.hidden || event.target.closest?.(".manual-copy-scrim")) {
+        return;
+      }
+      console.info("[sqlens] run shortcut intercepted", event.key, event.shiftKey ? "all" : "selection");
+      if (runAll) {
+        void runQuery(editor.getValue());
+      } else {
+        runSelectionOrStatement();
+      }
+    }, true);
   }
   async function boot() {
     const initial = readInitialTheme();
@@ -32565,6 +32635,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     });
     await waitForWorkbench();
     initEditor();
+    wireRunShortcuts();
     wireRail();
     wireTableMenu();
     wireWorkbench();

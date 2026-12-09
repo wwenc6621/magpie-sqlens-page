@@ -614,8 +614,8 @@ async function loadMcpStatus(instanceId = MCP_INSTANCE_ID) {
 async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
   try {
     const config = await api("/mcp/config");
-    const ok = await writeClipboard(JSON.stringify(config, null, 2));
-    notify(ok ? "MCP 配置已复制到剪贴板" : "复制失败，请检查剪贴板权限", ok ? "ok" : "err");
+    const ok = await writeClipboard(JSON.stringify(config, null, 2), "MCP 配置");
+    notify(ok ? "MCP 配置已复制到剪贴板" : "已打开手动复制窗口，请按 ⌘C 复制", ok ? "ok" : "err");
     console.info("[panel-bridge] mcp config copied", ok);
   } catch (error) {
     notify(`复制 MCP 配置失败：${errorText(error)}`, "err");
@@ -908,12 +908,61 @@ function activate() {
   document.getElementById("editorHost")?.scrollIntoView({ block: "nearest" });
 }
 
-/** 把文本写入剪贴板，优先使用异步 API，失败时回退到隐藏文本域。 */
-async function writeClipboard(text) {
+/**
+ * 在剪贴板不可用时打开手动复制弹窗。
+ *
+ * magpie 页面运行在 sandbox iframe 中，未授予 clipboard-write 权限时
+ * 异步剪贴板与 execCommand 都会失败；此时把内容放进只读文本域并自动
+ * 全选，由用户按系统复制快捷键完成复制。
+ */
+function showManualCopy(text, label = "MCP 配置") {
+  const scrim = document.createElement("div");
+  scrim.className = "modal-scrim manual-copy-scrim";
+  scrim.innerHTML = `
+    <div class="modal manual-copy-modal" role="dialog" aria-modal="true">
+      <div class="modal-head">手动复制 ${escapeHtml(label)}
+        <button class="ibtn" type="button" data-close title="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">当前页面受浏览器沙箱限制，无法直接写入剪贴板。内容已全选，请按 <b>⌘C</b>（Windows 为 <b>Ctrl+C</b>）复制。</p>
+        <textarea class="manual-copy-text" readonly spellcheck="false"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" type="button" data-close>关闭</button>
+      </div>
+    </div>`;
+  const textarea = scrim.querySelector(".manual-copy-text");
+  textarea.value = text;
+  /** 关闭弹窗并移除全局按键监听。 */
+  const close = () => {
+    scrim.remove();
+    document.removeEventListener("keydown", onKeydown, true);
+  };
+  /** 弹窗内按 Escape 关闭，避免遮罩长期挡住页面。 */
+  function onKeydown(event) {
+    if (event.key === "Escape") { close(); }
+  }
+  scrim.addEventListener("click", event => {
+    if (event.target === scrim || event.target.closest("[data-close]")) { close(); }
+  });
+  document.addEventListener("keydown", onKeydown, true);
+  document.body.appendChild(scrim);
+  textarea.focus();
+  textarea.select();
+  console.info("[panel-bridge] manual copy dialog opened", label, text.length);
+}
+
+/**
+ * 把文本写入剪贴板，优先使用异步 API，失败时回退到隐藏文本域。
+ *
+ * 两条路径都失败时打开手动复制弹窗，保证沙箱环境下仍能取到配置。
+ */
+async function writeClipboard(text, label) {
   try {
     await navigator.clipboard.writeText(text);
     return true;
-  } catch {
+  } catch (error) {
+    console.info("[panel-bridge] async clipboard unavailable", errorText(error));
     const textarea = document.createElement("textarea");
     textarea.value = text;
     textarea.style.position = "fixed";
@@ -922,6 +971,9 @@ async function writeClipboard(text) {
     textarea.select();
     const ok = document.execCommand("copy");
     textarea.remove();
+    if (!ok) {
+      showManualCopy(text, label);
+    }
     return ok;
   }
 }
@@ -1353,8 +1405,8 @@ async function post(message) {
       return;
     case "mcpCopyEndpoint": {
       const endpoint = message.data?.endpoint || "";
-      const ok = await writeClipboard(endpoint);
-      notify(ok ? "MCP 端点已复制" : "复制失败，请检查剪贴板权限", ok ? "ok" : "err");
+      const ok = await writeClipboard(endpoint, "MCP 端点");
+      notify(ok ? "MCP 端点已复制" : "已打开手动复制窗口，请按 ⌘C 复制", ok ? "ok" : "err");
       return;
     }
     case "mcpCopyConfig":

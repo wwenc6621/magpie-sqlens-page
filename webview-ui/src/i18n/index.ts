@@ -336,6 +336,8 @@ const zh: Record<string, string> = {
   'Endpoint': '端点',
   'Start the server to expose the endpoint.': '启动服务器后将显示端点地址。',
   'Bound to 127.0.0.1 only — not reachable from other machines.': '仅绑定 127.0.0.1，其他机器无法访问。',
+  'This config goes through the magpie gateway; the VS Code extension connects directly to 127.0.0.1:37421. Both expose the same tools.':
+    '此处配置经 magpie 网关转发；VS Code 版直连 127.0.0.1:37421。两者工具集一致，任选其一即可。',
   'Bearer Token': 'Bearer 令牌',
   'Reveal': '显示',
   'Copy Config': '复制配置',
