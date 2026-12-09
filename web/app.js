@@ -27572,6 +27572,8 @@ ${match.trim().toUpperCase()} `);
     tableLoading: /* @__PURE__ */ new Set(),
     selectedTable: null,
     settings: null,
+    // 左栏浮层菜单状态：表操作与右键菜单共用同一套渲染与关闭逻辑。
+    // kind 为 table 时表示表的“更多”菜单，其余值对应右键目标类型。
     tableMenu: null,
     redis: {
       groups: [],
@@ -29055,7 +29057,9 @@ ${match.trim().toUpperCase()} `);
     }
     const tableInfo = (state.tables.get(schema) || []).find((item) => item.name === table);
     const rect = target.getBoundingClientRect();
+    closeTableMenu();
     state.tableMenu = {
+      kind: "table",
       schema,
       table,
       type: tableInfo?.type || "table",
@@ -29071,12 +29075,7 @@ ${match.trim().toUpperCase()} `);
     state.tableMenu = null;
     document.querySelector(".tree-menu")?.remove();
   }
-  function renderTableMenu() {
-    const menu = state.tableMenu;
-    if (!menu) {
-      return;
-    }
-    document.querySelector(".tree-menu")?.remove();
+  function tableMenuEntries(menu) {
     const conn = activeConnection();
     const relational = supportsRelationalTableAdmin(conn);
     const dataCapable = supportsTableData(conn);
@@ -29109,6 +29108,15 @@ ${match.trim().toUpperCase()} `);
         );
       }
     }
+    return entries;
+  }
+  function renderTableMenu() {
+    const menu = state.tableMenu;
+    if (!menu) {
+      return;
+    }
+    document.querySelector(".tree-menu")?.remove();
+    const entries = menu.entries || tableMenuEntries(menu);
     const element = document.createElement("div");
     element.className = "tree-menu";
     element.setAttribute("role", "menu");
@@ -29134,9 +29142,27 @@ ${match.trim().toUpperCase()} `);
     if (!menu) {
       return;
     }
+    if (menu.kind !== "table" && menu.kind !== "table-row") {
+      closeTableMenu();
+      try {
+        await runContextMenuAction(action, menu.context || {}, menu);
+      } catch (error) {
+        toast(error.message || String(error), "err");
+      }
+      return;
+    }
     const { schema, table } = menu;
     closeTableMenu();
     try {
+      if (action === "copy-table-name") {
+        await writeClipboard2(qualifiedTable(table, schema), "\u8868\u540D");
+        return;
+      }
+      if (action === "insert-table-name") {
+        editor.insert(qualifiedTable(table, schema));
+        editor.focus();
+        return;
+      }
       if (action === "open") {
         await previewTable(schema, table);
         return;
@@ -29184,6 +29210,460 @@ ${match.trim().toUpperCase()} `);
     } catch (error) {
       toast(error.message || String(error), "err");
     }
+  }
+  async function writeClipboard2(text, label = "\u5185\u5BB9") {
+    const value = String(text ?? "");
+    if (!value) {
+      toast(`\u6CA1\u6709\u53EF\u590D\u5236\u7684${label}`, "err");
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      toast(`\u5DF2\u590D\u5236${label}`, "ok");
+      return true;
+    } catch (error) {
+      console.info("[sqlens] async clipboard unavailable, fallback to execCommand", error?.message || error);
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = value;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand("copy");
+      textarea.remove();
+      if (ok) {
+        toast(`\u5DF2\u590D\u5236${label}`, "ok");
+        return true;
+      }
+    } catch (error) {
+      console.info("[sqlens] execCommand clipboard failed", error?.message || error);
+    }
+    toast("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", "err");
+    return false;
+  }
+  function menuEntry(action, label, extra = {}) {
+    return { action, label, ...extra };
+  }
+  function contextMenuEntries(target) {
+    const connRow = target.closest(".conn-row");
+    if (connRow) {
+      const item = state.connections.find((entry) => entry.id === connRow.dataset.id);
+      if (!item) {
+        return null;
+      }
+      return {
+        kind: "connection",
+        context: { id: item.id },
+        entries: [
+          menuEntry("toggle-connect", item.connected ? "\u65AD\u5F00\u8FDE\u63A5" : "\u8FDE\u63A5"),
+          menuEntry("edit", "\u7F16\u8F91\u8FDE\u63A5"),
+          menuEntry("copy-uri", "\u590D\u5236\u8FDE\u63A5 URI"),
+          menuEntry("save-current", "\u6536\u85CF\u5F53\u524D SQL"),
+          { divider: true },
+          menuEntry("refresh", "\u5237\u65B0\u8FDE\u63A5"),
+          menuEntry("delete", "\u5220\u9664\u8FDE\u63A5", { danger: true })
+        ]
+      };
+    }
+    const groupHead = target.closest(".conn-group-head");
+    if (groupHead) {
+      if (groupHead.dataset.action === "toggle-saved-group") {
+        const connectionId = groupHead.dataset.connectionId;
+        return {
+          kind: "saved-group",
+          context: { connectionId },
+          entries: [
+            menuEntry("toggle", "\u5C55\u5F00 / \u6536\u8D77"),
+            menuEntry("refresh", "\u5237\u65B0\u6536\u85CF"),
+            menuEntry("save-current", "\u6536\u85CF\u5F53\u524D SQL")
+          ]
+        };
+      }
+      return {
+        kind: "group",
+        context: { group: groupHead.dataset.group || "" },
+        entries: [
+          menuEntry("toggle", "\u5C55\u5F00 / \u6536\u8D77"),
+          menuEntry("add-group", "\u65B0\u5EFA\u5206\u7EC4"),
+          menuEntry("rename-group", "\u91CD\u547D\u540D\u5206\u7EC4"),
+          { divider: true },
+          menuEntry("delete-group", "\u5220\u9664\u5206\u7EC4", { danger: true })
+        ]
+      };
+    }
+    const savedRow = target.closest(".saved-query-row");
+    if (savedRow) {
+      return {
+        kind: "saved",
+        context: {
+          connectionId: savedRow.dataset.connectionId || "",
+          name: savedRow.dataset.name || ""
+        },
+        entries: [
+          menuEntry("open", "\u6253\u5F00"),
+          menuEntry("copy-sql", "\u590D\u5236 SQL"),
+          { divider: true },
+          menuEntry("rename", "\u91CD\u547D\u540D"),
+          menuEntry("delete", "\u5220\u9664", { danger: true })
+        ]
+      };
+    }
+    const columnRow = target.closest(".column-row");
+    if (columnRow) {
+      const schema = columnRow.dataset.schema || "";
+      const table = columnRow.dataset.table || "";
+      const column = columnRow.dataset.column || "";
+      return {
+        kind: "column",
+        context: { schema, table, column },
+        entries: [
+          menuEntry("copy-column", "\u590D\u5236\u5217\u540D"),
+          menuEntry("copy-qualified", "\u590D\u5236\u8868\u540D.\u5217\u540D"),
+          { divider: true },
+          menuEntry("insert-column", "\u63D2\u5165\u5217\u540D")
+        ]
+      };
+    }
+    const tableRow = target.closest(".table-row");
+    if (tableRow && tableRow.dataset.table) {
+      if (tableRow.dataset.action === "redis-key") {
+        return {
+          kind: "redis-key",
+          context: {
+            group: tableRow.dataset.group || "",
+            key: tableRow.dataset.key || "",
+            type: tableRow.dataset.type || ""
+          },
+          entries: [
+            menuEntry("open-redis-key", "\u6253\u5F00\u952E\u503C"),
+            menuEntry("copy-redis-key", "\u590D\u5236\u952E\u540D")
+          ]
+        };
+      }
+      const schema = tableRow.dataset.schema || "";
+      const table = tableRow.dataset.table || "";
+      const tableInfo = (state.tables.get(schema) || []).find((item) => item.name === table);
+      const entries = tableMenuEntries({
+        schema,
+        table,
+        type: tableInfo?.type || "table"
+      });
+      entries.push(
+        { divider: true },
+        menuEntry("copy-table-name", "\u590D\u5236\u8868\u540D"),
+        menuEntry("insert-table-name", "\u63D2\u5165\u8868\u540D")
+      );
+      return {
+        kind: "table-row",
+        context: { schema, table },
+        entries
+      };
+    }
+    const schemaRow = target.closest(".schema-row");
+    if (schemaRow) {
+      if (schemaRow.dataset.action === "toggle-redis-group") {
+        return {
+          kind: "schema",
+          context: { group: schemaRow.dataset.group || "" },
+          entries: [
+            menuEntry("toggle-redis", "\u5C55\u5F00 / \u6536\u8D77"),
+            menuEntry("refresh-redis", "\u5237\u65B0\u952E\u5206\u7EC4")
+          ]
+        };
+      }
+      return {
+        kind: "schema",
+        context: { schema: schemaRow.dataset.schema || "" },
+        entries: [
+          menuEntry("toggle", "\u5C55\u5F00 / \u6536\u8D77"),
+          menuEntry("refresh-schema", "\u5237\u65B0\u8868"),
+          { divider: true },
+          menuEntry("create-table", "\u65B0\u5EFA\u8868"),
+          menuEntry("create-database", "\u65B0\u5EFA\u6570\u636E\u5E93"),
+          menuEntry("er-diagram", "\u67E5\u770B ER \u56FE")
+        ]
+      };
+    }
+    const sectionHead = target.closest(".sec-head");
+    if (sectionHead) {
+      const section = sectionHead.querySelector(".sec-toggle")?.dataset.section || "";
+      if (section === "connections") {
+        return {
+          kind: "section",
+          context: { section },
+          entries: [
+            menuEntry("add-connection", "\u65B0\u589E\u8FDE\u63A5"),
+            menuEntry("add-group", "\u65B0\u5EFA\u5206\u7EC4"),
+            menuEntry("refresh", "\u5237\u65B0\u8FDE\u63A5")
+          ]
+        };
+      }
+      if (section === "saved") {
+        return {
+          kind: "section",
+          context: { section },
+          entries: [
+            menuEntry("save-current", "\u6536\u85CF\u5F53\u524D SQL"),
+            menuEntry("refresh", "\u5237\u65B0\u6536\u85CF")
+          ]
+        };
+      }
+      if (section === "schema") {
+        return {
+          kind: "section",
+          context: { section },
+          entries: [
+            menuEntry("create-table", "\u65B0\u5EFA\u8868"),
+            menuEntry("create-database", "\u65B0\u5EFA\u6570\u636E\u5E93"),
+            menuEntry("refresh-schema", "\u5237\u65B0 Schema"),
+            menuEntry("er-diagram", "\u67E5\u770B ER \u56FE")
+          ]
+        };
+      }
+      return null;
+    }
+    return null;
+  }
+  function openContextMenu(event) {
+    const target = event.target;
+    const spec = contextMenuEntries(target);
+    if (!spec) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    closeTableMenu();
+    const menu = {
+      kind: spec.kind,
+      context: spec.context,
+      entries: spec.entries,
+      x: event.clientX,
+      y: event.clientY
+    };
+    if (spec.kind === "table-row") {
+      menu.schema = spec.context.schema;
+      menu.table = spec.context.table;
+      const tableInfo = (state.tables.get(menu.schema) || []).find((item) => item.name === menu.table);
+      menu.type = tableInfo?.type || "table";
+    }
+    state.tableMenu = menu;
+    console.info("[sqlens] context menu", spec.kind, spec.entries.length);
+    renderTableMenu();
+  }
+  async function runContextMenuAction(action, context, menu = state.tableMenu) {
+    const conn = activeConnection();
+    const kind = menu?.kind || "";
+    if (action === "refresh") {
+      if (kind === "saved-group" || kind === "saved") {
+        await loadSavedQueries();
+        toast("\u6536\u85CF\u5DF2\u5237\u65B0", "ok");
+        return;
+      }
+      await loadConnections();
+      toast("\u8FDE\u63A5\u5DF2\u5237\u65B0", "ok");
+      return;
+    }
+    if (action === "add-group") {
+      createConnectionGroup();
+      return;
+    }
+    if (action === "rename-group") {
+      renameConnectionGroup(context.group);
+      return;
+    }
+    if (action === "delete-group") {
+      deleteConnectionGroup(context.group);
+      return;
+    }
+    if (action === "toggle") {
+      if (kind === "group") {
+        const group = context.group;
+        if (state.groupCollapsed.has(group)) {
+          state.groupCollapsed.delete(group);
+        } else {
+          state.groupCollapsed.add(group);
+        }
+        renderRail();
+        return;
+      }
+      if (kind === "saved-group") {
+        const connectionId = context.connectionId;
+        if (state.savedGroupCollapsed.has(connectionId)) {
+          state.savedGroupCollapsed.delete(connectionId);
+        } else {
+          state.savedGroupCollapsed.add(connectionId);
+        }
+        renderRail();
+        return;
+      }
+      if (kind === "schema") {
+        await toggleSchema(context.schema);
+        return;
+      }
+    }
+    if (action === "toggle-redis") {
+      await toggleRedisGroup(context.group);
+      return;
+    }
+    if (action === "refresh-redis") {
+      await loadRedisGroups();
+      toast("Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0", "ok");
+      return;
+    }
+    if (action === "toggle-connect") {
+      const item = state.connections.find((entry) => entry.id === context.id);
+      if (item?.connected) {
+        await disconnectConnection(context.id);
+      } else {
+        await connectConnection(context.id);
+      }
+      return;
+    }
+    if (action === "edit") {
+      await openConnectionForm({ mode: "edit", id: context.id });
+      return;
+    }
+    if (action === "copy-uri") {
+      await copyConnectionUri(context.id);
+      return;
+    }
+    if (action === "save-current") {
+      saveCurrentQuery();
+      return;
+    }
+    if (action === "delete") {
+      if (kind === "saved") {
+        deleteSavedQuery(context.connectionId, context.name);
+        return;
+      }
+      deleteConnection(context.id);
+      return;
+    }
+    if (action === "open") {
+      await openSavedQuery(context.connectionId, context.name);
+      return;
+    }
+    if (action === "rename") {
+      renameSavedQuery(context.connectionId, context.name);
+      return;
+    }
+    if (action === "copy-sql") {
+      const query = findSavedQuery(context.connectionId, context.name);
+      if (!query) {
+        toast("\u6536\u85CF SQL \u4E0D\u5B58\u5728\uFF0C\u53EF\u80FD\u5DF2\u88AB\u5176\u4ED6\u7F16\u8F91\u5668\u5220\u9664", "err");
+        return;
+      }
+      await writeClipboard2(query.sql, " SQL");
+      return;
+    }
+    if (action === "copy-column") {
+      await writeClipboard2(context.column, "\u5217\u540D");
+      return;
+    }
+    if (action === "copy-qualified") {
+      await writeClipboard2(`${qualifiedTable(context.table, context.schema)}.${quoteIdent(context.column, conn?.type)}`, "\u8868\u540D.\u5217\u540D");
+      return;
+    }
+    if (action === "insert-column") {
+      editor.insert(quoteIdent(context.column, conn?.type));
+      editor.focus();
+      return;
+    }
+    if (action === "refresh-schema") {
+      await loadDatabaseContext();
+      toast("Schema \u5DF2\u5237\u65B0", "ok");
+      return;
+    }
+    if (action === "open-redis-key") {
+      await openRedisKey(context.group, context.key, context.type);
+      return;
+    }
+    if (action === "copy-redis-key") {
+      await writeClipboard2(context.key, "\u952E\u540D");
+      return;
+    }
+    if (action === "create-table") {
+      openCreateTable();
+      return;
+    }
+    if (action === "create-database") {
+      openCreateDatabase();
+      return;
+    }
+    if (action === "er-diagram") {
+      await openErDiagram();
+      return;
+    }
+    if (action === "add-connection") {
+      await openConnectionForm({ mode: "create" });
+      return;
+    }
+  }
+  function renameConnectionGroup(group) {
+    openPrompt({
+      title: "\u91CD\u547D\u540D\u5206\u7EC4",
+      label: "\u5206\u7EC4\u540D\u79F0",
+      value: group,
+      placeholder: "\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883",
+      confirmText: "\u4FDD\u5B58",
+      onConfirm: async (nextName) => {
+        if (!nextName || nextName === group) {
+          closeModal();
+          return;
+        }
+        if (state.declaredGroups.has(nextName) || state.knownGroups.has(nextName)) {
+          toast("\u5206\u7EC4\u5DF2\u5B58\u5728", "err");
+          return;
+        }
+        const members = state.connections.filter((item) => connectionGroupName(item) === group);
+        for (const item of members) {
+          await api(`/connections/${encodeURIComponent(item.id)}`, {
+            method: "PUT",
+            body: { group: nextName }
+          });
+        }
+        const groups = new Set(state.declaredGroups);
+        groups.delete(group);
+        if (!members.length) {
+          groups.add(nextName);
+        }
+        state.declaredGroups = groups;
+        saveDeclaredGroups(groups);
+        state.knownGroups.delete(group);
+        state.knownGroups.add(nextName);
+        state.groupCollapsed.delete(nextName);
+        closeModal();
+        await loadConnections();
+        toast(`\u5206\u7EC4\u5DF2\u91CD\u547D\u540D\u4E3A\u300C${nextName}\u300D`, "ok");
+      }
+    });
+  }
+  function deleteConnectionGroup(group) {
+    const members = state.connections.filter((item) => connectionGroupName(item) === group);
+    openConfirm({
+      title: "\u5220\u9664\u5206\u7EC4",
+      message: members.length ? `\u786E\u5B9A\u5220\u9664\u5206\u7EC4\u300C${group}\u300D\uFF1F\u7EC4\u5185 ${members.length} \u4E2A\u8FDE\u63A5\u5C06\u79FB\u52A8\u5230\u201C\u672A\u5206\u7EC4\u201D\uFF0C\u8FDE\u63A5\u914D\u7F6E\u672C\u8EAB\u4E0D\u4F1A\u5220\u9664\u3002` : `\u786E\u5B9A\u5220\u9664\u7A7A\u5206\u7EC4\u300C${group}\u300D\uFF1F`,
+      confirmText: "\u5220\u9664",
+      onConfirm: async () => {
+        for (const item of members) {
+          await api(`/connections/${encodeURIComponent(item.id)}`, {
+            method: "PUT",
+            body: { group: "" }
+          });
+        }
+        const groups = new Set(state.declaredGroups);
+        groups.delete(group);
+        state.declaredGroups = groups;
+        saveDeclaredGroups(groups);
+        state.knownGroups.delete(group);
+        state.groupCollapsed.delete(group);
+        closeModal();
+        await loadConnections();
+        toast("\u5206\u7EC4\u5DF2\u5220\u9664", "ok");
+      }
+    });
   }
   async function fetchTableStructure(schema, table) {
     const conn = activeConnection();
@@ -32267,6 +32747,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       event.preventDefault();
       target.click();
     });
+    dom.railStack.addEventListener("contextmenu", openContextMenu);
     dom.railFilter.addEventListener("input", debounce(() => {
       state.filter = dom.railFilter.value.trim().toLowerCase();
       renderRail();
