@@ -138,6 +138,9 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
           <Icon name="copy" size={13} /> {t('Copy MCP Config')}
         </button>
         <div className="mcp-hint">{t('Bound to 127.0.0.1 only — not reachable from other machines.')}</div>
+        <div className="mcp-hint">
+          {t('This config goes through the magpie gateway; the VS Code extension connects directly to 127.0.0.1:37421. Both expose the same tools.')}
+        </div>
       </section>
 
       <section className="mcp-card">

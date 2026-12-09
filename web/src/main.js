@@ -3772,7 +3772,7 @@ function renderResult() {
       <div class="result-empty">
         ${icon("empty")}
         <b>${state.query.running ? "正在执行查询" : "还没有结果"}</b>
-        <span>${state.query.running ? "可以点击编辑器右上角的取消按钮。" : "在编辑器中按 ⌘↵ 运行 SQL。"}</span>
+        <span>${state.query.running ? "可以点击编辑器右上角的取消按钮。" : "在编辑器中按 ⌘↵ 或 ⌘R 运行 SQL。"}</span>
       </div>`;
     return;
   }
@@ -5457,18 +5457,58 @@ function initEditor() {
     initial: "SELECT 1;",
     onChange: () => scheduleDraftSave(),
     onCursor: (line, column) => { dom.cursorPos.textContent = `行 ${line}，列 ${column}`; },
-    onRun: () => {
-      // 有选区时只执行选中内容；否则执行光标所在语句，且不覆盖编辑器全文。
-      const selection = editor.getSelection();
-      if (selection.trim()) {
-        void runQuery(selection, { keepEditor: true });
-        return;
-      }
-      const statement = editor.getStatementAtCursor();
-      void runQuery(statement || undefined, statement ? { keepEditor: true } : {});
-    },
+    onRun: runSelectionOrStatement,
     onRunAll: () => { void runQuery(editor.getValue()); },
   });
+}
+
+/**
+ * 执行当前选区；无选区时执行光标所在语句。
+ *
+ * 供编辑器快捷键、运行按钮与全局快捷键共用，避免三处逻辑分叉。
+ */
+function runSelectionOrStatement() {
+  if (!editor) { return; }
+  // 有选区时只执行选中内容；否则执行光标所在语句，且不覆盖编辑器全文。
+  const selection = editor.getSelection();
+  if (selection.trim()) {
+    console.info("[sqlens] run shortcut: selection", selection.length);
+    void runQuery(selection, { keepEditor: true });
+    return;
+  }
+  const statement = editor.getStatementAtCursor();
+  console.info("[sqlens] run shortcut: statement", Boolean(statement));
+  void runQuery(statement || undefined, statement ? { keepEditor: true } : {});
+}
+
+/**
+ * 绑定执行快捷键，并拦截页面刷新。
+ *
+ * magpie 页面默认把 ⌘R / Ctrl+R 交给浏览器刷新，会丢失编辑现场；
+ * 这里在捕获阶段拦截，改为执行选中 SQL。Shift 组合执行全部语句，
+ * F5 同样拦截为执行，覆盖 Windows 常见习惯。
+ */
+function wireRunShortcuts() {
+  window.addEventListener("keydown", event => {
+    const key = event.key.toLowerCase();
+    const runAll = event.shiftKey;
+    const isRunKey = (event.metaKey || event.ctrlKey) && key === "r";
+    const isF5 = event.key === "F5";
+    if (!isRunKey && !isF5) { return; }
+    // 无论是否执行，都必须阻止浏览器刷新。
+    event.preventDefault();
+    event.stopPropagation();
+    // 弹窗或手动复制窗口打开时只拦截刷新，不触发查询。
+    if (!dom.modalScrim.hidden || event.target.closest?.(".manual-copy-scrim")) {
+      return;
+    }
+    console.info("[sqlens] run shortcut intercepted", event.key, event.shiftKey ? "all" : "selection");
+    if (runAll) {
+      void runQuery(editor.getValue());
+    } else {
+      runSelectionOrStatement();
+    }
+  }, true);
 }
 
 /** 初始化页面。 */
@@ -5492,6 +5532,7 @@ async function boot() {
   // 仍需等待一次 DOM 就绪，保证后续查询能取到全部节点。
   await waitForWorkbench();
   initEditor();
+  wireRunShortcuts();
   wireRail();
   wireTableMenu();
   wireWorkbench();
