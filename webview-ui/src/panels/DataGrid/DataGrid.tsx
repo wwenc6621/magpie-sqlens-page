@@ -2849,7 +2849,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         </div>
       )}
       {columnLocator && (
-        <div className="dqv-modal-backdrop" onClick={() => setColumnLocator(null)}>
+        <div className="dqv-modal-backdrop">
           <div className="query-modal column-locator-modal" onClick={e => e.stopPropagation()}>
             <div className="dqv-modal-header">
               <div>
@@ -2901,7 +2901,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         </div>
       )}
       {expandedQuickValue && (
-        <div className="dqv-modal-backdrop" onClick={() => setExpandedQuickValue(null)}>
+        <div className="dqv-modal-backdrop">
           <div className="dqv-modal" onClick={e => e.stopPropagation()}>
             <div className="dqv-modal-header">
               <div>
@@ -2919,7 +2919,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         </div>
       )}
       {sqlPreview.open && (
-        <div className="dqv-modal-backdrop" onClick={() => setSqlPreview(prev => ({ ...prev, open: false }))}>
+        <div className="dqv-modal-backdrop">
           <div className="query-modal" onClick={e => e.stopPropagation()}>
             <div className="dqv-modal-header">
               <div>
@@ -2948,7 +2948,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         </div>
       )}
       {expandedLogQuery && (
-        <div className="dqv-modal-backdrop" onClick={() => setExpandedLogQuery(null)}>
+        <div className="dqv-modal-backdrop">
           <div className="query-modal" onClick={e => e.stopPropagation()}>
             <div className="dqv-modal-header">
               <div>

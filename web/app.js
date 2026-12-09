@@ -27042,7 +27042,7 @@ ${match.trim().toUpperCase()} `);
       }
     }
     scrim.addEventListener("click", (event) => {
-      if (event.target === scrim || event.target.closest("[data-close]")) {
+      if (event.target.closest("[data-close]")) {
         close();
       }
     });
@@ -28397,7 +28397,6 @@ ${match.trim().toUpperCase()} `);
       <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
       <button class="btn primary" type="button" id="connSave">\u4FDD\u5B58</button>
     </div>`;
-    modalSticky = true;
     dom.modalScrim.hidden = false;
     console.log("[sqlens] \u6253\u5F00\u8FDE\u63A5\u8868\u5355", options.mode, options.id || "new");
     const syncTypeFields = () => {
@@ -32557,12 +32556,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
     }
   }
-  var modalSticky = false;
   function closeModal() {
     dom.modalScrim.hidden = true;
     dom.modal.innerHTML = "";
     dom.modal.classList.remove("conn-modal", "import-modal", "wide");
-    modalSticky = false;
   }
   function insertCode(code) {
     editor.insert(code);
@@ -33549,9 +33546,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       if (event.target.closest("[data-close]")) {
         closeModal();
         return;
-      }
-      if (event.target === dom.modalScrim && !modalSticky) {
-        closeModal();
       }
     });
     document.addEventListener("keydown", (event) => {
