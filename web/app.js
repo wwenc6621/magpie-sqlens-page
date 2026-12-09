@@ -27571,6 +27571,9 @@ ${match.trim().toUpperCase()} `);
     schemaLoading: /* @__PURE__ */ new Set(),
     tableLoading: /* @__PURE__ */ new Set(),
     selectedTable: null,
+    // 表行双击判定：单击会整体重绘左栏并替换 DOM 节点，原生 dblclick 不可靠，
+    // 这里记录上一次单击的表与时间戳，由 click 事件自行判定双击。
+    lastTableClick: null,
     settings: null,
     // 左栏浮层菜单状态：表操作与右键菜单共用同一套渲染与关闭逻辑。
     // kind 为 table 时表示表的“更多”菜单，其余值对应右键目标类型。
@@ -27934,7 +27937,7 @@ ${match.trim().toUpperCase()} `);
         const columnLoading = state.tableLoading.has(key);
         const tableComment = treeComment(table.comment);
         rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="toggle-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
+        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="select-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
           <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
           ${icon("table")}
           <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
@@ -28895,6 +28898,12 @@ ${match.trim().toUpperCase()} `);
     if (!state.columns.has(key)) {
       await loadColumns(schema, table).catch((error) => toast(error.message, "err"));
     }
+  }
+  function selectTable(schema, table) {
+    console.log(`[sqlens] \u9009\u4E2D\u8868 ${schema}.${table}`);
+    state.selectedTable = { schema, table };
+    renderRail();
+    updateContext();
   }
   async function switchDatabase(database) {
     const conn = activeConnection();
@@ -32585,6 +32594,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
       const action = target.dataset.action;
+      if (action !== "select-table") {
+        state.lastTableClick = null;
+      }
       if (action === "toggle-section") {
         const section = target.dataset.section;
         if (state.sectionCollapsed.has(section)) {
@@ -32680,6 +32692,26 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
       if (action === "toggle-schema") {
         void toggleSchema(target.dataset.schema);
+        return;
+      }
+      if (action === "select-table") {
+        if (event.target.closest(".tree-caret")) {
+          state.lastTableClick = null;
+          void toggleTable(target.dataset.schema, target.dataset.table);
+          return;
+        }
+        const schema = target.dataset.schema;
+        const table = target.dataset.table;
+        const now = Date.now();
+        const last2 = state.lastTableClick;
+        if (last2 && last2.schema === schema && last2.table === table && now - last2.at <= 400) {
+          state.lastTableClick = null;
+          console.log(`[sqlens] \u53CC\u51FB\u5207\u6362\u8868\u5B57\u6BB5 ${schema}.${table}`);
+          void toggleTable(schema, table);
+          return;
+        }
+        state.lastTableClick = { schema, table, at: now };
+        selectTable(target.dataset.schema, target.dataset.table);
         return;
       }
       if (action === "toggle-table") {
