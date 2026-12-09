@@ -16,6 +16,8 @@ import {
   showQueryPlan as showReactQueryPlan,
   showQueryResult as showReactQueryResult,
   showMcpServer as showReactMcpServer,
+  showAiActivity as showReactAiActivity,
+  startActivityStream as startReactActivityStream,
   showTableStructure as showReactTableStructure,
 } from "./panel-bridge.js";
 
@@ -1941,6 +1943,23 @@ function openMcpServer() {
   console.info("[sqlens] dispatch mcp config tab");
 }
 
+/**
+ * 打开 AI 活动页签。
+ *
+ * 活动记录由 daemon 在每次 MCP 工具调用后写入；页签只做展示与清空，
+ * 便于用户核对 agent 实际执行了哪些查询。
+ */
+function openAiActivity() {
+  state.query.useReact = true;
+  state.query.reactKind = "aiActivity";
+  showReactAiActivity();
+  showReactConsole();
+  state.consoleTab = "result";
+  setConsoleTab("result");
+  dom.consoleMeta.textContent = "AI 活动";
+  console.info("[sqlens] dispatch ai activity tab");
+}
+
 /** 查看表 DDL。 */
 async function showTableDdl(schema, table) {
   const conn = activeConnection();
@@ -2623,7 +2642,7 @@ function scheduleDraftSave() {
 function shouldUseReactResult() {
   if (!state.query.useReact) { return false; }
   // 图表、仪表盘与 ER 图页签由桥接层直接建立，不依赖旧查询结果。
-  if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram", "mcp"].includes(state.query.reactKind)) { return true; }
+  if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram", "mcp", "aiActivity"].includes(state.query.reactKind)) { return true; }
   const result = state.query.result;
   return Boolean(
     result?.columns?.length &&
@@ -5052,6 +5071,7 @@ function wireWorkbench() {
   $("btnSaveQuery").addEventListener("click", () => { saveCurrentQuery(); });
   $("btnDashboard")?.addEventListener("click", () => { void openReactDashboard(); });
   $("btnMcp")?.addEventListener("click", () => { openMcpServer(); });
+  $("btnAiActivity")?.addEventListener("click", () => { openAiActivity(); });
 
   // React 结果面板通过自定义事件与旧外壳通信：提示统一走旧 toast，
   // 结构变更后按 schema 重新拉取表列表，保证左栏与结果页签一致。
@@ -5065,7 +5085,7 @@ function wireWorkbench() {
   window.addEventListener("sqlens:show-results", event => {
     const kind = event.detail?.kind || "";
     state.query.useReact = true;
-    state.query.reactKind = ["dashboard", "erDiagram", "mcp"].includes(kind) ? kind : "chart";
+    state.query.reactKind = ["dashboard", "erDiagram", "mcp", "aiActivity"].includes(kind) ? kind : "chart";
     state.consoleTab = "result";
     showReactConsole();
     setConsoleTab("result");
@@ -5521,6 +5541,9 @@ async function boot() {
   }
   setToken(initial.token);
   onUnauthorized(handleSessionExpired);
+  // 令牌就绪后再订阅 AI 活动流：页面未打开活动页签时也能感知新的 agent
+  // 调用，并自动打开页签展示记录。
+  startReactActivityStream();
   if (!initial.theme) {
     applyTheme({ dark: window.matchMedia?.("(prefers-color-scheme: dark)").matches, tokens: initial.tokens });
   }

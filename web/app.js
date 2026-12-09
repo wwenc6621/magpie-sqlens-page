@@ -26130,6 +26130,12 @@ ${match.trim().toUpperCase()} `);
   var currentDashboardId = "";
   var DASHBOARD_INSTANCE_ID = "dashboard";
   var MCP_INSTANCE_ID = "mcp-server";
+  var AI_ACTIVITY_INSTANCE_ID = "ai-activity";
+  var activitySnapshot = { entries: [], pending: [] };
+  var activityStreamStarted = false;
+  var activityRetryTimer = 0;
+  var activityAutoOpened = false;
+  var activityBaselineId = "";
   function locale() {
     return currentLocale();
   }
@@ -26173,6 +26179,9 @@ ${match.trim().toUpperCase()} `);
   }
   function mcpTitle() {
     return locale() === "zh" ? "MCP \u914D\u7F6E" : "MCP Config";
+  }
+  function aiActivityTitle() {
+    return locale() === "zh" ? "AI \u6D3B\u52A8" : "AI Activity";
   }
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -26564,6 +26573,93 @@ ${match.trim().toUpperCase()} `);
       console.info("[panel-bridge] mcp status loaded", status?.endpoint, status?.writeMode);
     } catch (error) {
       emit({ type: "error", instanceId, data: { message: `\u8BFB\u53D6 MCP \u914D\u7F6E\u5931\u8D25\uFF1A${errorText(error)}` } });
+    }
+  }
+  function showAiActivity(payload = {}) {
+    remember(AI_ACTIVITY_INSTANCE_ID, {
+      kind: "aiActivity",
+      tabTitle: aiActivityTitle()
+    });
+    emit({
+      type: "aiActivityData",
+      instanceId: AI_ACTIVITY_INSTANCE_ID,
+      tabKind: "aiActivity",
+      tabTitle: aiActivityTitle(),
+      activate: payload.activate !== false,
+      data: activitySnapshot
+    });
+    showResults("aiActivity");
+    startActivityStream();
+    console.info("[panel-bridge] open ai activity tab", activitySnapshot.entries.length);
+  }
+  async function loadAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
+    try {
+      const snapshot = await api("/ai-activity");
+      activitySnapshot = {
+        entries: Array.isArray(snapshot?.entries) ? snapshot.entries : [],
+        pending: Array.isArray(snapshot?.pending) ? snapshot.pending : []
+      };
+      emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
+      console.info("[panel-bridge] ai activity loaded", activitySnapshot.entries.length);
+    } catch (error) {
+      emit({ type: "error", instanceId, data: { message: `\u8BFB\u53D6 AI \u6D3B\u52A8\u5931\u8D25\uFF1A${errorText(error)}` } });
+    }
+  }
+  function activityTabOpen() {
+    return contextOf(AI_ACTIVITY_INSTANCE_ID).kind === "aiActivity";
+  }
+  function pushActivitySnapshot(snapshot) {
+    const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+    const pending = Array.isArray(snapshot?.pending) ? snapshot.pending : [];
+    const newestId = entries[0]?.id || "";
+    const hasBaseline = Boolean(activityBaselineId);
+    const hasNew = hasBaseline && Boolean(newestId) && newestId !== activityBaselineId;
+    activitySnapshot = { entries, pending };
+    if (!hasBaseline) {
+      activityBaselineId = newestId;
+    }
+    if (activityTabOpen()) {
+      emit({ type: "aiActivityData", instanceId: AI_ACTIVITY_INSTANCE_ID, data: activitySnapshot });
+    }
+    if (hasNew && !activityTabOpen() && !activityAutoOpened) {
+      activityAutoOpened = true;
+      showAiActivity();
+      console.info("[panel-bridge] ai activity auto opened", newestId);
+      return;
+    }
+    activityBaselineId = newestId || activityBaselineId;
+  }
+  function startActivityStream() {
+    if (activityStreamStarted) {
+      return;
+    }
+    activityStreamStarted = true;
+    void stream("/ai-activity/stream", {
+      onEvent: (snapshot) => {
+        pushActivitySnapshot(snapshot);
+      }
+    }).catch((error) => {
+      activityStreamStarted = false;
+      console.error("[panel-bridge] ai activity stream failed", error);
+      if (activityRetryTimer) {
+        return;
+      }
+      activityRetryTimer = setTimeout(() => {
+        activityRetryTimer = 0;
+        startActivityStream();
+      }, 1e4);
+    });
+  }
+  async function clearAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
+    try {
+      await api("/ai-activity", { method: "DELETE" });
+      activitySnapshot = { entries: [], pending: [] };
+      activityBaselineId = "";
+      emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
+      notify("AI \u6D3B\u52A8\u5DF2\u6E05\u7A7A", "ok");
+      console.info("[panel-bridge] ai activity cleared");
+    } catch (error) {
+      notify(`\u6E05\u7A7A AI \u6D3B\u52A8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
     }
   }
   async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
@@ -27161,6 +27257,8 @@ ${match.trim().toUpperCase()} `);
           await loadErDiagram(message.instanceId);
         } else if (message.instanceId && context?.kind === "mcp") {
           await loadMcpStatus(message.instanceId);
+        } else if (message.instanceId && context?.kind === "aiActivity") {
+          await loadAiActivity(message.instanceId);
         } else if (message.instanceId && context?.lastMessage) {
           emit(context.lastMessage);
         } else if (message.instanceId && context?.lastResult) {
@@ -27309,6 +27407,17 @@ ${match.trim().toUpperCase()} `);
           allowDdl: Boolean(message.data?.allowDdl)
         });
         return;
+      case "clearAiActivity":
+        await clearAiActivity(message.instanceId || AI_ACTIVITY_INSTANCE_ID);
+        return;
+      case "openAiResultTab": {
+        const entry = activitySnapshot.entries.find((item) => item.id === message.activityId);
+        notify(entry?.sql ? `\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E\uFF0CSQL \u89C1\u6D3B\u52A8\u8BB0\u5F55` : "\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E", "ok");
+        return;
+      }
+      case "aiActivityResult":
+        console.info("[panel-bridge] ai activity action ignored", JSON.stringify(message.data || {}));
+        return;
       case "closePanelTab":
         contexts.delete(message.instanceId);
         chartConfigs.delete(message.instanceId);
@@ -27358,6 +27467,8 @@ ${match.trim().toUpperCase()} `);
       showErDiagram,
       openDashboard,
       showMcpServer,
+      showAiActivity,
+      startActivityStream,
       clear: clearResults,
       clearResults
     };
@@ -29165,6 +29276,16 @@ ${match.trim().toUpperCase()} `);
     dom.consoleMeta.textContent = "MCP \u914D\u7F6E";
     console.info("[sqlens] dispatch mcp config tab");
   }
+  function openAiActivity() {
+    state.query.useReact = true;
+    state.query.reactKind = "aiActivity";
+    showAiActivity();
+    showReactConsole();
+    state.consoleTab = "result";
+    setConsoleTab("result");
+    dom.consoleMeta.textContent = "AI \u6D3B\u52A8";
+    console.info("[sqlens] dispatch ai activity tab");
+  }
   async function showTableDdl(schema, table) {
     const conn = activeConnection();
     if (!conn) {
@@ -29811,7 +29932,7 @@ ${match.trim().toUpperCase()} `);
     if (!state.query.useReact) {
       return false;
     }
-    if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram", "mcp"].includes(state.query.reactKind)) {
+    if (["execResult", "queryPlan", "structureView", "chart", "dashboard", "erDiagram", "mcp", "aiActivity"].includes(state.query.reactKind)) {
       return true;
     }
     const result = state.query.result;
@@ -32180,6 +32301,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     $("btnMcp")?.addEventListener("click", () => {
       openMcpServer();
     });
+    $("btnAiActivity")?.addEventListener("click", () => {
+      openAiActivity();
+    });
     window.addEventListener("sqlens:toast", (event) => {
       const detail = event.detail || {};
       if (!detail.message) {
@@ -32190,7 +32314,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     window.addEventListener("sqlens:show-results", (event) => {
       const kind = event.detail?.kind || "";
       state.query.useReact = true;
-      state.query.reactKind = ["dashboard", "erDiagram", "mcp"].includes(kind) ? kind : "chart";
+      state.query.reactKind = ["dashboard", "erDiagram", "mcp", "aiActivity"].includes(kind) ? kind : "chart";
       state.consoleTab = "result";
       showReactConsole();
       setConsoleTab("result");
@@ -32630,6 +32754,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     setToken(initial.token);
     onUnauthorized(handleSessionExpired);
+    startActivityStream();
     if (!initial.theme) {
       applyTheme({ dark: window.matchMedia?.("(prefers-color-scheme: dark)").matches, tokens: initial.tokens });
     }

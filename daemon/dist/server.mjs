@@ -9,7 +9,7 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
 
 // daemon/src/server.ts
 import http from "node:http";
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 
 // daemon/src/core/drivers/DatabaseDriver.ts
 var BaseDriver = class {
@@ -10955,10 +10955,111 @@ var McpStatusService = class {
   }
 };
 
+// daemon/src/services/aiActivity.ts
+import { randomBytes as randomBytes4 } from "node:crypto";
+var MAX_AI_ACTIVITY = 200;
+var MAX_ARGS_SUMMARY = 400;
+function toText4(value, maxLength = MAX_ARGS_SUMMARY) {
+  if (value === void 0 || value === null) {
+    return "";
+  }
+  const text = typeof value === "string" ? value : String(value);
+  return text.length > maxLength ? `${text.slice(0, maxLength)}\u2026` : text;
+}
+function toNumber4(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : 0;
+}
+var AiActivityService = class {
+  entries = [];
+  listeners = /* @__PURE__ */ new Set();
+  logger = Logger.getInstance();
+  /**
+   * 创建活动记录服务。
+   *
+   * 记录只保存在内存中，daemon 重启后从空列表开始，不落盘。
+   */
+  constructor() {
+    this.logger.logInfo("[ai-activity] service ready (in-memory)");
+  }
+  /**
+   * 追加一条活动记录。
+   *
+   * 新记录插到列表头部，超过上限时截断尾部；写入后立即通知订阅者，
+   * 页面因此可以在调用结束后 1 秒内看到结果。
+   *
+   * @param input 活动字段
+   * @returns 归一化后的记录
+   */
+  add(input) {
+    const entry = {
+      id: `ai-${Date.now()}-${randomBytes4(4).toString("hex")}`,
+      timestamp: Date.now(),
+      tool: toText4(input.tool, 80) || "unknown",
+      client: toText4(input.client, 60) || "MCP",
+      argsSummary: toText4(input.argsSummary),
+      durationMs: toNumber4(input.durationMs),
+      success: Boolean(input.success),
+      ...input.sql ? { sql: toText4(input.sql, 1e4) } : {},
+      ...input.connectionName ? { connectionName: toText4(input.connectionName, 120) } : {},
+      ...input.rowCount === void 0 ? {} : { rowCount: toNumber4(input.rowCount) },
+      ...input.error ? { error: toText4(input.error, 2e3) } : {},
+      ...input.blocked ? { blocked: true } : {},
+      ...input.tabId ? { tabId: toText4(input.tabId, 120) } : {}
+    };
+    this.entries.unshift(entry);
+    if (this.entries.length > MAX_AI_ACTIVITY) {
+      this.entries = this.entries.slice(0, MAX_AI_ACTIVITY);
+    }
+    this.logger.logInfo(
+      `[ai-activity] ${entry.client} -> ${entry.tool} ${entry.success ? "ok" : "failed"} ${entry.durationMs}ms`
+    );
+    this.notify();
+    return entry;
+  }
+  /** 返回当前活动快照，供页面首屏与重连使用。 */
+  snapshot() {
+    return { entries: this.entries.slice(), pending: [] };
+  }
+  /** 返回全部活动记录。 */
+  list() {
+    return this.entries.slice();
+  }
+  /** 清空全部活动记录并通知页面。 */
+  clear() {
+    this.entries = [];
+    this.logger.logInfo("[ai-activity] cleared");
+    this.notify();
+  }
+  /**
+   * 订阅活动变化。
+   *
+   * @param listener 收到最新快照的回调
+   * @returns 取消订阅函数
+   */
+  onDidChange(listener) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  /** 向所有订阅者推送最新快照，单个订阅者异常不影响其他连接。 */
+  notify() {
+    const snapshot = this.snapshot();
+    for (const listener of this.listeners) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        this.logger.logError("[ai-activity] listener failed", error);
+      }
+    }
+  }
+};
+
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
-var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes4(24).toString("hex");
+var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes5(24).toString("hex");
 var settings = new SettingsService();
 var connections = new ConnectionService(settings);
 var connectionAdmin = new ConnectionAdminService(
@@ -10973,11 +11074,53 @@ var tableAdmin = new TableAdminService(connections);
 var dashboards = new DashboardService();
 var erDiagram = new ERDiagramService(connections);
 var mcpStatus = new McpStatusService(settings);
+var aiActivity = new AiActivityService();
 var connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections
 });
 var logger2 = Logger.getInstance();
+function summarizeToolArgs(name, args) {
+  const sql = typeof args.sql === "string" ? args.sql.trim() : "";
+  if (sql) {
+    return sql.replace(/\s+/g, " ").slice(0, 300);
+  }
+  const pairs = Object.entries(args).filter(([, value]) => value !== void 0 && value !== null && value !== "").map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`);
+  if (!pairs.length) {
+    return name;
+  }
+  return pairs.join(", ");
+}
+function clientOf(req) {
+  const value = req.headers["x-sqlens-client"];
+  const text = Array.isArray(value) ? value[0] : value;
+  return String(text || "").trim() || "MCP";
+}
+function recordToolActivity(name, args, client, startedAt, output, error) {
+  const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
+  let connectionName;
+  try {
+    connectionName = connections.list().find((item) => item.id === connectionId)?.name;
+  } catch {
+    connectionName = void 0;
+  }
+  const result = output;
+  const rowCount = Array.isArray(result?.rows) ? result.rows.length : typeof result?.affectedRows === "number" ? result.affectedRows : void 0;
+  const errorText = error instanceof Error ? error.message : error ? String(error) : "";
+  const blocked = /blocked|not allowed|read-only|read only|Multiple statements/i.test(errorText);
+  aiActivity.add({
+    tool: name,
+    client,
+    argsSummary: summarizeToolArgs(name, args),
+    ...typeof args.sql === "string" && args.sql.trim() ? { sql: String(args.sql) } : {},
+    ...connectionName ? { connectionName } : {},
+    durationMs: Date.now() - startedAt,
+    ...rowCount === void 0 ? {} : { rowCount },
+    success: !error,
+    ...errorText ? { error: errorText } : {},
+    ...blocked ? { blocked: true } : {}
+  });
+}
 async function readJson(req) {
   const chunks = [];
   let size = 0;
@@ -11444,12 +11587,60 @@ async function handle(req, res) {
   const toolMatch = /^\/tool\/([^/]+)$/.exec(path5);
   if (method === "POST" && toolMatch) {
     const body = await readJson(req);
-    const output = await executeTool(
-      decodeURIComponent(toolMatch[1]),
-      body,
-      { connections, queries, settings }
-    );
+    const name = decodeURIComponent(toolMatch[1]);
+    const client = clientOf(req);
+    const startedAt = Date.now();
+    let output;
+    try {
+      output = await executeTool(name, body, { connections, queries, settings });
+    } catch (error) {
+      recordToolActivity(name, body, client, startedAt, void 0, error);
+      throw error;
+    }
+    recordToolActivity(name, body, client, startedAt, output);
     sendJson(res, 200, output);
+    return;
+  }
+  if (method === "GET" && path5 === "/ai-activity") {
+    sendJson(res, 200, aiActivity.snapshot());
+    return;
+  }
+  if (method === "DELETE" && path5 === "/ai-activity") {
+    aiActivity.clear();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (method === "GET" && path5 === "/ai-activity/stream") {
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      connection: "keep-alive",
+      "x-accel-buffering": "no"
+    });
+    const send = (snapshot) => {
+      if (res.destroyed || res.writableEnded) {
+        return;
+      }
+      try {
+        res.write(`data: ${JSON.stringify(snapshot)}
+
+`);
+      } catch {
+      }
+    };
+    send(aiActivity.snapshot());
+    const off = aiActivity.onDidChange(send);
+    const timer = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) {
+        res.write(": ping\n\n");
+      }
+    }, 15e3);
+    const cleanup = () => {
+      clearInterval(timer);
+      off();
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
     return;
   }
   if (method === "GET" && path5 === "/settings") {
