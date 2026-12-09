@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { postMessage as postRaw, onMessage } from '../../hooks/useVsCode';
 import Icon from '../../components/Icon';
+import { copyText } from '../../utils/clipboard';
 import { t } from '../../i18n';
 import './ExecutionResultView.css';
 
@@ -38,10 +39,11 @@ export default function ExecutionResultView({ instanceId = 'default' }: { instan
 
   const copySql = useCallback(() => {
     if (!data?.sql) { return; }
-    navigator.clipboard.writeText(data.sql).then(() => {
+    void copyText(data.sql).then((ok) => {
+      if (!ok) { return; }
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    }).catch(() => { /* clipboard unavailable */ });
+    });
   }, [data]);
 
   if (!data) {

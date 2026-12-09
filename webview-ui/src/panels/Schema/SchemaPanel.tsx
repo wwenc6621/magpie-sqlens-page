@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { onMessage, postMessage } from '../../hooks/useVsCode';
 import Icon from '../../components/Icon';
 import type { IconName } from '../../components/Icon';
+import { copyText } from '../../utils/clipboard';
 import { t } from '../../i18n';
 import { matchTableFilter } from './schemaTableFilter';
 import './SchemaPanel.css';
@@ -647,11 +648,12 @@ export default function SchemaPanel() {
       const node = selectedId ? nodeMap.get(selectedId) : undefined;
       if (!node || node.kind !== 'table') { return; }
       event.preventDefault();
-      void navigator.clipboard.writeText(node.label).then(() => {
+      void copyText(node.label).then((ok) => {
+        if (!ok) { return; }
         // Flash the row so the copy is visible without a toast.
         setFlashId(node.id);
         setTimeout(() => setFlashId(null), 1500);
-      }).catch(() => { /* clipboard unavailable */ });
+      });
     };
     window.addEventListener('keydown', handleCopyShortcut);
     return () => window.removeEventListener('keydown', handleCopyShortcut);

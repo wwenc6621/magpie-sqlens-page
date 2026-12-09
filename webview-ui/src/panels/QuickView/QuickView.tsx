@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { postMessage as postRaw, onMessage } from '../../hooks/useVsCode';
 import Icon from '../../components/Icon';
 import { formatColumnType } from '../../utils/columnType';
+import { copyText } from '../../utils/clipboard';
 import { t } from '../../i18n';
 import './QuickView.css';
 
@@ -64,14 +65,13 @@ export default function QuickView({ instanceId = 'default' }: { instanceId?: str
   };
 
   const writeClipboard = async (text: string, successText: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyText(text);
+    if (ok) {
       showToast('success', successText);
       return true;
-    } catch (err) {
-      showToast('error', `Copy failed: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
     }
+    showToast('error', t('Copy failed'));
+    return false;
   };
 
   const handleCopy = async (value: unknown, index: number) => {
