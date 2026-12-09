@@ -27791,10 +27791,19 @@ ${match.trim().toUpperCase()} `);
   }
   function renderRail() {
     const conn = activeConnection();
+    const panes = [dom.railConnections, dom.railSaved, dom.railSchema];
+    const scrollTops = panes.map((container) => container?.querySelector(".sec-body")?.scrollTop || 0);
     dom.railMeta.textContent = `${state.connections.length} \u8FDE\u63A5`;
     dom.railConnections.innerHTML = renderConnectionsSection(conn);
     dom.railSaved.innerHTML = renderSavedQueriesSection();
     dom.railSchema.innerHTML = renderSchemaSection(conn);
+    panes.forEach((container, index) => {
+      const top2 = scrollTops[index];
+      const body = container?.querySelector(".sec-body");
+      if (body && top2) {
+        body.scrollTop = top2;
+      }
+    });
     syncPaneCollapsed();
   }
   function syncPaneCollapsed() {
