@@ -183,6 +183,7 @@ function formatSql(input) {
  *   onCursor?: (line:number, column:number)=>void,
  *   onRun?: ()=>void,
  *   onRunAll?: ()=>void,
+ *   completion?: (context:{text:string,pos:number})=>Promise<Array<object>>,
  * }} options
  */
 export function createEditor(options) {
@@ -239,6 +240,48 @@ export function createEditor(options) {
     indentWithTab,
   ]);
 
+  /**
+   * 表名与字段补全源。
+   *
+   * 数据由页面外壳按当前连接提供；字符串、注释内不触发补全，
+   * 避免在常量文本里弹出表名字段。
+   */
+  const schemaCompletion = async context => {
+    if (!options.completion) { return null; }
+    const text = context.state.doc.toString();
+    if (insideCommentOrString(text, context.pos)) {
+      console.debug("[sqlens] 补全跳过：位于字符串或注释内");
+      return null;
+    }
+    const word = context.matchBefore(/[\w$]*/);
+    if (!word) { return null; }
+    // 空前缀只在紧跟点号（表.字段）、子句关键字之后或显式触发时补全，
+    // 避免光标停在任意空白处时反复请求表清单。
+    const afterDot = word.from > 0 && text[word.from - 1] === ".";
+    const afterClause = word.from === word.to && clauseBefore(text, word.from);
+    if (word.from === word.to && !afterDot && !afterClause && !context.explicit) { return null; }
+    let items = [];
+    try {
+      // 子句后只补表名，点号后仍按字段处理，避免 FROM/JOIN 位置混入字段候选。
+      items = await options.completion({ text, pos: context.pos, tableOnly: afterClause && !afterDot });
+    } catch (error) {
+      console.error("[sqlens] 补全数据加载失败", error);
+      return null;
+    }
+    if (!items || !items.length) { return null; }
+    console.debug("[sqlens] 补全候选", {
+      prefix: text.slice(word.from, word.to),
+      afterDot,
+      afterClause,
+      explicit: context.explicit,
+      count: items.length,
+    });
+    return { from: word.from, options: items, validFor: /^[\w$]*$/ };
+  };
+
+  // 追加到 SQL 语言自带的补全源之后，关键字补全保持原样。
+  const schemaCompletionData = EditorState.languageData.of(() => [{ autocomplete: schemaCompletion }]);
+
   const view = new EditorView({
     parent: options.parent,
     state: EditorState.create({
@@ -251,6 +294,7 @@ export function createEditor(options) {
         uppercaseFilter,
         updateListener,
         runKey,
+        schemaCompletionData,
         EditorView.lineWrapping,
       ],
     }),
@@ -332,6 +376,54 @@ export function createEditor(options) {
     getStatementAtCursor,
     focus: () => view.focus(),
   };
+}
+
+/**
+ * 判断位置是否位于注释或字符串常量内部。
+ *
+ * 与 insideLiteral 不同，这里把反引号、双引号与方括号视为标识符引用，
+ * 允许在 `` `表名 `` 这类写法中继续补全。
+ */
+function insideCommentOrString(text, position) {
+  let quote = "";
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = 0; index < position; index += 1) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (lineComment) {
+      if (char === "\n") { lineComment = false; }
+      continue;
+    }
+    if (blockComment) {
+      if (char === "*" && next === "/") { blockComment = false; index += 1; }
+      continue;
+    }
+    if (quote) {
+      if (char === "\\") { index += 1; continue; }
+      if (char === quote) {
+        // 连续两个引号是转义，不结束字符串。
+        if (next === quote) { index += 1; continue; }
+        quote = "";
+      }
+      continue;
+    }
+    if (char === "-" && next === "-") { lineComment = true; index += 1; continue; }
+    if (char === "/" && next === "*") { blockComment = true; index += 1; continue; }
+    if (char === "'") { quote = char; }
+  }
+  return Boolean(quote || lineComment || blockComment);
+}
+
+/**
+ * 判断光标前是否刚结束一个会引出表名的子句关键字。
+ *
+ * 用于 `FROM |`、`JOIN |`、`UPDATE |` 这类位置直接给出表清单，
+ * 用户无需额外按 Ctrl+Space。
+ */
+function clauseBefore(text, position) {
+  const head = text.slice(0, position);
+  return /\b(from|join|update|into|table|describe|desc)\s+$/i.test(head);
 }
 
 /**
