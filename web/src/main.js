@@ -1529,8 +1529,7 @@ async function copyConnectionUri(id) {
   if (!conn) { return; }
   try {
     const data = await api(`/connections/${encodeURIComponent(id)}/uri`);
-    await navigator.clipboard.writeText(data.uri || "");
-    toast(`已复制「${conn.name}」的 URI`, "ok");
+    await writeClipboard(data.uri || "", `「${conn.name}」的 URI`);
   } catch (error) {
     toast(error.message || "复制失败，请检查剪贴板权限", "err");
   }
@@ -2003,9 +2002,14 @@ async function writeClipboard(text, label = "内容") {
     const textarea = document.createElement("textarea");
     textarea.value = value;
     textarea.style.position = "fixed";
+    textarea.style.top = "0";
+    textarea.style.left = "0";
     textarea.style.opacity = "0";
+    textarea.setAttribute("readonly", "");
     document.body.appendChild(textarea);
+    textarea.focus();
     textarea.select();
+    textarea.setSelectionRange(0, value.length);
     const ok = document.execCommand("copy");
     textarea.remove();
     if (ok) {
@@ -2559,8 +2563,7 @@ async function showTableDdl(schema, table) {
 async function copyCreateTable(schema, table) {
   const data = await fetchTableStructure(schema, table);
   if (!data.ddl) { throw new Error("该驱动没有返回建表语句"); }
-  await navigator.clipboard.writeText(data.ddl);
-  toast("已复制建表语句", "ok");
+  await writeClipboard(data.ddl, "建表语句");
 }
 
 /** 打开测试数据行数输入框，生成语句后插入编辑器。 */
@@ -4227,9 +4230,7 @@ async function previewGridChanges() {
       </div>`;
     dom.modalScrim.hidden = false;
     dom.modal.querySelector("#copyPreviewSql")?.addEventListener("click", () => {
-      navigator.clipboard.writeText(sql)
-        .then(() => toast("已复制预览 SQL", "ok"))
-        .catch(() => toast("复制失败", "err"));
+      void writeClipboard(sql, "预览 SQL");
     });
   } catch (error) {
     toast(error.message || String(error), "err");
@@ -5645,10 +5646,9 @@ async function copyResult(format) {
     update: "UPDATE",
   }[format] || "结果";
   try {
-    await navigator.clipboard.writeText(text);
-    toast(`已复制 ${label}`, "ok");
-  } catch {
-    toast("复制失败，请检查剪贴板权限", "err");
+    await writeClipboard(text, label);
+  } catch (error) {
+    toast(error.message || String(error), "err");
   }
 }
 
@@ -5887,7 +5887,16 @@ function wireWorkbench() {
     }
     if (action === "editor-tab-add") { addEditorTab(); }
   });
-  $("btnRun").addEventListener("click", () => { void runQuery(); });
+  // 编辑器页签过多时，把纵向滚轮转换为横向滚动，避免末尾页签无法到达。
+  dom.editorTabs?.addEventListener("wheel", event => {
+    const host = dom.editorTabs;
+    if (!host || host.scrollWidth <= host.clientWidth) { return; }
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) { return; }
+    host.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
+  // 运行按钮与快捷键保持一致：有选区时只执行选区，否则执行光标所在语句。
+  $("btnRun").addEventListener("click", () => { runSelectionOrStatement(); });
   $("btnExplain").addEventListener("click", () => { void explainQuery(); });
   $("btnCancel").addEventListener("click", () => { void cancelQuery(); });
   $("btnFormat").addEventListener("click", () => { editor.format(); });
@@ -5972,9 +5981,7 @@ function wireWorkbench() {
       return;
     }
     if (action === "copy-sql") {
-      navigator.clipboard.writeText(state.query.sql || "")
-        .then(() => toast("已复制 SQL", "ok"))
-        .catch(() => toast("复制失败", "err"));
+      void writeClipboard(state.query.sql || "", "SQL");
       return;
     }
     if (action === "show-all-columns") {
@@ -6094,9 +6101,7 @@ function wireWorkbench() {
       const item = set ? gridRowByIndex(set, rowIndex) : null;
       if (!item) { return; }
       const record = rowRecord(item.row, set, visibleColumnIndexes(set));
-      navigator.clipboard.writeText(JSON.stringify(record, null, 2))
-        .then(() => toast("已复制行 JSON", "ok"))
-        .catch(() => toast("复制失败", "err"));
+      void writeClipboard(JSON.stringify(record, null, 2), "行 JSON");
       return;
     }
     if (action === "copy-field") {
@@ -6105,9 +6110,7 @@ function wireWorkbench() {
       const columnIndex = Number(target.dataset.col);
       const item = set ? gridRowByIndex(set, rowIndex) : null;
       if (!item) { return; }
-      navigator.clipboard.writeText(outputText(item.row[columnIndex]))
-        .then(() => toast("已复制字段值", "ok"))
-        .catch(() => toast("复制失败", "err"));
+      void writeClipboard(outputText(item.row[columnIndex]), "字段值");
       return;
     }
     if (action === "result-page") {
@@ -6133,9 +6136,7 @@ function wireWorkbench() {
     if (action === "history-copy") {
       const item = state.history.find(entry => entry.id === target.dataset.id);
       if (!item) { return; }
-      navigator.clipboard.writeText(item.sql || "")
-        .then(() => toast("已复制 SQL", "ok"))
-        .catch(() => toast("复制失败", "err"));
+      void writeClipboard(item.sql || "", "SQL");
       return;
     }
   });

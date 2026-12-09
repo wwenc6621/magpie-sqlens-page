@@ -2,6 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useR
 import { postMessage as postRaw, onMessage, getState, setState } from '../../hooks/useVsCode';
 import Icon from '../../components/Icon';
 import { formatColumnType } from '../../utils/columnType';
+import { copyText } from '../../utils/clipboard';
 import { t } from '../../i18n';
 import './DataGrid.css';
 
@@ -1581,14 +1582,13 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   }, []);
 
   const writeClipboard = useCallback(async (text: string, successText: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyText(text);
+    if (ok) {
       showStatus('success', successText);
       return true;
-    } catch (err) {
-      showStatus('error', `Copy failed: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
     }
+    showStatus('error', t('Copy failed'));
+    return false;
   }, []);
 
   const getSelectionText = useCallback((fallbackVisIdx?: number, fallbackColIdx?: number) => {

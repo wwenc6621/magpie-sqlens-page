@@ -23,6 +23,10 @@
   height: 100%;
   width: 100%;
   overflow: hidden;
+  /* 结果区是 flex 子项，默认 min-width:auto 会被页签条内容撑宽，
+     导致页签无法横向滚动、整个结果区被撑得很大。 */
+  min-width: 0;
+  min-height: 0;
 }
 
 .console-react {

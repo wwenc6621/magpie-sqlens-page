@@ -27061,9 +27061,14 @@ ${match.trim().toUpperCase()} `);
       const textarea = document.createElement("textarea");
       textarea.value = text;
       textarea.style.position = "fixed";
+      textarea.style.top = "0";
+      textarea.style.left = "0";
       textarea.style.opacity = "0";
+      textarea.setAttribute("readonly", "");
       document.body.appendChild(textarea);
+      textarea.focus();
       textarea.select();
+      textarea.setSelectionRange(0, text.length);
       const ok = document.execCommand("copy");
       textarea.remove();
       if (!ok) {
@@ -28870,8 +28875,7 @@ ${match.trim().toUpperCase()} `);
     }
     try {
       const data = await api(`/connections/${encodeURIComponent(id)}/uri`);
-      await navigator.clipboard.writeText(data.uri || "");
-      toast(`\u5DF2\u590D\u5236\u300C${conn.name}\u300D\u7684 URI`, "ok");
+      await writeClipboard2(data.uri || "", `\u300C${conn.name}\u300D\u7684 URI`);
     } catch (error) {
       toast(error.message || "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", "err");
     }
@@ -29385,9 +29389,14 @@ ${match.trim().toUpperCase()} `);
       const textarea = document.createElement("textarea");
       textarea.value = value;
       textarea.style.position = "fixed";
+      textarea.style.top = "0";
+      textarea.style.left = "0";
       textarea.style.opacity = "0";
+      textarea.setAttribute("readonly", "");
       document.body.appendChild(textarea);
+      textarea.focus();
       textarea.select();
+      textarea.setSelectionRange(0, value.length);
       const ok = document.execCommand("copy");
       textarea.remove();
       if (ok) {
@@ -29946,8 +29955,7 @@ ${match.trim().toUpperCase()} `);
     if (!data.ddl) {
       throw new Error("\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5");
     }
-    await navigator.clipboard.writeText(data.ddl);
-    toast("\u5DF2\u590D\u5236\u5EFA\u8868\u8BED\u53E5", "ok");
+    await writeClipboard2(data.ddl, "\u5EFA\u8868\u8BED\u53E5");
   }
   function openTestDataForm(schema, table) {
     openPrompt({
@@ -31565,7 +31573,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       </div>`;
       dom.modalScrim.hidden = false;
       dom.modal.querySelector("#copyPreviewSql")?.addEventListener("click", () => {
-        navigator.clipboard.writeText(sql2).then(() => toast("\u5DF2\u590D\u5236\u9884\u89C8 SQL", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+        void writeClipboard2(sql2, "\u9884\u89C8 SQL");
       });
     } catch (error) {
       toast(error.message || String(error), "err");
@@ -32822,10 +32830,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       update: "UPDATE"
     }[format] || "\u7ED3\u679C";
     try {
-      await navigator.clipboard.writeText(text);
-      toast(`\u5DF2\u590D\u5236 ${label}`, "ok");
-    } catch {
-      toast("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", "err");
+      await writeClipboard2(text, label);
+    } catch (error) {
+      toast(error.message || String(error), "err");
     }
   }
   function exportResult(format) {
@@ -33141,8 +33148,19 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         addEditorTab();
       }
     });
+    dom.editorTabs?.addEventListener("wheel", (event) => {
+      const host = dom.editorTabs;
+      if (!host || host.scrollWidth <= host.clientWidth) {
+        return;
+      }
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
+        return;
+      }
+      host.scrollLeft += event.deltaY;
+      event.preventDefault();
+    }, { passive: false });
     $("btnRun").addEventListener("click", () => {
-      void runQuery();
+      runSelectionOrStatement();
     });
     $("btnExplain").addEventListener("click", () => {
       void explainQuery();
@@ -33247,7 +33265,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
       if (action === "copy-sql") {
-        navigator.clipboard.writeText(state.query.sql || "").then(() => toast("\u5DF2\u590D\u5236 SQL", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+        void writeClipboard2(state.query.sql || "", "SQL");
         return;
       }
       if (action === "show-all-columns") {
@@ -33374,7 +33392,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           return;
         }
         const record = rowRecord(item.row, set, visibleColumnIndexes(set));
-        navigator.clipboard.writeText(JSON.stringify(record, null, 2)).then(() => toast("\u5DF2\u590D\u5236\u884C JSON", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+        void writeClipboard2(JSON.stringify(record, null, 2), "\u884C JSON");
         return;
       }
       if (action === "copy-field") {
@@ -33385,7 +33403,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         if (!item) {
           return;
         }
-        navigator.clipboard.writeText(outputText(item.row[columnIndex])).then(() => toast("\u5DF2\u590D\u5236\u5B57\u6BB5\u503C", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+        void writeClipboard2(outputText(item.row[columnIndex]), "\u5B57\u6BB5\u503C");
         return;
       }
       if (action === "result-page") {
@@ -33417,7 +33435,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         if (!item) {
           return;
         }
-        navigator.clipboard.writeText(item.sql || "").then(() => toast("\u5DF2\u590D\u5236 SQL", "ok")).catch(() => toast("\u590D\u5236\u5931\u8D25", "err"));
+        void writeClipboard2(item.sql || "", "SQL");
         return;
       }
     });

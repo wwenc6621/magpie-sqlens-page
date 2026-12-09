@@ -658,7 +658,9 @@ body.col-drag { cursor: col-resize; user-select: none; }
   border-left: 1px solid var(--line);
   overflow: hidden;
 }
-.editor-pane, .console-pane { min-height: 0; display: flex; flex-direction: column; background: var(--card); }
+/* 结果区页签可能很宽，网格项默认 min-width:auto 会把整列撑宽，
+   这里显式允许收缩，让页签条在自己的区域内横向滚动。 */
+.editor-pane, .console-pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--card); }
 .editor-pane { border-bottom: 1px solid var(--line); }
 
 .pane-head {

@@ -107,8 +107,40 @@ export default function PanelHost() {
 
   const tabsRef = useRef<PanelTabInfo[]>([]);
   const activeIdRef = useRef<string | null>(null);
+  const tabsBarRef = useRef<HTMLDivElement | null>(null);
   tabsRef.current = tabs;
   activeIdRef.current = activeId;
+
+  /**
+   * 页签过多时把当前页签滚动到可见区域。
+   *
+   * 页签条采用横向滚动而不是撑宽结果区，切换或新建页签后主动对齐，
+   * 避免激活的页签落在可视范围之外。
+   */
+  useEffect(() => {
+    if (!activeId || !tabsBarRef.current) { return; }
+    const el = tabsBarRef.current.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeId)}"]`);
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeId, tabs.length]);
+
+  /**
+   * 把纵向滚轮转换为页签条的横向滚动。
+   *
+   * React 的 onWheel 以 passive 方式挂载，无法阻止页面纵向滚动，
+   * 这里改用原生非 passive 监听，鼠标没有横向滚轮时也能浏览页签。
+   */
+  useEffect(() => {
+    const bar = tabsBarRef.current;
+    if (!bar) { return undefined; }
+    const onWheel = (event: WheelEvent) => {
+      if (bar.scrollWidth <= bar.clientWidth) { return; }
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) { return; }
+      bar.scrollLeft += event.deltaY;
+      event.preventDefault();
+    };
+    bar.addEventListener('wheel', onWheel, { passive: false });
+    return () => bar.removeEventListener('wheel', onWheel);
+  }, [tabs.length]);
 
   const removeTabLocal = useCallback((id: string) => {
     const next = tabsRef.current.filter(t => t.id !== id);
@@ -230,10 +262,11 @@ export default function PanelHost() {
   return (
     <div className="panel-host">
       {tabs.length > 0 && (
-        <div className="panel-tabs" role="tablist">
+        <div className="panel-tabs" role="tablist" ref={tabsBarRef}>
           {tabs.map(tab => (
             <div
               key={tab.id}
+              data-tab-id={tab.id}
               role="tab"
               aria-selected={tab.id === activeId}
               className={`panel-tab${tab.id === activeId ? ' active' : ''}`}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { postMessage as postRaw, onMessage } from '../../hooks/useVsCode';
 import Icon from '../../components/Icon';
+import { copyText } from '../../utils/clipboard';
 import { t } from '../../i18n';
 import './StructureView.css';
 
@@ -868,7 +869,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
           <div className="ddl-tab">
             <div className="ddl-header">
               <h3>{t('CREATE TABLE DDL')}</h3>
-              <button className="btn-secondary" onClick={() => { navigator.clipboard.writeText(data.ddl); alert('DDL Copied!'); }}><Icon name="copy" size={13} /> {t('Copy DDL')} </button>
+              <button className="btn-secondary" onClick={() => { void copyText(data.ddl).then((ok) => { if (ok) { alert('DDL Copied!'); } }); }}><Icon name="copy" size={13} /> {t('Copy DDL')} </button>
             </div>
             <pre className="ddl-code">
               <code>{data.ddl}</code>

@@ -5,6 +5,8 @@
   flex-direction: column;
   height: 100%;
   width: 100%;
+  /* 允许页签条在容器内滚动，而不是把结果区整体撑宽。 */
+  min-width: 0;
   overflow: hidden;
   background: var(--vscode-editor-background);
   color: var(--vscode-foreground);
@@ -25,10 +27,21 @@
   background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background));
   border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(255, 255, 255, 0.08)));
   scrollbar-width: thin;
+  scrollbar-color: var(--vscode-scrollbarSlider-background, rgba(128, 128, 128, 0.45)) transparent;
 }
 
 .panel-tabs::-webkit-scrollbar {
-  height: 3px;
+  height: 6px;
+}
+
+/* 页签过多时给出可见的横向滚动条，Windows 下也能拖动。 */
+.panel-tabs::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background, rgba(128, 128, 128, 0.45));
+  border-radius: 3px;
+}
+
+.panel-tabs::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground, rgba(128, 128, 128, 0.65));
 }
 
 .panel-tab {

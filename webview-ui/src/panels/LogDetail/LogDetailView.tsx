@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { postMessage as postRaw, onMessage } from '../../hooks/useVsCode';
 import Icon from '../../components/Icon';
 import { t } from '../../i18n';
+import { copyText } from '../../utils/clipboard';
 import './LogDetailView.css';
 
 interface LogDetailData {
@@ -38,10 +39,12 @@ export default function LogDetailView({ instanceId = 'default' }: { instanceId?:
     const parts = [`[${data.time}] [${data.type.toUpperCase()}]`, data.message];
     if (data.executionTime !== undefined) { parts[0] += ` (${data.executionTime}ms)`; }
     if (data.details) { parts.push(data.details); }
-    navigator.clipboard.writeText(parts.join('\n\n')).then(() => {
+    // 与结果表格一致：Windows 上异步剪贴板被策略拦截时自动回退。
+    copyText(parts.join('\n\n')).then(ok => {
+      if (!ok) { return; }
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    }).catch(() => { /* clipboard unavailable */ });
+    });
   }, [data]);
 
   if (!data) {
