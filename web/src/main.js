@@ -144,6 +144,10 @@ const state = {
   // 表行双击判定：单击会整体重绘左栏并替换 DOM 节点，原生 dblclick 不可靠，
   // 这里记录上一次单击的表与时间戳，由 click 事件自行判定双击。
   lastTableClick: null,
+  // 当前单击选中的连接：仅用于高亮，不建立连接；双击才连接或激活。
+  selectedConnectionId: "",
+  // 连接行双击判定，思路与表行一致：单击重绘后原生 dblclick 落不到同一节点。
+  lastConnClick: null,
   settings: null,
   // 左栏浮层菜单状态：表操作与右键菜单共用同一套渲染与关闭逻辑。
   // kind 为 table 时表示表的“更多”菜单，其余值对应右键目标类型。
@@ -414,8 +418,10 @@ function renderConnectionsSection(conn) {
     const groupRows = items.map(item => {
       const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
       const detail = [item.type, item.host, item.port, item.database].filter(value => value != null && value !== "").join(" · ");
+      // 单击选中与当前活动连接分开标记：on 表示已激活，sel 表示刚被单击选中。
+      const selected = state.selectedConnectionId === item.id;
       return `
-        <div class="row conn-row ${item.active ? "on" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` · ${esc(detail)}` : ""}">
+        <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` · ${esc(detail)}` : ""}（双击连接）">
           <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type">${esc(item.type)}</span>
@@ -513,7 +519,7 @@ function renderSavedQueriesSection() {
   const empty = state.savedLoading
     ? `<div class="sec-empty">正在读取收藏…</div>`
     : !conn
-      ? `<div class="sec-empty">选择连接后查看该连接的收藏 SQL。</div>`
+      ? `<div class="sec-empty">双击连接后查看该连接的收藏 SQL。</div>`
       : groups.length
         ? `<div class="sec-empty">没有匹配的收藏 SQL</div>`
         : `<div class="sec-empty">「<b>${esc(conn.name)}</b>」还没有收藏的 SQL。保存后写入 <b>~/.config/sqlens/saved-queries</b>，与 VS Code 的 Sqlens 扩展共用。</div>`;
@@ -555,7 +561,7 @@ function renderDatabaseOptions(conn) {
 /** Schema 与表树。 */
 function renderSchemaSection(conn) {
   if (!conn) {
-    return sectionShell("schema", "Schema", `<div class="sec-empty">选择连接后加载 schema。</div>`);
+    return sectionShell("schema", "Schema", `<div class="sec-empty">双击连接后加载 schema。</div>`);
   }
   if (!conn.connected) {
     return sectionShell("schema", "Schema", `<div class="sec-empty">连接 <b>${esc(conn.name)}</b> 后加载数据库结构。</div>`);
@@ -1065,6 +1071,8 @@ function deleteConnection(id) {
     onConfirm: async () => {
       const wasActive = state.activeId === id;
       await api(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+      // 删除后同步清理选中态，避免左栏高亮指向已不存在的连接。
+      if (state.selectedConnectionId === id) { state.selectedConnectionId = ""; }
       if (wasActive) {
         state.activeId = "";
         state.databases = [];
@@ -1510,6 +1518,8 @@ async function disconnectConnection(id) {
 async function selectConnection(id) {
   const conn = state.connections.find(item => item.id === id);
   if (!conn) { return; }
+  // 双击连接后保持该行选中态，便于左栏持续显示当前操作对象。
+  state.selectedConnectionId = id;
   state.groupCollapsed.delete(connectionGroupName(conn));
   try {
     if (!conn.connected) {
@@ -5484,6 +5494,8 @@ function wireRail() {
     const action = target.dataset.action;
     // 任何非表行点击都重置双击判定，避免跨目标误判为双击。
     if (action !== "select-table") { state.lastTableClick = null; }
+    // 连接行同理，点击其他目标时清空上一次连接单击的时间戳。
+    if (action !== "connection") { state.lastConnClick = null; }
     if (action === "toggle-section") {
       const section = target.dataset.section;
       if (state.sectionCollapsed.has(section)) { state.sectionCollapsed.delete(section); }
@@ -5506,7 +5518,23 @@ function wireRail() {
       return;
     }
     if (target.closest(".row-actions") || target.closest(".tree-actions")) { event.stopPropagation(); }
-    if (action === "connection") { void selectConnection(target.dataset.id); return; }
+    if (action === "connection") {
+      // 单击只选中并高亮当前连接，双击才建立连接或激活该连接。
+      const connectionId = target.dataset.id;
+      const now = Date.now();
+      const last = state.lastConnClick;
+      if (last && last.id === connectionId && now - last.at <= 400) {
+        state.lastConnClick = null;
+        state.selectedConnectionId = connectionId;
+        console.log(`[sqlens] 双击连接 ${connectionId}`);
+        void selectConnection(connectionId);
+        return;
+      }
+      state.lastConnClick = { id: connectionId, at: now };
+      state.selectedConnectionId = connectionId;
+      renderRail();
+      return;
+    }
     if (action === "connect") { void connectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
     if (action === "disconnect") { void disconnectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
     if (action === "refresh-connections") { void loadConnections().then(() => toast("连接已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
@@ -5579,6 +5607,11 @@ function wireRail() {
     const target = event.target.closest("[data-action]");
     if (!target) { return; }
     event.preventDefault();
+    // 键盘回车等同双击连接：直接连接或激活，避免只能选中却无法打开。
+    if (target.dataset.action === "connection") {
+      void selectConnection(target.dataset.id);
+      return;
+    }
     target.click();
   });
 

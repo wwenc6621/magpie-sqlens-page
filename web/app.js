@@ -27667,6 +27667,10 @@ ${match.trim().toUpperCase()} `);
     // 表行双击判定：单击会整体重绘左栏并替换 DOM 节点，原生 dblclick 不可靠，
     // 这里记录上一次单击的表与时间戳，由 click 事件自行判定双击。
     lastTableClick: null,
+    // 当前单击选中的连接：仅用于高亮，不建立连接；双击才连接或激活。
+    selectedConnectionId: "",
+    // 连接行双击判定，思路与表行一致：单击重绘后原生 dblclick 落不到同一节点。
+    lastConnClick: null,
     settings: null,
     // 左栏浮层菜单状态：表操作与右键菜单共用同一套渲染与关闭逻辑。
     // kind 为 table 时表示表的“更多”菜单，其余值对应右键目标类型。
@@ -27871,8 +27875,9 @@ ${match.trim().toUpperCase()} `);
       const groupRows = items.map((item) => {
         const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
         const detail = [item.type, item.host, item.port, item.database].filter((value) => value != null && value !== "").join(" \xB7 ");
+        const selected = state.selectedConnectionId === item.id;
         return `
-        <div class="row conn-row ${item.active ? "on" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` \xB7 ${esc(detail)}` : ""}">
+        <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` \xB7 ${esc(detail)}` : ""}\uFF08\u53CC\u51FB\u8FDE\u63A5\uFF09">
           <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type">${esc(item.type)}</span>
@@ -27950,7 +27955,7 @@ ${match.trim().toUpperCase()} `);
         <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${queryRows}</div>
       </div>`);
     }
-    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : !conn ? `<div class="sec-empty">\u9009\u62E9\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002</div>` : groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u300C<b>${esc(conn.name)}</b>\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
+    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : !conn ? `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002</div>` : groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u300C<b>${esc(conn.name)}</b>\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
     return `
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
       <div class="sec-head">
@@ -27986,7 +27991,7 @@ ${match.trim().toUpperCase()} `);
   }
   function renderSchemaSection(conn) {
     if (!conn) {
-      return sectionShell("schema", "Schema", `<div class="sec-empty">\u9009\u62E9\u8FDE\u63A5\u540E\u52A0\u8F7D schema\u3002</div>`);
+      return sectionShell("schema", "Schema", `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u52A0\u8F7D schema\u3002</div>`);
     }
     if (!conn.connected) {
       return sectionShell("schema", "Schema", `<div class="sec-empty">\u8FDE\u63A5 <b>${esc(conn.name)}</b> \u540E\u52A0\u8F7D\u6570\u636E\u5E93\u7ED3\u6784\u3002</div>`);
@@ -28441,6 +28446,9 @@ ${match.trim().toUpperCase()} `);
       onConfirm: async () => {
         const wasActive = state.activeId === id;
         await api(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (state.selectedConnectionId === id) {
+          state.selectedConnectionId = "";
+        }
         if (wasActive) {
           state.activeId = "";
           state.databases = [];
@@ -28870,6 +28878,7 @@ ${match.trim().toUpperCase()} `);
     if (!conn) {
       return;
     }
+    state.selectedConnectionId = id;
     state.groupCollapsed.delete(connectionGroupName(conn));
     try {
       if (!conn.connected) {
@@ -32692,6 +32701,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       if (action !== "select-table") {
         state.lastTableClick = null;
       }
+      if (action !== "connection") {
+        state.lastConnClick = null;
+      }
       if (action === "toggle-section") {
         const section = target.dataset.section;
         if (state.sectionCollapsed.has(section)) {
@@ -32726,7 +32738,19 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         event.stopPropagation();
       }
       if (action === "connection") {
-        void selectConnection(target.dataset.id);
+        const connectionId = target.dataset.id;
+        const now = Date.now();
+        const last2 = state.lastConnClick;
+        if (last2 && last2.id === connectionId && now - last2.at <= 400) {
+          state.lastConnClick = null;
+          state.selectedConnectionId = connectionId;
+          console.log(`[sqlens] \u53CC\u51FB\u8FDE\u63A5 ${connectionId}`);
+          void selectConnection(connectionId);
+          return;
+        }
+        state.lastConnClick = { id: connectionId, at: now };
+        state.selectedConnectionId = connectionId;
+        renderRail();
         return;
       }
       if (action === "connect") {
@@ -32872,6 +32896,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
       event.preventDefault();
+      if (target.dataset.action === "connection") {
+        void selectConnection(target.dataset.id);
+        return;
+      }
       target.click();
     });
     dom.railStack.addEventListener("contextmenu", openContextMenu);
