@@ -295,10 +295,19 @@ function treeComment(comment, limit = 8) {
 /** 渲染左侧三栏：连接、收藏 SQL 与 Schema 自上而下各占一块，块内独立滚动。 */
 function renderRail() {
   const conn = activeConnection();
+  // 三个分区各自滚动：真正滚动的是分区内的 .sec-body，整体替换 innerHTML
+  // 会把滚动容器一并重建并让 scrollTop 归零，因此先记录偏移，重绘后写回。
+  const panes = [dom.railConnections, dom.railSaved, dom.railSchema];
+  const scrollTops = panes.map(container => container?.querySelector(".sec-body")?.scrollTop || 0);
   dom.railMeta.textContent = `${state.connections.length} 连接`;
   dom.railConnections.innerHTML = renderConnectionsSection(conn);
   dom.railSaved.innerHTML = renderSavedQueriesSection();
   dom.railSchema.innerHTML = renderSchemaSection(conn);
+  panes.forEach((container, index) => {
+    const top = scrollTops[index];
+    const body = container?.querySelector(".sec-body");
+    if (body && top) { body.scrollTop = top; }
+  });
   syncPaneCollapsed();
 }
 
