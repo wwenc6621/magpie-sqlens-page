@@ -46,6 +46,7 @@ const PATHS = {
   database: '<ellipse cx="10" cy="5.5" rx="5.6" ry="2.4"/><path d="M4.4 5.5v4.4c0 1.3 2.5 2.4 5.6 2.4s5.6-1.1 5.6-2.4V5.5"/><path d="M4.4 9.9v4.3c0 1.3 2.5 2.4 5.6 2.4 1 0 2-.1 2.8-.4"/>',
   table: '<rect x="3.2" y="4" width="13.6" height="12" rx="1.6"/><path d="M3.2 8h13.6M7.6 8v8"/>',
   column: '<path d="M4 5.5h12M4 10h12M4 14.5h12"/>',
+  eye: '<path d="M2.6 10S5.4 5.6 10 5.6 17.4 10 17.4 10 14.6 14.4 10 14.4 2.6 10 2.6 10z"/><circle cx="10" cy="10" r="2.2"/>',
   plus: '<path d="M10 4.5v11M4.5 10h11"/>',
   refresh: '<path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16 4.5V9h-4.5"/>',
   plug: '<path d="M6.5 3.5v4M13.5 3.5v4"/><path d="M4.5 7.5h11v1.8a5.5 5.5 0 0 1-11 0z"/><path d="M10 14.8v2"/>',
@@ -174,6 +175,8 @@ const state = {
   columns: new Map(),
   schemaExpanded: new Set(),
   tableExpanded: new Set(),
+  // 表与视图分组的折叠状态，键为 schema 与分组类型的组合。
+  tableGroupsCollapsed: new Set(),
   savedQueries: [],
   savedGroupCollapsed: new Set(),
   savedLoading: false,
@@ -342,6 +345,25 @@ function treeComment(comment, limit = 8) {
   const text = String(comment ?? "").replace(/\s+/g, " ").trim();
   if (!text || text.toUpperCase() === "VIEW") { return ""; }
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+/**
+ * 按对象类型拆分表与视图。
+ *
+ * 普通表、外部表归入 Tables；视图与物化视图归入 Views。
+ * 返回固定顺序的分组，便于 Schema 树稳定展示。
+ */
+function tableGroups(tables) {
+  const groups = [
+    { key: "tables", label: "Tables", icon: "table", items: [] },
+    { key: "views", label: "Views", icon: "eye", items: [] },
+  ];
+  for (const table of tables) {
+    const type = String(table.type || "table");
+    const group = type === "view" || type === "materializedView" ? groups[1] : groups[0];
+    group.items.push(table);
+  }
+  return groups;
 }
 
 /** 渲染左侧三栏：连接、Schema 与收藏 SQL 自上而下各占一块，块内独立滚动。 */
@@ -664,11 +686,16 @@ function renderSchemaSection(conn) {
   }
 
   const tableQuery = state.tableFilter.trim().toLowerCase();
+  const filtering = Boolean(state.filter) || Boolean(tableQuery);
+  // 单库连接隐藏重复的库名根节点，直接以 Tables / Views 分组作为根节点。
+  const showSchemaRoot = state.schemas.length > 1;
   const rows = [];
   for (const schema of state.schemas) {
     const name = schema.name || schema;
     // 输入表名筛选时自动展开库，直接展示匹配的表。
-    const expanded = state.schemaExpanded.has(name) || Boolean(state.filter) || Boolean(tableQuery);
+    const expanded = showSchemaRoot
+      ? state.schemaExpanded.has(name) || filtering
+      : true;
     const tables = state.tables.get(name) || [];
     const loading = state.schemaLoading.has(name);
     const visibleTables = tables.filter(table =>
@@ -678,58 +705,77 @@ function renderSchemaSection(conn) {
     const count = tableQuery
       ? `${visibleTables.length}`
       : (tables.length ? `${tables.length}` : "");
-    rows.push(`
-      <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name)}" tabindex="0" role="button">
-        <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
-        ${icon("database")}
-        <span class="tree-name">${esc(name)}</span>
-        <span class="tree-meta">${count}</span>
-      </div>`);
-    if (!expanded) { continue; }
+    if (showSchemaRoot) {
+      rows.push(`
+        <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name)}" tabindex="0" role="button">
+          <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
+          ${icon("database")}
+          <span class="tree-name">${esc(name)}</span>
+          <span class="tree-meta">${count}</span>
+        </div>`);
+      if (!expanded) { continue; }
+    }
     if (loading) {
-      rows.push(`<div class="tree-loading">正在加载表…</div>`);
+      rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">正在加载表…</div>`);
       continue;
     }
     if (!visibleTables.length) {
-      rows.push(`<div class="tree-loading">${tables.length || tableQuery ? "没有匹配的表" : "没有表"}</div>`);
+      rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${tables.length || filtering ? "没有匹配的表" : "没有表"}</div>`);
       continue;
     }
-    for (const table of visibleTables) {
-      const key = `${name}\u0000${table.name}`;
-      const open = state.tableExpanded.has(key);
-      const columns = state.columns.get(key) || [];
-      const columnLoading = state.tableLoading.has(key);
-      const tableComment = treeComment(table.comment);
+    const groupClass = showSchemaRoot ? "nested" : "root";
+    for (const group of tableGroups(visibleTables)) {
+      if (!group.items.length) { continue; }
+      const groupKey = `${name}\u0000${group.key}`;
+      // 筛选时强制展开分组，保证命中的表或视图可见。
+      const groupOpen = filtering || !state.tableGroupsCollapsed.has(groupKey);
+      rows.push(`<div class="tree-group ${groupClass}">`);
       rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="select-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
-          <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
-          ${icon("table")}
-          <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
-          ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
-          <span class="tree-meta">${esc(table.type === "view" ? "view" : "")}</span>
-          <span class="tree-actions">
-            <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
-            <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="预览 100 行">${icon("play", true)}</button>
-            <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="更多表操作">${icon("more")}</button>
-          </span>
+        <div class="tree-row table-group-row ${groupClass} ${groupOpen ? "open" : ""}" data-action="toggle-table-group" data-schema="${esc(name)}" data-group="${group.key}" tabindex="0" role="button" title="${group.label}">
+          <span class="tree-caret ${groupOpen ? "open" : ""}">${icon("chevronRight")}</span>
+          ${icon(group.icon)}
+          <span class="tree-name">${group.label}</span>
+          <span class="tree-meta">${group.items.length}</span>
         </div>`);
-      if (!open) { continue; }
-      if (columnLoading) {
-        rows.push(`<div class="tree-loading">正在加载列…</div>`);
-        continue;
+      if (groupOpen) {
+        for (const table of group.items) {
+          const key = `${name}\u0000${table.name}`;
+          const open = state.tableExpanded.has(key);
+          const columns = state.columns.get(key) || [];
+          const columnLoading = state.tableLoading.has(key);
+          const tableComment = treeComment(table.comment);
+          rows.push(`
+            <div class="tree-row table-row grouped ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="select-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
+              <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
+              ${icon(group.icon)}
+              <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
+              ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
+              <span class="tree-actions">
+                <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
+                <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="预览 100 行">${icon("play", true)}</button>
+                <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="更多表操作">${icon("more")}</button>
+              </span>
+            </div>`);
+          if (!open) { continue; }
+          if (columnLoading) {
+            rows.push(`<div class="tree-loading nested">正在加载列…</div>`);
+            continue;
+          }
+          for (const column of columns) {
+            const type = column.type || column.rawType || "";
+            const comment = treeComment(column.comment);
+            rows.push(`
+              <div class="tree-row column-row grouped" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
+                ${icon("column")}
+                <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
+                ${comment ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment)}</span>` : ""}
+                ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
+                <span class="col-type">${esc(String(type).slice(0, 28))}</span>
+              </div>`);
+          }
+        }
       }
-      for (const column of columns) {
-        const type = column.type || column.rawType || "";
-        const comment = treeComment(column.comment);
-        rows.push(`
-          <div class="tree-row column-row" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
-            ${icon("column")}
-            <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
-            ${comment ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment)}</span>` : ""}
-            ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
-            <span class="col-type">${esc(String(type).slice(0, 28))}</span>
-          </div>`);
-      }
+      rows.push(`</div>`);
     }
   }
 
@@ -1180,6 +1226,7 @@ function deleteConnection(id) {
         state.columns.clear();
         state.schemaExpanded.clear();
         state.tableExpanded.clear();
+        state.tableGroupsCollapsed.clear();
         state.selectedTable = null;
         state.query.result = null;
         state.query.error = "";
@@ -1606,6 +1653,7 @@ async function disconnectConnection(id) {
   state.columns.clear();
   state.schemaExpanded.clear();
   state.tableExpanded.clear();
+  state.tableGroupsCollapsed.clear();
   await loadConnections();
   updateContext();
   renderRail();
@@ -1666,6 +1714,7 @@ async function loadDatabaseContext() {
   state.tables.clear();
   state.columns.clear();
   state.tableExpanded.clear();
+  state.tableGroupsCollapsed.clear();
   state.selectedTable = null;
   if (!conn || !conn.connected) {
     state.databases = [];
@@ -1758,6 +1807,18 @@ async function toggleSchema(schema) {
   }
 }
 
+/** 展开或收起 Schema 树中的表、视图分组。 */
+function toggleTableGroup(schema, group) {
+  const key = `${schema}\u0000${group}`;
+  console.log(`[sqlens] 切换对象分组 ${key}`);
+  if (state.tableGroupsCollapsed.has(key)) {
+    state.tableGroupsCollapsed.delete(key);
+  } else {
+    state.tableGroupsCollapsed.add(key);
+  }
+  renderRail();
+}
+
 /** 读取指定表的列。 */
 async function loadColumns(schema, table) {
   const conn = activeConnection();
@@ -1831,6 +1892,7 @@ async function switchDatabase(database) {
     completionTableLoad = null;
     state.tables.clear();
     state.columns.clear();
+    state.tableGroupsCollapsed.clear();
     const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
     state.schemas = (data.schemas || []).map(item => typeof item === "string" ? { name: item } : item);
     // 没有独立 schema 层的驱动，用目标数据库名作为逻辑 schema。
@@ -5884,6 +5946,7 @@ function wireRail() {
     if (action === "rename-saved-query") { renameSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "delete-saved-query") { deleteSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "toggle-schema") { void toggleSchema(target.dataset.schema); return; }
+    if (action === "toggle-table-group") { toggleTableGroup(target.dataset.schema, target.dataset.group); return; }
     if (action === "select-table") {
       // 表行的折叠箭头仍保持单击展开，其余区域单击只做选中。
       if (event.target.closest(".tree-caret")) {
