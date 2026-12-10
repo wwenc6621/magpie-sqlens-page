@@ -562,30 +562,6 @@ svg { display: block; }
 .db-pick-chevron svg { width: 12px; height: 12px; }
 .db-pick:hover .db-pick-chevron,
 .db-pick:focus-within .db-pick-chevron { color: var(--accent); }
-/* Schema 分区内的表名筛选，紧跟数据库切换条，随分区滚动。 */
-.schema-filter {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0 2px 5px;
-  height: 25px;
-  padding: 0 7px;
-  border-radius: var(--r-s);
-  background: var(--surface);
-  color: var(--muted);
-}
-.schema-filter svg { width: 12px; height: 12px; flex: none; }
-.schema-filter input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  font-size: var(--fs-s);
-  color: var(--fg);
-}
-.schema-filter input::placeholder { color: var(--muted); }
-.schema-filter input::-webkit-search-cancel-button { display: none; }
-
 .tree-row {
   display: flex;
   align-items: center;

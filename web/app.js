@@ -27685,9 +27685,6 @@ ${match.trim().toUpperCase()} `);
       loaded: false
     },
     filter: "",
-    // Schema 分区内的表名筛选，与左栏全局筛选相互独立。
-    tableFilter: "",
-    schemaFilterConnectionId: "",
     query: {
       running: false,
       controller: null,
@@ -27810,8 +27807,6 @@ ${match.trim().toUpperCase()} `);
     const conn = activeConnection();
     const panes = [dom.railConnections, dom.railSchema, dom.railSaved];
     const scrollTops = panes.map((container) => container?.querySelector(".sec-body")?.scrollTop || 0);
-    const schemaFilter = dom.railSchema?.querySelector("#schemaFilter");
-    const filterFocus = schemaFilter && document.activeElement === schemaFilter ? { caret: schemaFilter.selectionStart } : null;
     dom.railMeta.textContent = `${state.connections.length} \u8FDE\u63A5`;
     dom.railConnections.innerHTML = renderConnectionsSection(conn);
     dom.railSchema.innerHTML = renderSchemaSection(conn);
@@ -27823,14 +27818,6 @@ ${match.trim().toUpperCase()} `);
         body.scrollTop = top2;
       }
     });
-    if (filterFocus) {
-      const next = dom.railSchema?.querySelector("#schemaFilter");
-      if (next) {
-        next.focus();
-        const caret = Math.min(filterFocus.caret ?? next.value.length, next.value.length);
-        next.setSelectionRange(caret, caret);
-      }
-    }
     syncPaneCollapsed();
   }
   function syncPaneCollapsed() {
@@ -28026,13 +28013,6 @@ ${match.trim().toUpperCase()} `);
     const current = state.currentDatabase || conn.database || names[0];
     return names.map((name2) => `<option value="${esc(name2)}" ${name2 === current ? "selected" : ""}>${esc(name2)}</option>`).join("");
   }
-  function renderSchemaFilter() {
-    return `
-    <div class="schema-filter">
-      ${icon("search")}
-      <input id="schemaFilter" type="search" placeholder="\u7B5B\u9009\u8868\u540D" value="${esc(state.tableFilter)}" autocomplete="off" spellcheck="false" aria-label="\u7B5B\u9009\u8868\u540D">
-    </div>`;
-  }
   function renderSchemaSection(conn) {
     if (!conn) {
       return sectionShell("schema", "Schema", `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u52A0\u8F7D schema\u3002</div>`);
@@ -28046,8 +28026,7 @@ ${match.trim().toUpperCase()} `);
     if (!state.schemas.length) {
       return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">\u6CA1\u6709\u53EF\u663E\u793A\u7684 schema\uFF0C\u6216\u5F53\u524D\u6570\u636E\u5E93\u6682\u4E0D\u652F\u6301\u7ED3\u6784\u6D4F\u89C8\u3002</div>`);
     }
-    const tableQuery = state.tableFilter.trim().toLowerCase();
-    const filtering = Boolean(state.filter) || Boolean(tableQuery);
+    const filtering = Boolean(state.filter);
     const showSchemaRoot = state.schemas.length > 1;
     const rows = [];
     for (const schema of state.schemas) {
@@ -28055,8 +28034,8 @@ ${match.trim().toUpperCase()} `);
       const expanded = showSchemaRoot ? state.schemaExpanded.has(name2) || filtering : true;
       const tables = state.tables.get(name2) || [];
       const loading = state.schemaLoading.has(name2);
-      const visibleTables = tables.filter((table) => matchesFilter(`${table.name} ${table.comment || ""} ${name2}`) && (!tableQuery || String(table.name).toLowerCase().includes(tableQuery)));
-      const count = tableQuery ? `${visibleTables.length}` : tables.length ? `${tables.length}` : "";
+      const visibleTables = tables.filter((table) => matchesFilter(`${table.name} ${table.comment || ""} ${name2}`));
+      const count = filtering ? `${visibleTables.length}` : tables.length ? `${tables.length}` : "";
       if (showSchemaRoot) {
         rows.push(`
         <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name2)}" tabindex="0" role="button">
@@ -28139,7 +28118,7 @@ ${match.trim().toUpperCase()} `);
     <button class="ibtn" type="button" data-action="create-table" title="\u65B0\u5EFA\u8868">${icon("plus")}</button>
     <button class="ibtn" type="button" data-action="er-diagram" title="ER \u56FE">${icon("share")}</button>
     <button class="ibtn" type="button" data-action="create-database" title="\u65B0\u5EFA\u6570\u636E\u5E93">${icon("database")}</button>`;
-    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${renderSchemaFilter()}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
+    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
   }
   function isRedisConnection(conn) {
     return String(conn?.type || "").toLowerCase() === "redis";
@@ -28995,15 +28974,9 @@ ${match.trim().toUpperCase()} `);
     if (!conn || !conn.connected) {
       state.databases = [];
       state.schemas = [];
-      state.tableFilter = "";
-      state.schemaFilterConnectionId = "";
       renderRail();
       updateContext();
       return;
-    }
-    if (state.schemaFilterConnectionId !== conn.id) {
-      state.tableFilter = "";
-      state.schemaFilterConnectionId = conn.id;
     }
     editor?.setDialect(conn.type);
     const [databases, schemas] = await Promise.all([
@@ -29136,7 +29109,6 @@ ${match.trim().toUpperCase()} `);
         return;
       }
       state.schemas = [];
-      state.tableFilter = "";
       completionTableLoad = null;
       state.tables.clear();
       state.columns.clear();
@@ -33175,22 +33147,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         void switchDatabase(event.target.value);
       }
     });
-    dom.railStack.addEventListener("input", (event) => {
-      if (event.target.id !== "schemaFilter") {
-        return;
-      }
-      state.tableFilter = event.target.value;
-      renderRail();
-      if (!state.tableFilter.trim()) {
-        return;
-      }
-      for (const schema of state.schemas) {
-        const name2 = schema.name || schema;
-        if (!state.tables.has(name2) && !state.schemaLoading.has(name2)) {
-          void loadTables(name2).catch((error) => toast(error.message || String(error), "err"));
-        }
-      }
-    });
     dom.railStack.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") {
         return;
@@ -33210,6 +33166,15 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     dom.railFilter.addEventListener("input", debounce(() => {
       state.filter = dom.railFilter.value.trim().toLowerCase();
       renderRail();
+      const conn = activeConnection();
+      if (state.filter && conn?.connected && !isRedisConnection(conn)) {
+        for (const schema of state.schemas) {
+          const name2 = schema.name || schema;
+          if (!state.tables.has(name2) && !state.schemaLoading.has(name2)) {
+            void loadTables(name2).catch((error) => toast(error.message || String(error), "err"));
+          }
+        }
+      }
       void refreshRedisFilter();
     }, 120));
     $("btnRefreshConnections").addEventListener("click", () => {
