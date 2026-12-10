@@ -236,23 +236,26 @@
   flex-wrap: wrap;
 }
 
-/* Toggle switch */
-.mcp-switch {
+/* Toggle switch
+   全局 label 规则会把 label 设为块级，这里提高特异性，保证开关与文字
+   横向排列并垂直居中。 */
+.mcp-panel .mcp-switch {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  margin-bottom: 0;
   cursor: pointer;
   user-select: none;
 }
 
-.mcp-switch input {
+.mcp-panel .mcp-switch input {
   position: absolute;
   opacity: 0;
   width: 0;
   height: 0;
 }
 
-.mcp-switch-track {
+.mcp-panel .mcp-switch-track {
   display: inline-block;
   flex: none;
   position: relative;
@@ -263,7 +266,7 @@
   transition: background 0.15s ease;
 }
 
-.mcp-switch-thumb {
+.mcp-panel .mcp-switch-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
@@ -274,19 +277,20 @@
   transition: transform 0.15s ease;
 }
 
-.mcp-switch input:checked + .mcp-switch-track {
+.mcp-panel .mcp-switch input:checked + .mcp-switch-track {
   background: var(--vscode-charts-green, #89d185);
 }
 
-.mcp-switch input:checked + .mcp-switch-track .mcp-switch-thumb {
+.mcp-panel .mcp-switch input:checked + .mcp-switch-track .mcp-switch-thumb {
   transform: translateX(16px);
 }
 
-.mcp-switch-label {
+.mcp-panel .mcp-switch-label {
   font-size: 13px;
   font-weight: 600;
   text-transform: none;
   letter-spacing: normal;
+  margin-bottom: 0;
 }
 
 /* Confirmation display location (visible when Auto Approve is off).
