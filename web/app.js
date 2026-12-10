@@ -27853,11 +27853,19 @@ ${match.trim().toUpperCase()} `);
     });
   }
   function setRailPaneSizesByHeight(heights) {
-    const total = heights.reduce((sum, value) => sum + value, 0);
-    if (!Number.isFinite(total) || total <= 0) {
+    const panes = [...dom.railStack.querySelectorAll(".rail-pane")];
+    const previousSizes = readRailPaneSizes();
+    const openIndexes = panes.map((pane, index) => pane.classList.contains("is-collapsed") ? -1 : index).filter((index) => index >= 0);
+    const openTotal = openIndexes.reduce((sum, index) => sum + heights[index], 0);
+    if (!Number.isFinite(openTotal) || openTotal <= 0) {
       return;
     }
-    state.railPaneSizes = heights.map((value) => value / total * 100);
+    const collapsedWeight = panes.reduce(
+      (sum, pane, index) => pane.classList.contains("is-collapsed") ? sum + previousSizes[index] : sum,
+      0
+    );
+    const openWeight = Math.max(0, 100 - collapsedWeight);
+    state.railPaneSizes = heights.map((value, index) => openIndexes.includes(index) ? value / openTotal * openWeight : previousSizes[index]);
     applyRailPaneSizes();
   }
   function saveRailPaneSizes() {
@@ -32944,25 +32952,42 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   }
   function wireRailPaneSplitters() {
     const panes = [...dom.railStack.querySelectorAll(".rail-pane")];
-    const allCollapsed = () => panes.some((pane) => pane.classList.contains("is-collapsed"));
+    const resizablePair = (index) => {
+      const openIndexes = panes.map((pane, paneIndex) => pane.classList.contains("is-collapsed") ? -1 : paneIndex).filter((paneIndex) => paneIndex >= 0);
+      if (openIndexes.length < 2) {
+        return null;
+      }
+      let before = [...openIndexes].reverse().find((paneIndex) => paneIndex <= index);
+      let after = openIndexes.find((paneIndex) => paneIndex > index);
+      if (before === void 0) {
+        before = openIndexes[0];
+        after = openIndexes[1];
+      } else if (after === void 0) {
+        before = openIndexes[openIndexes.length - 2];
+        after = openIndexes[openIndexes.length - 1];
+      }
+      return [before, after];
+    };
     dom.railStack.querySelectorAll(".rail-split").forEach((splitter, index) => {
       const before = panes[index];
       const after = panes[index + 1];
       if (!before || !after) {
         return;
       }
-      const resize = (delta, heights) => {
+      const resize = (delta, heights, pair2) => {
+        const [left, right] = pair2;
         const bounded = Math.max(
-          RAIL_PANE_MIN_HEIGHT - heights[index],
-          Math.min(heights[index + 1] - RAIL_PANE_MIN_HEIGHT, delta)
+          RAIL_PANE_MIN_HEIGHT - heights[left],
+          Math.min(heights[right] - RAIL_PANE_MIN_HEIGHT, delta)
         );
         const next = heights.slice();
-        next[index] += bounded;
-        next[index + 1] -= bounded;
+        next[left] += bounded;
+        next[right] -= bounded;
         setRailPaneSizesByHeight(next);
       };
       splitter.addEventListener("pointerdown", (event) => {
-        if (allCollapsed()) {
+        const pair2 = resizablePair(index);
+        if (!pair2) {
           return;
         }
         event.preventDefault();
@@ -32971,7 +32996,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         document.body.classList.add("row-drag");
         const startY = event.clientY;
         const startHeights = panes.map((pane) => pane.getBoundingClientRect().height);
-        const move = (moveEvent) => resize(moveEvent.clientY - startY, startHeights);
+        const move = (moveEvent) => resize(moveEvent.clientY - startY, startHeights, pair2);
         const up = () => {
           splitter.classList.remove("drag");
           document.body.classList.remove("row-drag");
@@ -32994,11 +33019,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           return;
         }
         event.preventDefault();
-        if (allCollapsed()) {
+        const pair2 = resizablePair(index);
+        if (!pair2) {
           return;
         }
         const heights = panes.map((pane) => pane.getBoundingClientRect().height);
-        resize(event.key === "ArrowUp" ? -12 : 12, heights);
+        resize(event.key === "ArrowUp" ? -12 : 12, heights, pair2);
         saveRailPaneSizes();
       });
     });
