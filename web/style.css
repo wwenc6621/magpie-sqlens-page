@@ -328,6 +328,38 @@ svg { display: block; }
 .rail-pane[data-pane="connections"] { flex: 34 1 0; }
 .rail-pane[data-pane="schema"] { flex: 40 1 0; }
 .rail-pane[data-pane="saved"] { flex: 26 1 0; }
+
+/* 三块之间的横向分隔条：拖动调整上下两块高度，双击恢复默认比例。 */
+.rail-split {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 5px;
+  margin: 0 -8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.rail-split:after { content: ""; position: absolute; inset: 0; }
+.rail-split:before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 28px;
+  height: 1px;
+  border-radius: 1px;
+  background: var(--line);
+  transform: translateX(-50%);
+}
+.rail-split:hover:after,
+.rail-split.drag:after,
+.rail-split:focus-visible:after {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.rail-split:hover:before,
+.rail-split.drag:before,
+.rail-split:focus-visible:before { background: var(--accent); }
+.rail-split:focus-visible { outline: none; }
 /* 分区折叠后只保留标题高度，把剩余空间让给另外两块。 */
 .rail-pane.is-collapsed {
   flex: 0 0 auto;
