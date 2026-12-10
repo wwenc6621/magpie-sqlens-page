@@ -27651,7 +27651,6 @@ ${match.trim().toUpperCase()} `);
     // 表与视图分组的折叠状态，键为 schema 与分组类型的组合。
     tableGroupsCollapsed: /* @__PURE__ */ new Set(),
     savedQueries: [],
-    savedGroupCollapsed: /* @__PURE__ */ new Set(),
     savedLoading: false,
     groupCollapsed: /* @__PURE__ */ new Set(),
     knownGroups: /* @__PURE__ */ new Set(),
@@ -27951,16 +27950,9 @@ ${match.trim().toUpperCase()} `);
   }
   function renderSavedQueriesSection() {
     const conn = activeConnection();
-    const groups = conn ? (state.savedQueries || []).filter((group) => group.connectionId === conn.id) : [];
-    const total = groups.reduce((sum, group) => sum + (group.queries?.length || 0), 0);
-    const rows = [];
-    for (const group of groups) {
-      const visibleQueries = (group.queries || []).filter((query) => matchesFilter(`${group.connectionName} ${query.name}`));
-      if (!visibleQueries.length) {
-        continue;
-      }
-      const collapsed = !state.filter && state.savedGroupCollapsed.has(group.connectionId);
-      const queryRows = visibleQueries.map((query) => `
+    const group = conn ? (state.savedQueries || []).find((item) => item.connectionId === conn.id) : null;
+    const queries = (group?.queries || []).filter((query) => matchesFilter(`${group?.connectionName || group?.connectionId || ""} ${query.name}`));
+    const rows = queries.map((query) => `
       <div class="tree-row saved-query-row" data-action="open-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" tabindex="0" role="button" title="${esc(query.name)}">
         ${icon("file")}
         <span class="tree-name">${esc(query.name)}</span>
@@ -27968,23 +27960,13 @@ ${match.trim().toUpperCase()} `);
           <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="\u91CD\u547D\u540D">${icon("edit")}</button>
           <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="\u5220\u9664">${icon("trash")}</button>
         </span>
-      </div>`).join("");
-      rows.push(`
-      <div class="conn-group ${collapsed ? "collapsed" : ""}">
-        <button class="conn-group-head" type="button" data-action="toggle-saved-group" data-connection-id="${esc(group.connectionId)}" aria-expanded="${collapsed ? "false" : "true"}">
-          <span class="conn-group-caret ${collapsed ? "" : "open"}">${icon("chevronRight")}</span>
-          <span class="conn-group-name">${esc(group.connectionName || group.connectionId)}</span>
-          <span class="conn-group-count">${visibleQueries.length}</span>
-        </button>
-        <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${queryRows}</div>
       </div>`);
-    }
-    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : !conn ? `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002</div>` : groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u300C<b>${esc(conn.name)}</b>\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
+    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : !conn ? `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002</div>` : group ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u300C<b>${esc(conn.name)}</b>\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
     return `
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
       <div class="sec-head">
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="saved">
-          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>\u6536\u85CF SQL<span class="sec-count">${total}</span>
+          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>\u6536\u85CF SQL<span class="sec-count">${queries.length}</span>
         </button>
         <div class="sec-actions">
           <button class="ibtn" type="button" data-action="refresh-saved-queries" title="\u5237\u65B0\u6536\u85CF">${icon("refresh")}</button>
@@ -29471,18 +29453,6 @@ ${match.trim().toUpperCase()} `);
     }
     const groupHead = target.closest(".conn-group-head");
     if (groupHead) {
-      if (groupHead.dataset.action === "toggle-saved-group") {
-        const connectionId = groupHead.dataset.connectionId;
-        return {
-          kind: "saved-group",
-          context: { connectionId },
-          entries: [
-            menuEntry("toggle", "\u5C55\u5F00 / \u6536\u8D77"),
-            menuEntry("refresh", "\u5237\u65B0\u6536\u85CF"),
-            menuEntry("save-current", "\u6536\u85CF\u5F53\u524D SQL")
-          ]
-        };
-      }
       return {
         kind: "group",
         context: { group: groupHead.dataset.group || "" },
@@ -29658,7 +29628,7 @@ ${match.trim().toUpperCase()} `);
     const conn = activeConnection();
     const kind = menu?.kind || "";
     if (action === "refresh") {
-      if (kind === "saved-group" || kind === "saved") {
+      if (kind === "saved") {
         await loadSavedQueries();
         toast("\u6536\u85CF\u5DF2\u5237\u65B0", "ok");
         return;
@@ -29686,16 +29656,6 @@ ${match.trim().toUpperCase()} `);
           state.groupCollapsed.delete(group);
         } else {
           state.groupCollapsed.add(group);
-        }
-        renderRail();
-        return;
-      }
-      if (kind === "saved-group") {
-        const connectionId = context.connectionId;
-        if (state.savedGroupCollapsed.has(connectionId)) {
-          state.savedGroupCollapsed.delete(connectionId);
-        } else {
-          state.savedGroupCollapsed.add(connectionId);
         }
         renderRail();
         return;
@@ -31038,7 +30998,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
     });
     state.sectionCollapsed.delete("saved");
-    state.savedGroupCollapsed.delete(conn.id);
     await loadSavedQueries();
   }
   async function cancelQuery() {
@@ -32370,7 +32329,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         });
         closeModal();
         state.sectionCollapsed.delete("saved");
-        state.savedGroupCollapsed.delete(conn.id);
         await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
         toast(`\u5DF2\u6536\u85CF\u300C${data.query?.name || name2}\u300D`, "ok");
       }
@@ -32392,7 +32350,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           toast("\u6536\u85CF\u5DF2\u91CD\u547D\u540D", "ok");
         }
         closeModal();
-        state.savedGroupCollapsed.delete(connectionId);
         await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
       }
     });
@@ -32407,7 +32364,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           method: "DELETE"
         });
         closeModal();
-        state.savedGroupCollapsed.delete(connectionId);
         await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
         toast("\u6536\u85CF\u5DF2\u5220\u9664", "ok");
       }
@@ -32977,16 +32933,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           state.groupCollapsed.delete(group);
         } else {
           state.groupCollapsed.add(group);
-        }
-        renderRail();
-        return;
-      }
-      if (action === "toggle-saved-group") {
-        const connectionId = target.dataset.connectionId;
-        if (state.savedGroupCollapsed.has(connectionId)) {
-          state.savedGroupCollapsed.delete(connectionId);
-        } else {
-          state.savedGroupCollapsed.add(connectionId);
         }
         renderRail();
         return;

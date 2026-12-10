@@ -178,7 +178,6 @@ const state = {
   // 表与视图分组的折叠状态，键为 schema 与分组类型的组合。
   tableGroupsCollapsed: new Set(),
   savedQueries: [],
-  savedGroupCollapsed: new Set(),
   savedLoading: false,
   groupCollapsed: new Set(),
   knownGroups: new Set(),
@@ -558,25 +557,18 @@ function renderConnectionsSection(conn) {
 /**
  * 收藏 SQL 分区。
  *
- * 数据来自与 sqlens-vscode 共用的 saved-queries 目录；按连接分组展示，
+ * 数据来自与 sqlens-vscode 共用的 saved-queries 目录；平铺展示当前打开连接的收藏，
  * 点击查询打开到编辑器，悬停后可重命名或删除。
  */
 function renderSavedQueriesSection() {
   const conn = activeConnection();
-  // 收藏按连接隔离：只展示当前连接下的收藏，避免跨库误用。
-  const groups = conn
-    ? (state.savedQueries || []).filter(group => group.connectionId === conn.id)
-    : [];
-  const total = groups.reduce((sum, group) => sum + (group.queries?.length || 0), 0);
-  const rows = [];
-
-  for (const group of groups) {
-    const visibleQueries = (group.queries || []).filter(query =>
-      matchesFilter(`${group.connectionName} ${query.name}`));
-    if (!visibleQueries.length) { continue; }
-
-    const collapsed = !state.filter && state.savedGroupCollapsed.has(group.connectionId);
-    const queryRows = visibleQueries.map(query => `
+  // 收藏已随连接隔离：只平铺当前打开连接下的收藏，不再重复展示连接分组。
+  const group = conn
+    ? (state.savedQueries || []).find(item => item.connectionId === conn.id)
+    : null;
+  const queries = (group?.queries || []).filter(query =>
+    matchesFilter(`${group?.connectionName || group?.connectionId || ""} ${query.name}`));
+  const rows = queries.map(query => `
       <div class="tree-row saved-query-row" data-action="open-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" tabindex="0" role="button" title="${esc(query.name)}">
         ${icon("file")}
         <span class="tree-name">${esc(query.name)}</span>
@@ -584,24 +576,13 @@ function renderSavedQueriesSection() {
           <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="重命名">${icon("edit")}</button>
           <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="删除">${icon("trash")}</button>
         </span>
-      </div>`).join("");
-
-    rows.push(`
-      <div class="conn-group ${collapsed ? "collapsed" : ""}">
-        <button class="conn-group-head" type="button" data-action="toggle-saved-group" data-connection-id="${esc(group.connectionId)}" aria-expanded="${collapsed ? "false" : "true"}">
-          <span class="conn-group-caret ${collapsed ? "" : "open"}">${icon("chevronRight")}</span>
-          <span class="conn-group-name">${esc(group.connectionName || group.connectionId)}</span>
-          <span class="conn-group-count">${visibleQueries.length}</span>
-        </button>
-        <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${queryRows}</div>
       </div>`);
-  }
 
   const empty = state.savedLoading
     ? `<div class="sec-empty">正在读取收藏…</div>`
     : !conn
       ? `<div class="sec-empty">双击连接后查看该连接的收藏 SQL。</div>`
-      : groups.length
+      : group
         ? `<div class="sec-empty">没有匹配的收藏 SQL</div>`
         : `<div class="sec-empty">「<b>${esc(conn.name)}</b>」还没有收藏的 SQL。保存后写入 <b>~/.config/sqlens/saved-queries</b>，与 VS Code 的 Sqlens 扩展共用。</div>`;
 
@@ -609,7 +590,7 @@ function renderSavedQueriesSection() {
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
       <div class="sec-head">
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="saved">
-          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>收藏 SQL<span class="sec-count">${total}</span>
+          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>收藏 SQL<span class="sec-count">${queries.length}</span>
         </button>
         <div class="sec-actions">
           <button class="ibtn" type="button" data-action="refresh-saved-queries" title="刷新收藏">${icon("refresh")}</button>
@@ -2154,18 +2135,6 @@ function contextMenuEntries(target) {
   // 连接分组标题：分组维护。
   const groupHead = target.closest(".conn-group-head");
   if (groupHead) {
-    if (groupHead.dataset.action === "toggle-saved-group") {
-      const connectionId = groupHead.dataset.connectionId;
-      return {
-        kind: "saved-group",
-        context: { connectionId },
-        entries: [
-          menuEntry("toggle", "展开 / 收起"),
-          menuEntry("refresh", "刷新收藏"),
-          menuEntry("save-current", "收藏当前 SQL"),
-        ],
-      };
-    }
     return {
       kind: "group",
       context: { group: groupHead.dataset.group || "" },
@@ -2365,7 +2334,7 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
   const conn = activeConnection();
   const kind = menu?.kind || "";
   if (action === "refresh") {
-    if (kind === "saved-group" || kind === "saved") {
+    if (kind === "saved") {
       await loadSavedQueries();
       toast("收藏已刷新", "ok");
       return;
@@ -2382,13 +2351,6 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
       const group = context.group;
       if (state.groupCollapsed.has(group)) { state.groupCollapsed.delete(group); }
       else { state.groupCollapsed.add(group); }
-      renderRail();
-      return;
-    }
-    if (kind === "saved-group") {
-      const connectionId = context.connectionId;
-      if (state.savedGroupCollapsed.has(connectionId)) { state.savedGroupCollapsed.delete(connectionId); }
-      else { state.savedGroupCollapsed.add(connectionId); }
       renderRail();
       return;
     }
@@ -3769,7 +3731,6 @@ async function autoSaveQuery(conn, sql) {
     },
   });
   state.sectionCollapsed.delete("saved");
-  state.savedGroupCollapsed.delete(conn.id);
   await loadSavedQueries();
 }
 
@@ -5183,7 +5144,6 @@ function saveCurrentQuery() {
       });
       closeModal();
       state.sectionCollapsed.delete("saved");
-      state.savedGroupCollapsed.delete(conn.id);
       await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
       toast(`已收藏「${data.query?.name || name}」`, "ok");
     },
@@ -5207,7 +5167,6 @@ function renameSavedQuery(connectionId, name) {
         toast("收藏已重命名", "ok");
       }
       closeModal();
-      state.savedGroupCollapsed.delete(connectionId);
       await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
     },
   });
@@ -5224,7 +5183,6 @@ function deleteSavedQuery(connectionId, name) {
         method: "DELETE",
       });
       closeModal();
-      state.savedGroupCollapsed.delete(connectionId);
       await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
       toast("收藏已删除", "ok");
     },
@@ -5864,13 +5822,6 @@ function wireRail() {
       const group = target.dataset.group;
       if (state.groupCollapsed.has(group)) { state.groupCollapsed.delete(group); }
       else { state.groupCollapsed.add(group); }
-      renderRail();
-      return;
-    }
-    if (action === "toggle-saved-group") {
-      const connectionId = target.dataset.connectionId;
-      if (state.savedGroupCollapsed.has(connectionId)) { state.savedGroupCollapsed.delete(connectionId); }
-      else { state.savedGroupCollapsed.add(connectionId); }
       renderRail();
       return;
     }

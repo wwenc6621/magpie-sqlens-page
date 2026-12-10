@@ -649,7 +649,7 @@ svg { display: block; }
 /* 分组行没有操作按钮，悬停时数量应保持可见。 */
 .tree-row.table-group-row:hover .tree-meta { display: inline; }
 .tree-row.column-row .tree-name { font-family: var(--mono); font-size: 10.5px; }
-.tree-row.saved-query-row { padding-left: 17px; }
+.tree-row.saved-query-row { padding-left: 13px; }
 .tree-row.saved-query-row > svg { color: var(--faint); }
 .tree-row > svg { width: 13px; height: 13px; flex: none; color: var(--muted); }
 /* 类型列只作辅助信息，宽度固定上限，把剩余空间留给字段注释。 */
