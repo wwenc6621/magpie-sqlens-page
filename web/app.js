@@ -27921,6 +27921,7 @@ ${match.trim().toUpperCase()} `);
       <div class="conn-group ${collapsed ? "collapsed" : ""}">
         <button class="conn-group-head" type="button" data-action="toggle-group" data-group="${esc(group)}" aria-expanded="${collapsed ? "false" : "true"}">
           <span class="conn-group-caret ${collapsed ? "" : "open"}">${icon("chevronRight")}</span>
+          <span class="conn-group-folder" aria-hidden="true">${icon("folder")}</span>
           <span class="conn-group-name">${esc(group)}</span>
           <span class="conn-group-count">${items.length}</span>
         </button>
@@ -27994,11 +27995,12 @@ ${match.trim().toUpperCase()} `);
       return "";
     }
     return `
-    <div class="db-pick">
+    <div class="db-pick" title="\u5207\u6362\u5F53\u524D\u6570\u636E\u5E93">
       ${icon("database")}
       <select id="dbSelect" aria-label="\u6570\u636E\u5E93">
         ${renderDatabaseOptions(conn)}
       </select>
+      <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
     </div>`;
   }
   function renderDatabaseOptions(conn) {
