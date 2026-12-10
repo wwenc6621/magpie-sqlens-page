@@ -27896,13 +27896,14 @@ ${match.trim().toUpperCase()} `);
     const rows = entries.map(([group, items]) => {
       const collapsed = state.groupCollapsed.has(group);
       const groupRows = items.map((item) => {
+        const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
         const detail = [item.type, item.host, item.port, item.database].filter((value) => value != null && value !== "").join(" \xB7 ");
         const selected = state.selectedConnectionId === item.id;
         return `
         <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` \xB7 ${esc(detail)}` : ""}\uFF08\u53CC\u51FB\u8FDE\u63A5\uFF09">
-          ${connectionTypeIcon(item)}
+          <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
           <span class="row-name">${esc(item.name)}</span>
-          <span class="conn-type">${esc(item.type)}</span>
+          <span class="conn-type-slot">${connectionTypeIcon(item)}</span>
           <span class="row-actions">
             <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="\u7F16\u8F91\u8FDE\u63A5">
               ${icon("edit")}
