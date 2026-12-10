@@ -27,6 +27,11 @@ export class MySQLDriver extends BaseDriver {
   /** Connection thread running the active query, for KILL QUERY cancellation. */
   private activeThreadId?: number;
 
+  /** 当前库名；连接服务据此判断是否需要重新应用用户选择的库。 */
+  get currentDatabase(): string {
+    return this.currentDb;
+  }
+
   async connect(config: ConnectionConfig): Promise<void> {
     const poolConfig: mysql.PoolOptions = {
       host: config.host,
@@ -142,8 +147,21 @@ export class MySQLDriver extends BaseDriver {
     const conn = await this.pool!.getConnection();
 
     try {
-      if (this.currentDb) {
-        await conn.query(`USE ${this.escapeIdentifier(this.currentDb)}`);
+      // 池中连接可能停留在旧库或尚未选库（连接配置里 database 常为空），
+      // 每次执行前校准到驱动记录的库，避免页面已选库却报 "No database selected"。
+      const targetDb = this.currentDb || this._config?.database || '';
+      if (targetDb) {
+        try {
+          await conn.query(`USE ${this.escapeIdentifier(targetDb)}`);
+        } catch (dbError) {
+          // 库被删除或权限变化时清掉失效记录，让后续操作重新选择，
+          // 而不是一直卡在一个必然失败的 USE 上。
+          Logger.getInstance().logInfo(
+            `[mysql] USE ${targetDb} failed: ${dbError instanceof Error ? dbError.message : String(dbError)}`,
+          );
+          if (this.currentDb) { this.currentDb = ''; }
+          throw dbError;
+        }
       }
       this.activeThreadId = (conn as unknown as { threadId?: number }).threadId;
       const [rows, fields] = await conn.query(sql, params);
@@ -397,8 +415,17 @@ export class MySQLDriver extends BaseDriver {
 
   async switchDatabase(database: string): Promise<void> {
     this.ensureConnected();
-    await this.query(`USE ${this.escapeIdentifier(database)}`);
+    // 直接在该连接上执行 USE：走 query() 会先切回旧库，既多一次往返，
+    // 也让 currentDb 的更新滞后于实际连接状态。
+    const conn = await this.pool!.getConnection();
+    try {
+      await conn.query(`USE ${this.escapeIdentifier(database)}`);
+    } finally {
+      conn.release();
+    }
     this.currentDb = database;
+    if (this._config) { this._config.database = database; }
+    Logger.getInstance().logInfo(`[mysql] switched database to ${database}`);
   }
 
   async getServerInfo(): Promise<ServerInfo> {

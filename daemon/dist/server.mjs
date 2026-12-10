@@ -242,6 +242,10 @@ var MySQLDriver = class extends BaseDriver {
   currentDb = "";
   /** Connection thread running the active query, for KILL QUERY cancellation. */
   activeThreadId;
+  /** 当前库名；连接服务据此判断是否需要重新应用用户选择的库。 */
+  get currentDatabase() {
+    return this.currentDb;
+  }
   async connect(config) {
     const poolConfig = {
       host: config.host,
@@ -348,8 +352,19 @@ var MySQLDriver = class extends BaseDriver {
     const start = performance.now();
     const conn = await this.pool.getConnection();
     try {
-      if (this.currentDb) {
-        await conn.query(`USE ${this.escapeIdentifier(this.currentDb)}`);
+      const targetDb = this.currentDb || this._config?.database || "";
+      if (targetDb) {
+        try {
+          await conn.query(`USE ${this.escapeIdentifier(targetDb)}`);
+        } catch (dbError) {
+          Logger.getInstance().logInfo(
+            `[mysql] USE ${targetDb} failed: ${dbError instanceof Error ? dbError.message : String(dbError)}`
+          );
+          if (this.currentDb) {
+            this.currentDb = "";
+          }
+          throw dbError;
+        }
       }
       this.activeThreadId = conn.threadId;
       const [rows, fields] = await conn.query(sql, params);
@@ -584,8 +599,17 @@ var MySQLDriver = class extends BaseDriver {
   }
   async switchDatabase(database) {
     this.ensureConnected();
-    await this.query(`USE ${this.escapeIdentifier(database)}`);
+    const conn = await this.pool.getConnection();
+    try {
+      await conn.query(`USE ${this.escapeIdentifier(database)}`);
+    } finally {
+      conn.release();
+    }
     this.currentDb = database;
+    if (this._config) {
+      this._config.database = database;
+    }
+    Logger.getInstance().logInfo(`[mysql] switched database to ${database}`);
   }
   async getServerInfo() {
     this.ensureConnected();
@@ -5706,6 +5730,10 @@ var ConnectionService = class {
   active = /* @__PURE__ */ new Map();
   tunnels = new SSHTunnelManager();
   activeId;
+  /** 用户在页面里选择的数据库，重连后需要重新应用，避免回落到空库。 */
+  chosenDatabase = /* @__PURE__ */ new Map();
+  /** 进行中的连接请求，避免页面与查询同时重连时创建两个连接池。 */
+  connecting = /* @__PURE__ */ new Map();
   logger = Logger.getInstance();
   /**
    * 把当前设置应用到已打开的驱动。
@@ -5737,7 +5765,10 @@ var ConnectionService = class {
   /** 读取配置文件中的全部连接，并标记连接状态。 */
   list() {
     const configs = loadSharedConnections();
-    return configs.map((config) => this.toPublic(config));
+    return configs.map((config) => {
+      const entry = this.active.get(config.id);
+      return this.toPublic(entry ? { ...config, database: entry.config.database } : config);
+    });
   }
   /** 返回当前活动连接 id。 */
   getActiveId() {
@@ -5751,13 +5782,43 @@ var ConnectionService = class {
     this.activeId = id;
   }
   /**
+   * 激活连接；连接已失效时先自动重连。
+   *
+   * 页面缓存里 connected 可能已经过期（daemon 重启、连接被回收），
+   * 这里以驱动真实状态为准，避免切换连接时报 "Connection is not open"。
+   */
+  async activate(id) {
+    const entry = this.active.get(id);
+    if (!entry || !entry.driver.isConnected) {
+      this.logger.logInfo(`[connections] ${id} is not open, reconnecting on activate`);
+      return this.connect(id);
+    }
+    this.activeId = id;
+    return { connection: this.toPublic(entry.config) };
+  }
+  /**
    * 建立连接。已有连接直接复用，避免重复创建连接池。
    * SSH 隧道在连接前建立，并把驱动指向本地转发端口。
    */
   async connect(id) {
+    const pending = this.connecting.get(id);
+    if (pending) {
+      return pending;
+    }
+    const task = this.openConnection(id);
+    this.connecting.set(id, task);
+    try {
+      return await task;
+    } finally {
+      this.connecting.delete(id);
+    }
+  }
+  /** 实际建立连接；同一连接的并发请求由 connect() 合并。 */
+  async openConnection(id) {
     const existing = this.active.get(id);
     if (existing?.driver.isConnected) {
       this.activeId = id;
+      await this.applyChosenDatabase(existing);
       return { connection: this.toPublic(existing.config) };
     }
     const config = loadSharedConnections().find((item) => item.id === id);
@@ -5793,8 +5854,9 @@ var ConnectionService = class {
     const serverInfo = await driver.getServerInfo().catch(() => void 0);
     this.active.set(id, { config: runtimeConfig, driver, tunnel });
     this.activeId = id;
+    await this.applyChosenDatabase({ config: runtimeConfig, driver, tunnel });
     this.logger.logInfo(`Connected ${config.name} (${config.type})`);
-    return { connection: this.toPublic(config), serverInfo };
+    return { connection: this.toPublic(runtimeConfig), serverInfo };
   }
   /** 断开连接并释放隧道。 */
   async disconnect(id) {
@@ -5825,33 +5887,88 @@ var ConnectionService = class {
     }
     return { id: key, config: entry.config, driver: entry.driver };
   }
+  /**
+   * 获取可执行的驱动；连接已关闭时自动重连并恢复用户选择的库。
+   *
+   * 查询入口必须使用该方法，页面缓存的连接状态过期时也能自动恢复，
+   * 避免用户看到 "Connection is not open" 后还要手动重连。
+   */
+  async ensureDriver(id) {
+    const key = id && id !== "current" ? id : this.activeId;
+    if (!key) {
+      throw new Error("No active connection. Open a connection first.");
+    }
+    let entry = this.active.get(key);
+    if (!entry || !entry.driver.isConnected) {
+      this.logger.logInfo(`[connections] ${key} is not open, reconnecting before use`);
+      await this.connect(key);
+      entry = this.active.get(key);
+    }
+    if (!entry) {
+      throw new Error(`Connection is not open: ${key}`);
+    }
+    await this.applyChosenDatabase(entry);
+    return { id: key, config: entry.config, driver: entry.driver };
+  }
   /** 列出连接上的数据库。 */
   async listDatabases(id) {
-    return this.getDriver(id).driver.getDatabases();
+    const { driver } = await this.ensureDriver(id);
+    return driver.getDatabases();
   }
   /** 切换当前数据库。 */
   async useDatabase(id, database) {
-    const entry = this.getDriver(id);
+    const entry = await this.ensureDriver(id);
     this.activeId = entry.id;
     await entry.driver.switchDatabase(database);
+    this.chosenDatabase.set(entry.id, database);
+    entry.config.database = database;
+    this.logger.logInfo(`[connections] ${entry.id} switched to database ${database}`);
     return { connectionId: entry.id, database };
   }
   /** 列出 schema。 */
   async listSchemas(id, database) {
-    return this.getDriver(id).driver.getSchemas(database);
+    const { driver } = await this.ensureDriver(id);
+    return driver.getSchemas(database);
   }
   /** 列出表。 */
   async listTables(id, schema) {
-    return this.getDriver(id).driver.getTables(schema);
+    const { driver } = await this.ensureDriver(id);
+    return driver.getTables(schema);
   }
   /** 列出列。 */
   async listColumns(id, table, schema) {
-    return this.getDriver(id).driver.getColumns(table, schema);
+    const { driver } = await this.ensureDriver(id);
+    return driver.getColumns(table, schema);
   }
   /** 关闭所有连接，daemon 退出前调用。 */
   async closeAll() {
     for (const id of [...this.active.keys()]) {
       await this.disconnect(id).catch(() => void 0);
+    }
+  }
+  /**
+   * 把 remembered 库重新应用到驱动。
+   *
+   * 驱动没有真正切换过时不重复执行 USE，避免每次查询多一次往返。
+   */
+  async applyChosenDatabase(entry) {
+    const database = this.chosenDatabase.get(entry.config.id);
+    if (!database) {
+      return;
+    }
+    if (entry.driver.driverType === "redis") {
+      return;
+    }
+    const current = entry.driver.currentDatabase;
+    if (current === database) {
+      return;
+    }
+    try {
+      await entry.driver.switchDatabase(database);
+      entry.config.database = database;
+      this.logger.logInfo(`[connections] restored database ${database} for ${entry.config.id}`);
+    } catch (error) {
+      this.logger.logError(`[connections] failed to restore database ${database}`, error);
     }
   }
   /** 把内部配置转换为不含凭据的页面数据结构。 */
@@ -6738,13 +6855,26 @@ var QueryService = class {
   guard = new SecurityGuard();
   logger = Logger.getInstance();
   /**
+   * 解析可执行的驱动。
+   *
+   * 真实服务实现了 ensureDriver，连接失效时会自动重连并恢复用户选择的库；
+   * 单元测试的轻量桩只提供 getDriver，这里做一次兼容回退。
+   */
+  async resolveEntry(connectionId) {
+    const service = this.connections;
+    if (typeof service.ensureDriver === "function") {
+      return service.ensureDriver(connectionId);
+    }
+    return this.connections.getDriver(connectionId);
+  }
+  /**
    * 执行一条语句。
    *
    * guard 存在时按只读/可写策略校验，并对敏感列做掩码；
    * 页面手动执行不传 guard，保持与 VS Code 扩展一致的直接执行体验。
    */
   async run(connectionId, sql, options = {}) {
-    const entry = this.connections.getDriver(connectionId);
+    const entry = await this.resolveEntry(connectionId);
     const trimmed = String(sql ?? "").trim();
     if (!trimmed) {
       throw new Error("SQL is empty");
@@ -6926,7 +7056,7 @@ var QueryService = class {
    * 任一条失败立即中止并抛出原始错误，由页面提示用户。
    */
   async runMultiple(connectionId, sql, options = {}) {
-    const entry = this.connections.getDriver(connectionId);
+    const entry = await this.resolveEntry(connectionId);
     const text = String(sql ?? "").trim();
     if (!text) {
       throw new Error("SQL is empty");
@@ -6966,7 +7096,7 @@ var QueryService = class {
    * SQLite 使用 EXPLAIN QUERY PLAN，供计划面板绘制树形结构。
    */
   async explain(connectionId, sql, options = {}) {
-    const entry = this.connections.getDriver(connectionId);
+    const entry = await this.resolveEntry(connectionId);
     const text = String(sql ?? "").trim();
     if (!text) {
       throw new Error("SQL is empty");
@@ -11577,7 +11707,7 @@ async function handle(req, res) {
       return;
     }
     if (method === "POST" && action === "activate") {
-      connections.setActive(id);
+      await connections.activate(id);
       sendJson(res, 200, { ok: true, activeId: id });
       return;
     }

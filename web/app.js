@@ -28926,6 +28926,27 @@ ${match.trim().toUpperCase()} `);
       toast(error.message || String(error), "err");
     }
   }
+  async function syncSelectedDatabase(conn) {
+    if (!conn || !conn.connected || !state.currentDatabase) {
+      return;
+    }
+    if (/^(sqlite|duckdb|elasticsearch)$/i.test(String(conn.type || ""))) {
+      return;
+    }
+    if (conn.database === state.currentDatabase) {
+      return;
+    }
+    try {
+      await api(`/connections/${encodeURIComponent(conn.id)}/database`, {
+        method: "POST",
+        body: { database: state.currentDatabase }
+      });
+      conn.database = state.currentDatabase;
+      console.info(`[sqlens] synced current database ${state.currentDatabase} for ${conn.name}`);
+    } catch (error) {
+      console.warn(`[sqlens] sync current database failed: ${error.message || error}`);
+    }
+  }
   async function loadDatabaseContext() {
     const conn = activeConnection();
     closeTableMenu();
@@ -28963,6 +28984,7 @@ ${match.trim().toUpperCase()} `);
         state.schemas = [{ name: fallback, isDefault: true }];
       }
     }
+    await syncSelectedDatabase(conn);
     if (isRedisConnection(conn)) {
       resetRedisState();
       await loadRedisGroups().catch((error) => toast(error.message, "err"));
@@ -29059,6 +29081,7 @@ ${match.trim().toUpperCase()} `);
         body: { database }
       });
       state.currentDatabase = database;
+      conn.database = database;
       if (isRedisConnection(conn)) {
         await loadRedisGroups();
         renderRail();
@@ -30742,6 +30765,10 @@ ${match.trim().toUpperCase()} `);
     const text = (line || "Query").replace(/\s+/g, " ");
     return text.length > 28 ? `${text.slice(0, 28)}\u2026` : text;
   }
+  function isRecoverableQueryError(error) {
+    const message = String(error?.message || error || "");
+    return /connection is not open|no active connection|connection not found|no database selected|protocol_connection_lost|econnreset|econnrefused/i.test(message);
+  }
   async function runQuery(sqlOverride, options = {}) {
     if (state.query.running) {
       return;
@@ -30803,15 +30830,29 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     renderConsole();
     const startedAt = Date.now();
     try {
-      const data = await api("/query", {
+      const maxRows = Number(dom.limitSelect.value) || 10;
+      const requestQuery = () => api("/query", {
         method: "POST",
         body: {
           connectionId: conn.id,
           sql: sql2,
-          maxRows: Number(dom.limitSelect.value) || 10
+          maxRows
         },
         signal: state.query.controller.signal
       });
+      let data;
+      try {
+        data = await requestQuery();
+      } catch (error) {
+        if (error?.name === "AbortError" || !isRecoverableQueryError(error)) {
+          throw error;
+        }
+        console.warn("[sqlens] query failed, retrying after reconnect:", error?.message || error);
+        await connectConnection(conn.id, { silent: true });
+        conn = activeConnection() || conn;
+        await syncSelectedDatabase(conn);
+        data = await requestQuery();
+      }
       state.query.result = data.result;
       const result = data.result;
       if (result?.columns?.length && !result.resultSets?.length) {
