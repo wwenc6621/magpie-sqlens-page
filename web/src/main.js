@@ -443,9 +443,21 @@ function applyRailPaneSizes() {
  * 窗口缩放时三块仍按用户设定的比例伸缩。
  */
 function setRailPaneSizesByHeight(heights) {
-  const total = heights.reduce((sum, value) => sum + value, 0);
-  if (!Number.isFinite(total) || total <= 0) { return; }
-  state.railPaneSizes = heights.map(value => (value / total) * 100);
+  const panes = [...dom.railStack.querySelectorAll(".rail-pane")];
+  const previousSizes = readRailPaneSizes();
+  const openIndexes = panes
+    .map((pane, index) => pane.classList.contains("is-collapsed") ? -1 : index)
+    .filter(index => index >= 0);
+  const openTotal = openIndexes.reduce((sum, index) => sum + heights[index], 0);
+  if (!Number.isFinite(openTotal) || openTotal <= 0) { return; }
+  const collapsedWeight = panes.reduce(
+    (sum, pane, index) => pane.classList.contains("is-collapsed") ? sum + previousSizes[index] : sum,
+    0,
+  );
+  const openWeight = Math.max(0, 100 - collapsedWeight);
+  state.railPaneSizes = heights.map((value, index) => (
+    openIndexes.includes(index) ? (value / openTotal) * openWeight : previousSizes[index]
+  ));
   applyRailPaneSizes();
 }
 
@@ -5862,33 +5874,56 @@ function wireSplitters() {
  */
 function wireRailPaneSplitters() {
   const panes = [...dom.railStack.querySelectorAll(".rail-pane")];
-  const allCollapsed = () => panes.some(pane => pane.classList.contains("is-collapsed"));
+  /**
+   * 找到分隔条两侧最近的展开分区。
+   *
+   * 折叠分区保留固定标题高度，不参与剩余空间分配；当某个分隔条直接贴着折叠块时，
+   * 退回到最近的两个展开块，保证折叠一个分区后仍可拖拽调整其余分区。
+   */
+  const resizablePair = index => {
+    const openIndexes = panes
+      .map((pane, paneIndex) => pane.classList.contains("is-collapsed") ? -1 : paneIndex)
+      .filter(paneIndex => paneIndex >= 0);
+    if (openIndexes.length < 2) { return null; }
+    let before = [...openIndexes].reverse().find(paneIndex => paneIndex <= index);
+    let after = openIndexes.find(paneIndex => paneIndex > index);
+    if (before === undefined) {
+      before = openIndexes[0];
+      after = openIndexes[1];
+    } else if (after === undefined) {
+      before = openIndexes[openIndexes.length - 2];
+      after = openIndexes[openIndexes.length - 1];
+    }
+    return [before, after];
+  };
   dom.railStack.querySelectorAll(".rail-split").forEach((splitter, index) => {
     const before = panes[index];
     const after = panes[index + 1];
     if (!before || !after) { return; }
 
     /** 按像素增量调整相邻两块，超出最小高度时截断。 */
-    const resize = (delta, heights) => {
+    const resize = (delta, heights, pair) => {
+      const [left, right] = pair;
       const bounded = Math.max(
-        RAIL_PANE_MIN_HEIGHT - heights[index],
-        Math.min(heights[index + 1] - RAIL_PANE_MIN_HEIGHT, delta),
+        RAIL_PANE_MIN_HEIGHT - heights[left],
+        Math.min(heights[right] - RAIL_PANE_MIN_HEIGHT, delta),
       );
       const next = heights.slice();
-      next[index] += bounded;
-      next[index + 1] -= bounded;
+      next[left] += bounded;
+      next[right] -= bounded;
       setRailPaneSizesByHeight(next);
     };
 
     splitter.addEventListener("pointerdown", event => {
-      if (allCollapsed()) { return; }
+      const pair = resizablePair(index);
+      if (!pair) { return; }
       event.preventDefault();
       splitter.setPointerCapture(event.pointerId);
       splitter.classList.add("drag");
       document.body.classList.add("row-drag");
       const startY = event.clientY;
       const startHeights = panes.map(pane => pane.getBoundingClientRect().height);
-      const move = moveEvent => resize(moveEvent.clientY - startY, startHeights);
+      const move = moveEvent => resize(moveEvent.clientY - startY, startHeights, pair);
       const up = () => {
         splitter.classList.remove("drag");
         document.body.classList.remove("row-drag");
@@ -5913,9 +5948,10 @@ function wireRailPaneSplitters() {
     splitter.addEventListener("keydown", event => {
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") { return; }
       event.preventDefault();
-      if (allCollapsed()) { return; }
+      const pair = resizablePair(index);
+      if (!pair) { return; }
       const heights = panes.map(pane => pane.getBoundingClientRect().height);
-      resize(event.key === "ArrowUp" ? -12 : 12, heights);
+      resize(event.key === "ArrowUp" ? -12 : 12, heights, pair);
       saveRailPaneSizes();
     });
   });
