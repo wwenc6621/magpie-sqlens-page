@@ -483,17 +483,23 @@ svg { display: block; }
 .row-tail { flex: none; color: var(--faint); font: 9.5px/1 var(--mono); }
 .row:hover .row-tail { display: none; }
 
-.conn-dot {
-  width: 8px;
-  height: 8px;
+/* 连接类型图标：未连接使用灰色资源，已连接使用品牌色资源。 */
+.conn-type-icon {
+  width: 14px;
+  height: 14px;
   flex: none;
-  border-radius: 50%;
-  /* 已连接默认显示绿色圆点；连接自定义颜色时以 --c 覆盖。 */
-  background: var(--c, var(--green));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--green)) 16%, transparent);
+  display: block;
+  object-fit: contain;
 }
-/* 未连接统一回落为灰色圆点。 */
-.conn-dot.off { background: var(--faint); box-shadow: none; opacity: .45; }
+.conn-type-icon.tinted {
+  background: var(--icon-color, var(--green));
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
 .type-badge {
   flex: none;
   padding: 0 4px;
