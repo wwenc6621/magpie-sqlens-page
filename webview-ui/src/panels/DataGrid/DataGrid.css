@@ -659,6 +659,9 @@ th,
 .column-menu-wrap { position: static; }
 /* 列管理按钮在中文下只有一个字，使用固定的小尺寸，避免被全局按钮内边距撑成大块。 */
 .datagrid-pagination .pagination-right .column-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
   width: auto;
   min-width: 34px;
@@ -667,6 +670,7 @@ th,
   padding: 0 7px;
   font-size: 11px;
   line-height: 1;
+  text-align: center;
   border-radius: 3px;
 }
 .column-menu-popover {
@@ -707,11 +711,17 @@ th,
 }
 .column-menu-item:hover { background: var(--vscode-list-hoverBackground); }
 .column-menu-item.hidden { color: var(--vscode-descriptionForeground); }
-.column-menu-item label {
+.column-menu-popover .column-menu-item label {
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
+  margin-bottom: 0;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
 }
 .column-menu-item label span {
   min-width: 0;
@@ -737,13 +747,26 @@ th,
   border-top: 1px solid var(--vscode-widget-border, rgba(255,255,255,0.08));
   border-bottom: none;
 }
-.column-menu-save {
+.column-menu-popover .column-menu-save {
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
+  margin-bottom: 0;
   color: var(--vscode-descriptionForeground);
   font-size: 11px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.column-menu-popover input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  accent-color: var(--vscode-checkbox-background, var(--vscode-focusBorder));
 }
 .page-info { font-size: 11px; color: var(--vscode-descriptionForeground); min-width: 80px; text-align: center; }
 .page-count-link { border: none; background: transparent; color: var(--vscode-textLink-foreground); cursor: pointer; padding: 0 1px; font: inherit; text-decoration: underline dotted; }
