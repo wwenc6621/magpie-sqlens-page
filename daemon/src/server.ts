@@ -530,7 +530,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       return;
     }
     if (method === 'POST' && action === 'activate') {
-      connections.setActive(id);
+      // 页面缓存的连接状态可能已过期，activate 内部会按驱动真实状态决定是否重连。
+      await connections.activate(id);
       sendJson(res, 200, { ok: true, activeId: id });
       return;
     }

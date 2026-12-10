@@ -1587,6 +1587,31 @@ async function selectConnection(id) {
   }
 }
 
+/**
+ * 把页面选中的数据库同步给 daemon 驱动。
+ *
+ * 页面连接后会自动选中一个库（沿用上次选择或取第一个），但 daemon 侧
+ * 驱动仍停留在连接配置里的默认库（常为空）。不同步时执行 SQL 会报
+ * "No database selected"，因此这里按需补一次切换请求。
+ */
+async function syncSelectedDatabase(conn) {
+  if (!conn || !conn.connected || !state.currentDatabase) { return; }
+  // 文件型连接与 Elasticsearch 没有 USE 语义，跳过。
+  if (/^(sqlite|duckdb|elasticsearch)$/i.test(String(conn.type || ""))) { return; }
+  if (conn.database === state.currentDatabase) { return; }
+  try {
+    await api(`/connections/${encodeURIComponent(conn.id)}/database`, {
+      method: "POST",
+      body: { database: state.currentDatabase },
+    });
+    conn.database = state.currentDatabase;
+    console.info(`[sqlens] synced current database ${state.currentDatabase} for ${conn.name}`);
+  } catch (error) {
+    // 同步失败不阻断结构浏览；真正的错误会在执行 SQL 时暴露出来。
+    console.warn(`[sqlens] sync current database failed: ${error.message || error}`);
+  }
+}
+
 /** 加载数据库列表与 schema。 */
 async function loadDatabaseContext() {
   const conn = activeConnection();
@@ -1634,6 +1659,9 @@ async function loadDatabaseContext() {
     const fallback = state.currentDatabase || conn.database || "";
     if (fallback) { state.schemas = [{ name: fallback, isDefault: true }]; }
   }
+
+  // 页面自动选中的库必须写回驱动，否则界面显示已选库、执行时却报未选择库。
+  await syncSelectedDatabase(conn);
 
   // Redis 左栏按键分组浏览，不加载表结构。
   if (isRedisConnection(conn)) {
@@ -1744,6 +1772,8 @@ async function switchDatabase(database) {
       body: { database },
     });
     state.currentDatabase = database;
+    // 同步缓存，后续 syncSelectedDatabase 不必重复发送同一个库。
+    conn.database = database;
     // Redis 的库切换只改变键空间，schema 与表树不参与，直接重载键分组。
     if (isRedisConnection(conn)) {
       await loadRedisGroups();
@@ -3414,6 +3444,17 @@ function queryTabTitle(sql) {
 }
 
 /**
+ * 判断查询错误是否可以靠“重连 + 重新选库”自动恢复。
+ *
+ * 只覆盖连接失效与未选库两类确定性错误；语法错误、权限错误不重试，
+ * 避免把同一条错误执行两次。
+ */
+function isRecoverableQueryError(error) {
+  const message = String(error?.message || error || "");
+  return /connection is not open|no active connection|connection not found|no database selected|protocol_connection_lost|econnreset|econnrefused/i.test(message);
+}
+
+/**
  * 运行编辑器或指定 SQL。
  *
  * options.keepEditor 为 true 时不把临时语句写回编辑器，供预览、执行计划和
@@ -3471,15 +3512,30 @@ async function runQuery(sqlOverride, options = {}) {
   const startedAt = Date.now();
 
   try {
-    const data = await api("/query", {
+    const maxRows = Number(dom.limitSelect.value) || 10;
+    // 使用闭包发请求，重连后连接 id 与当前库可能变化，重试时自动取最新值。
+    const requestQuery = () => api("/query", {
       method: "POST",
       body: {
         connectionId: conn.id,
         sql,
-        maxRows: Number(dom.limitSelect.value) || 10,
+        maxRows,
       },
       signal: state.query.controller.signal,
     });
+    let data;
+    try {
+      data = await requestQuery();
+    } catch (error) {
+      // 连接被 daemon 回收或驱动未选库时自动恢复一次：重连、重新同步库再重试，
+      // 避免用户看到“连接未 open / No database selected”后还要手动操作。
+      if (error?.name === "AbortError" || !isRecoverableQueryError(error)) { throw error; }
+      console.warn("[sqlens] query failed, retrying after reconnect:", error?.message || error);
+      await connectConnection(conn.id, { silent: true });
+      conn = activeConnection() || conn;
+      await syncSelectedDatabase(conn);
+      data = await requestQuery();
+    }
     state.query.result = data.result;
     const result = data.result;
     // 单结果集查询交给 React 数据网格；写语句与失败交给执行结果页签。

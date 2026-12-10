@@ -1,4 +1,4 @@
-import type { ColumnHeader, ColumnInfo, QueryResult } from '../core/types';
+import type { ColumnHeader, ColumnInfo, ConnectionConfig, QueryResult } from '../core/types';
 import type { DatabaseDriver } from '../core/drivers/DatabaseDriver';
 import { SecurityGuard } from '../core/mcp/SecurityGuard';
 import { Logger } from '../core/utils/Logger';
@@ -203,13 +203,31 @@ export class QueryService {
   constructor(private connections: ConnectionService) {}
 
   /**
+   * 解析可执行的驱动。
+   *
+   * 真实服务实现了 ensureDriver，连接失效时会自动重连并恢复用户选择的库；
+   * 单元测试的轻量桩只提供 getDriver，这里做一次兼容回退。
+   */
+  private async resolveEntry(
+    connectionId?: string,
+  ): Promise<{ id: string; config: ConnectionConfig; driver: DatabaseDriver }> {
+    const service = this.connections as ConnectionService & {
+      ensureDriver?: (id?: string) => Promise<{ id: string; config: ConnectionConfig; driver: DatabaseDriver }>;
+    };
+    if (typeof service.ensureDriver === 'function') {
+      return service.ensureDriver(connectionId);
+    }
+    return this.connections.getDriver(connectionId);
+  }
+
+  /**
    * 执行一条语句。
    *
    * guard 存在时按只读/可写策略校验，并对敏感列做掩码；
    * 页面手动执行不传 guard，保持与 VS Code 扩展一致的直接执行体验。
    */
   async run(connectionId: string | undefined, sql: string, options: QueryOptions = {}): Promise<QueryResult> {
-    const entry = this.connections.getDriver(connectionId);
+    const entry = await this.resolveEntry(connectionId);
     const trimmed = String(sql ?? '').trim();
     if (!trimmed) {
       throw new Error('SQL is empty');
@@ -424,7 +442,7 @@ export class QueryService {
    * 任一条失败立即中止并抛出原始错误，由页面提示用户。
    */
   async runMultiple(connectionId: string | undefined, sql: string, options: QueryOptions = {}): Promise<QueryResult[]> {
-    const entry = this.connections.getDriver(connectionId);
+    const entry = await this.resolveEntry(connectionId);
     const text = String(sql ?? '').trim();
     if (!text) {
       throw new Error('SQL is empty');
@@ -475,7 +493,7 @@ export class QueryService {
     sql: string,
     options: QueryOptions = {},
   ): Promise<ExplainResult> {
-    const entry = this.connections.getDriver(connectionId);
+    const entry = await this.resolveEntry(connectionId);
     const text = String(sql ?? '').trim();
     if (!text) {
       throw new Error('SQL is empty');
@@ -566,6 +584,7 @@ export class QueryService {
 
   /** 取消指定连接上正在执行的语句。 */
   async cancel(connectionId?: string): Promise<void> {
+    // 连接已关闭时没有可取消的语句，保持原驱动查找语义即可。
     const entry = this.connections.getDriver(connectionId);
     await entry.driver.cancelQuery();
   }
