@@ -27571,6 +27571,40 @@ ${match.trim().toUpperCase()} `);
     key: '<circle cx="6.4" cy="13.6" r="3.1"/><path d="M8.6 11.4L16 4M12.8 7.2l2.2 2.2M14.9 5.1l2.2 2.2"/>',
     share: '<circle cx="15" cy="4.5" r="2.2"/><circle cx="5" cy="10" r="2.2"/><circle cx="15" cy="15.5" r="2.2"/><path d="M7 9.1l6-3.4M7 10.9l6 3.4"/>'
   };
+  var CONNECTION_ICON_TYPES = /* @__PURE__ */ new Set([
+    "mysql",
+    "mariadb",
+    "postgresql",
+    "sqlite",
+    "redis",
+    "clickhouse",
+    "elasticsearch",
+    "mongodb",
+    "mssql"
+  ]);
+  function normalizeConnectionIconType(type) {
+    const value = String(type || "").trim().toLowerCase();
+    return {
+      postgres: "postgresql",
+      sqlserver: "mssql",
+      es: "elasticsearch"
+    }[value] || value;
+  }
+  function connectionTypeIcon(item) {
+    const type = normalizeConnectionIconType(item.type);
+    const mediaBase = typeof window !== "undefined" && window.__MEDIA_BASE__ || "assets/icons";
+    const connected = Boolean(item.connected);
+    const customColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
+    if (!CONNECTION_ICON_TYPES.has(type)) {
+      return `<img class="conn-type-icon ${connected ? "" : "off"}" src="${esc(`${mediaBase}/database.svg`)}" alt="" aria-hidden="true">`;
+    }
+    if (connected && customColor) {
+      const maskUrl = esc(`${mediaBase}/db-${type}-grey.svg`);
+      return `<span class="conn-type-icon tinted" style="--icon-color:${customColor};-webkit-mask-image:url('${maskUrl}');mask-image:url('${maskUrl}')" aria-hidden="true"></span>`;
+    }
+    const suffix = connected ? "" : "-grey";
+    return `<img class="conn-type-icon ${connected ? "" : "off"}" src="${esc(`${mediaBase}/db-${type}${suffix}.svg`)}" alt="" aria-hidden="true">`;
+  }
   function icon(name2, filled = false) {
     const attrs = filled ? 'fill="currentColor" stroke="none"' : 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
     return `<svg viewBox="0 0 20 20" aria-hidden="true" ${attrs}>${PATHS[name2] || ""}</svg>`;
@@ -27860,12 +27894,11 @@ ${match.trim().toUpperCase()} `);
     const rows = entries.map(([group, items]) => {
       const collapsed = state.groupCollapsed.has(group);
       const groupRows = items.map((item) => {
-        const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
         const detail = [item.type, item.host, item.port, item.database].filter((value) => value != null && value !== "").join(" \xB7 ");
         const selected = state.selectedConnectionId === item.id;
         return `
         <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` \xB7 ${esc(detail)}` : ""}\uFF08\u53CC\u51FB\u8FDE\u63A5\uFF09">
-          <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
+          ${connectionTypeIcon(item)}
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type">${esc(item.type)}</span>
           <span class="row-actions">

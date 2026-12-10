@@ -72,6 +72,50 @@ const PATHS = {
   share: '<circle cx="15" cy="4.5" r="2.2"/><circle cx="5" cy="10" r="2.2"/><circle cx="15" cy="15.5" r="2.2"/><path d="M7 9.1l6-3.4M7 10.9l6 3.4"/>',
 };
 
+// 左栏连接行可用的数据库类型图标；与服务端 DatabaseType 保持一致。
+const CONNECTION_ICON_TYPES = new Set([
+  "mysql", "mariadb", "postgresql", "sqlite", "redis",
+  "clickhouse", "elasticsearch", "mongodb", "mssql",
+]);
+
+/**
+ * 归一化连接类型。
+ *
+ * 导入或手工填写时可能出现 postgres、sqlserver、es 等别名，
+ * 统一映射到图标文件名使用的标准类型。
+ */
+function normalizeConnectionIconType(type) {
+  const value = String(type || "").trim().toLowerCase();
+  return ({
+    postgres: "postgresql",
+    sqlserver: "mssql",
+    es: "elasticsearch",
+  })[value] || value;
+}
+
+/**
+ * 生成连接类型图标。
+ *
+ * 未连接使用灰色图标，已连接使用品牌彩色图标；连接配置了自定义颜色时，
+ * 用灰色图标作为遮罩填充自定义色，保留原有颜色标识能力。
+ */
+function connectionTypeIcon(item) {
+  const type = normalizeConnectionIconType(item.type);
+  const mediaBase = (typeof window !== "undefined" && window.__MEDIA_BASE__) || "assets/icons";
+  const connected = Boolean(item.connected);
+  const customColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
+  if (!CONNECTION_ICON_TYPES.has(type)) {
+    // 未知类型回退到通用数据库图标，避免行内出现空白占位。
+    return `<img class="conn-type-icon ${connected ? "" : "off"}" src="${esc(`${mediaBase}/database.svg`)}" alt="" aria-hidden="true">`;
+  }
+  if (connected && customColor) {
+    const maskUrl = esc(`${mediaBase}/db-${type}-grey.svg`);
+    return `<span class="conn-type-icon tinted" style="--icon-color:${customColor};-webkit-mask-image:url('${maskUrl}');mask-image:url('${maskUrl}')" aria-hidden="true"></span>`;
+  }
+  const suffix = connected ? "" : "-grey";
+  return `<img class="conn-type-icon ${connected ? "" : "off"}" src="${esc(`${mediaBase}/db-${type}${suffix}.svg`)}" alt="" aria-hidden="true">`;
+}
+
 /** 生成内联图标；filled 为 true 时使用填充。 */
 function icon(name, filled = false) {
   const attrs = filled
@@ -447,13 +491,12 @@ function renderConnectionsSection(conn) {
   const rows = entries.map(([group, items]) => {
     const collapsed = state.groupCollapsed.has(group);
     const groupRows = items.map(item => {
-      const dotColor = item.color && /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "";
       const detail = [item.type, item.host, item.port, item.database].filter(value => value != null && value !== "").join(" · ");
       // 单击选中与当前活动连接分开标记：on 表示已激活，sel 表示刚被单击选中。
       const selected = state.selectedConnectionId === item.id;
       return `
         <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` · ${esc(detail)}` : ""}（双击连接）">
-          <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
+          ${connectionTypeIcon(item)}
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type">${esc(item.type)}</span>
           <span class="row-actions">
