@@ -2696,21 +2696,18 @@ function openExportTable(schema, table) {
       const rows = data.rows || [];
       let content = "";
       let extension = format;
-      let mime = "text/csv";
       if (format === "json") {
         content = serializeExportJson(columns, rows);
-        mime = "application/json";
       } else if (format === "sql") {
         content = serializeExportSql(schema, table, columns, rows);
-        mime = "text/plain";
       } else {
         content = serializeExportCsv(columns, rows);
       }
       const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
       const base = String(table || "table").replace(/[^\w.-]/g, "_");
-      downloadText(`${base}-${stamp}.${extension}`, content, mime);
+      const file = await saveExportFile(`${base}-${stamp}.${extension}`, content);
       closeModal();
-      toast(`已导出 ${rows.length} 行`, "ok");
+      toast(`已导出 ${rows.length} 行到 ${file.path || file.filename}`, "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
       busy = false;
@@ -5677,6 +5674,20 @@ function downloadText(filename, content, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * 把导出文本交给 daemon 写入下载目录。
+ *
+ * 宿主页面运行在受限 iframe 中，浏览器的 `<a download>` 可能被静默丢弃，
+ * 页面无法确认文件是否生成；只有 daemon 返回真实路径后才能提示导出成功。
+ */
+async function saveExportFile(filename, content) {
+  const response = await api("/export/results", {
+    method: "POST",
+    body: { filename, text: content },
+  });
+  return response?.export || {};
+}
+
 /** 复制当前筛选结果为指定格式。 */
 async function copyResult(format) {
   const text = serializeResult(format);
@@ -5699,7 +5710,7 @@ async function copyResult(format) {
 }
 
 /** 导出当前筛选结果为文件。 */
-function exportResult(format) {
+async function exportResult(format) {
   const text = serializeResult(format);
   if (!text) { toast("没有可导出的结果", "err"); return; }
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
@@ -5710,8 +5721,12 @@ function exportResult(format) {
     xml: [`sqlens-${stamp}.xml`, "application/xml"],
     sql: [`sqlens-${stamp}.sql`, "text/plain"],
   }[format] || [`sqlens-${stamp}.csv`, "text/csv"];
-  downloadText(spec[0], text, spec[1]);
-  toast(`已导出 ${spec[0]}`, "ok");
+  try {
+    const file = await saveExportFile(spec[0], text);
+    toast(`已导出 ${file.filename || spec[0]} 到 ${file.directory || "下载目录"}`, "ok");
+  } catch (error) {
+    toast(error.message || String(error), "err");
+  }
 }
 
 /* ── 拖拽布局 ─────────────────────────────────────────────── */
