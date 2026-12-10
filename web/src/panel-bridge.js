@@ -1114,75 +1114,18 @@ async function writeClipboard(text, label) {
   }
 }
 
-/** 触发浏览器下载。 */
-function downloadText(filename, text, mime) {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 /** 以 data URL 触发浏览器下载，供图表与 ER 图导出 PNG 使用。 */
 function downloadBase64(filename, dataUrl) {
   if (!dataUrl) { return; }
   const link = document.createElement("a");
   link.href = dataUrl;
   link.download = filename || "diagram.png";
+  // WebKit 只处理已挂载到文档中的链接，游离节点上的 click 会被忽略。
+  link.style.display = "none";
+  document.body.appendChild(link);
   link.click();
+  link.remove();
   console.info("[panel-bridge] download image", link.download);
-}
-
-/** 把结果行转换为 CSV / TSV 文本。 */
-function delimited(columns, rows, format, includeHeader) {
-  const delimiter = format === "tsv" ? "\t" : ",";
-  const escape = value => {
-    const text = value === null || value === undefined
-      ? ""
-      : typeof value === "object" ? JSON.stringify(value) : String(value);
-    return text.includes(delimiter) || /["\r\n]/.test(text)
-      ? `"${text.replace(/"/g, '""')}"`
-      : text;
-  };
-  const lines = includeHeader ? [columns.map(escape).join(delimiter)] : [];
-  for (const row of rows) {
-    lines.push(columns.map((_, index) => escape(row[index])).join(delimiter));
-  }
-  return lines.join(delimiter === "\t" ? "\n" : "\r\n");
-}
-
-/** 生成导出文件内容。 */
-function exportPayload(format, columns, rows, tableName) {
-  const base = tableName || "query-result";
-  if (format === "json") {
-    const records = rows.map(row => {
-      const record = {};
-      columns.forEach((name, index) => { record[name] = row[index] ?? null; });
-      return record;
-    });
-    return { filename: `${base}.json`, text: JSON.stringify(records, null, 2), mime: "application/json" };
-  }
-  if (format === "sql") {
-    const target = tableName || "table_name";
-    const literal = value => {
-      if (value === null || value === undefined) { return "NULL"; }
-      if (typeof value === "number") { return String(value); }
-      if (typeof value === "boolean") { return value ? "TRUE" : "FALSE"; }
-      if (typeof value === "object") { return `'${JSON.stringify(value).replace(/'/g, "''")}'`; }
-      return `'${String(value).replace(/'/g, "''")}'`;
-    };
-    const text = rows.map(row =>
-      `INSERT INTO ${target} (${columns.join(", ")}) VALUES (${row.map(literal).join(", ")});`,
-    ).join("\n");
-    return { filename: `${base}.sql`, text, mime: "text/plain" };
-  }
-  return {
-    filename: `${base}.${format}`,
-    text: delimited(columns, rows, format === "tsv" ? "tsv" : "csv", true),
-    mime: format === "tsv" ? "text/tab-separated-values" : "text/csv",
-  };
 }
 
 /** 读取结果行；React 导出时直接携带当前结果。 */
@@ -1388,14 +1331,36 @@ async function copyTableData(message) {
   }
 }
 
-/** 导出当前结果；浏览器侧生成文件，不经过服务端保存对话框。 */
+/** 导出当前结果；由 daemon 写入本机下载目录并返回真实路径。 */
 async function exportResults(message) {
   const instanceId = message.instanceId;
   const context = contextOf(instanceId);
   const { columns, rows } = rowsForExport(message, context);
-  const payload = exportPayload(message.data?.format || "csv", columns, rows, context.tableName);
-  downloadText(payload.filename, payload.text, payload.mime);
-  emit({ type: "copyResult", instanceId, success: true, message: `Exported ${payload.filename}` });
+  const format = message.data?.format || "csv";
+  try {
+    const response = await api("/export/results", {
+      method: "POST",
+      body: {
+        format,
+        columns,
+        rows,
+        tableName: context.tableName || message.data?.tableName || undefined,
+      },
+    });
+    const file = response?.export || {};
+    console.info("[panel-bridge] query result exported", file.path, file.bytes);
+    emit({
+      type: "copyResult",
+      instanceId,
+      success: true,
+      message: locale() === "zh"
+        ? `已导出 ${file.filename || "查询结果"} 到 ${file.directory || "下载目录"}`
+        : `Exported ${file.filename || "query result"} to ${file.directory || "Downloads"}`,
+    });
+  } catch (error) {
+    console.error("[panel-bridge] query result export failed", errorText(error));
+    emit({ type: "copyResult", instanceId, success: false, message: errorText(error) });
+  }
 }
 
 /** 处理 React 发来的消息。 */

@@ -1,0 +1,184 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, extname, join } from 'node:path';
+import { Logger } from '../core/utils/Logger';
+
+export interface ExportRequest {
+  format?: unknown;
+  columns?: unknown;
+  rows?: unknown;
+  tableName?: unknown;
+  text?: unknown;
+  filename?: unknown;
+}
+
+export interface ExportFile {
+  filename: string;
+  path: string;
+  directory: string;
+  bytes: number;
+  rowCount: number;
+}
+
+type ExportFormat = 'csv' | 'tsv' | 'json' | 'sql';
+
+/** 允许写入下载目录的导出扩展名。 */
+const ALLOWED_EXTENSIONS = new Set(['.csv', '.tsv', '.json', '.xml', '.sql', '.txt']);
+
+/** 把单元格值转换为导出文本，对象按 JSON 序列化。 */
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) { return ''; }
+  if (typeof value === 'object') {
+    const text = JSON.stringify(value);
+    return text === undefined ? String(value) : text;
+  }
+  return String(value);
+}
+
+/** 生成 CSV 或 TSV 文本，按分隔符与换行规则转义。 */
+function renderDelimited(columns: string[], rows: unknown[][], format: ExportFormat): string {
+  const delimiter = format === 'tsv' ? '\t' : ',';
+  const escape = (value: unknown): string => {
+    const text = cellText(value);
+    return text.includes(delimiter) || /["\r\n]/.test(text)
+      ? `"${text.replace(/"/g, '""')}"`
+      : text;
+  };
+  const lines = [columns.map(escape).join(delimiter)];
+  for (const row of rows) {
+    lines.push(columns.map((_, index) => escape(row[index])).join(delimiter));
+  }
+  return lines.join(delimiter === '\t' ? '\n' : '\r\n');
+}
+
+/** 生成 JSON 记录数组，列名作为对象键。 */
+function renderJson(columns: string[], rows: unknown[][]): string {
+  const records = rows.map(row => {
+    const record: Record<string, unknown> = {};
+    columns.forEach((name, index) => { record[name] = row[index] ?? null; });
+    return record;
+  });
+  return JSON.stringify(records, null, 2);
+}
+
+/** 把值转换为 SQL 字面量，字符串统一转义单引号。 */
+function sqlLiteral(value: unknown): string {
+  if (value === null || value === undefined) { return 'NULL'; }
+  if (typeof value === 'number') { return String(value); }
+  if (typeof value === 'boolean') { return value ? 'TRUE' : 'FALSE'; }
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return `'${text.replace(/'/g, "''")}'`;
+}
+
+/** 生成逐行 INSERT 语句。 */
+function renderSql(columns: string[], rows: unknown[][], tableName: string): string {
+  return rows
+    .map(row => `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${row.map(sqlLiteral).join(', ')});`)
+    .join('\n');
+}
+
+/** 规范化导出格式，未知格式回退为 CSV。 */
+function normalizeFormat(value: unknown): ExportFormat {
+  const text = String(value ?? '').toLowerCase();
+  return text === 'tsv' || text === 'json' || text === 'sql' ? text : 'csv';
+}
+
+/** 生成不含路径分隔符的导出文件名前缀。 */
+function fileBase(tableName: unknown): string {
+  const raw = String(tableName ?? '').trim() || 'query-result';
+  const cleaned = raw
+    .replace(/[^\p{L}\p{N}._-]+/gu, '_')
+    .replace(/^[._]+/, '')
+    .slice(0, 80);
+  return cleaned || 'query-result';
+}
+
+/**
+ * 规范化页面提供的导出文件名。
+ *
+ * 旧外壳会先在页面侧完成 CSV、TSV、XML 等格式的序列化，只把文本交给
+ * daemon 写盘；这里去掉路径分隔符并限制扩展名，避免写出下载目录。
+ */
+function safeFilename(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  const name = basename(raw)
+    .replace(/[^\p{L}\p{N}._ ()-]+/gu, '_')
+    .replace(/^[._]+/, '')
+    .slice(0, 120);
+  const candidate = name || 'query-result.txt';
+  return ALLOWED_EXTENSIONS.has(extname(candidate).toLowerCase())
+    ? candidate
+    : `${candidate}.txt`;
+}
+
+/** 在目标目录内生成不覆盖已有文件的路径，并以独占方式写入。 */
+function writeUnique(directory: string, filename: string, text: string): { filename: string; path: string } {
+  const extension = extname(filename);
+  const stem = basename(filename, extension);
+  for (let index = 0; index < 1000; index += 1) {
+    const candidate = index === 0 ? filename : `${stem} (${index})${extension}`;
+    const target = join(directory, candidate);
+    try {
+      writeFileSync(target, text, { encoding: 'utf8', flag: 'wx' });
+      return { filename: candidate, path: target };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
+    }
+  }
+  throw new Error('无法生成唯一的导出文件名');
+}
+
+/**
+ * 查询结果导出服务。
+ *
+ * 宿主页面运行在受限 iframe 中，浏览器侧的 `<a download>` 可能被静默丢弃，
+ * 页面无法判断文件是否真正生成。这里由本机 daemon 直接写入下载目录，再把
+ * 真实路径返回页面，确保“导出成功”与磁盘文件一致。
+ */
+export class ExportResultsService {
+  private readonly logger = Logger.getInstance();
+
+  /**
+   * 把查询结果写入本机下载目录。
+   *
+   * @param input 页面传来的格式、列名、行数据与表名
+   * @param directory 目标目录，测试可显式传入；默认使用系统下载目录
+   */
+  save(input: ExportRequest, directory?: string): ExportFile {
+    const targetDir = directory || process.env.SQLENS_EXPORT_DIR || join(homedir(), 'Downloads');
+    mkdirSync(targetDir, { recursive: true });
+
+    const providedText = typeof input.text === 'string' ? input.text : null;
+    if (providedText !== null) {
+      const targetName = safeFilename(input.filename);
+      const { filename, path } = writeUnique(targetDir, targetName, providedText);
+      const bytes = Buffer.byteLength(providedText, 'utf8');
+      this.logger.logInfo(`导出结果文本：${path}（${bytes} 字节）`);
+      return { filename, path, directory: targetDir, bytes, rowCount: 0 };
+    }
+
+    const columns = Array.isArray(input.columns)
+      ? input.columns.map(column => String(column ?? '')).filter(Boolean)
+      : [];
+    const rows = Array.isArray(input.rows)
+      ? input.rows.filter((row): row is unknown[] => Array.isArray(row))
+      : [];
+    const format = normalizeFormat(input.format);
+    const tableName = String(input.tableName ?? '').trim() || 'query-result';
+    const base = fileBase(tableName);
+
+    let text = '';
+    if (format === 'json') {
+      text = renderJson(columns, rows);
+    } else if (format === 'sql') {
+      text = renderSql(columns, rows, tableName);
+    } else {
+      text = renderDelimited(columns, rows, format);
+    }
+
+    const { filename, path } = writeUnique(targetDir, `${base}.${format}`, text);
+    const bytes = Buffer.byteLength(text, 'utf8');
+    this.logger.logInfo(`导出查询结果：${path}（${rows.length} 行，${bytes} 字节）`);
+    return { filename, path, directory: targetDir, bytes, rowCount: rows.length };
+  }
+}

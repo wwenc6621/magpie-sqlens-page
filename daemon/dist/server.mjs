@@ -10610,10 +10610,134 @@ var ERDiagramService = class {
   }
 };
 
+// daemon/src/services/exportResults.ts
+import { mkdirSync as mkdirSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { homedir as homedir7 } from "node:os";
+import { basename as basename2, extname, join as join7 } from "node:path";
+var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set([".csv", ".tsv", ".json", ".xml", ".sql", ".txt"]);
+function cellText(value) {
+  if (value === null || value === void 0) {
+    return "";
+  }
+  if (typeof value === "object") {
+    const text = JSON.stringify(value);
+    return text === void 0 ? String(value) : text;
+  }
+  return String(value);
+}
+function renderDelimited(columns, rows, format) {
+  const delimiter = format === "tsv" ? "	" : ",";
+  const escape = (value) => {
+    const text = cellText(value);
+    return text.includes(delimiter) || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const lines = [columns.map(escape).join(delimiter)];
+  for (const row of rows) {
+    lines.push(columns.map((_, index) => escape(row[index])).join(delimiter));
+  }
+  return lines.join(delimiter === "	" ? "\n" : "\r\n");
+}
+function renderJson(columns, rows) {
+  const records = rows.map((row) => {
+    const record = {};
+    columns.forEach((name, index) => {
+      record[name] = row[index] ?? null;
+    });
+    return record;
+  });
+  return JSON.stringify(records, null, 2);
+}
+function sqlLiteral(value) {
+  if (value === null || value === void 0) {
+    return "NULL";
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  if (typeof value === "boolean") {
+    return value ? "TRUE" : "FALSE";
+  }
+  const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+  return `'${text.replace(/'/g, "''")}'`;
+}
+function renderSql(columns, rows, tableName) {
+  return rows.map((row) => `INSERT INTO ${tableName} (${columns.join(", ")}) VALUES (${row.map(sqlLiteral).join(", ")});`).join("\n");
+}
+function normalizeFormat(value) {
+  const text = String(value ?? "").toLowerCase();
+  return text === "tsv" || text === "json" || text === "sql" ? text : "csv";
+}
+function fileBase(tableName) {
+  const raw = String(tableName ?? "").trim() || "query-result";
+  const cleaned = raw.replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "").slice(0, 80);
+  return cleaned || "query-result";
+}
+function safeFilename(value) {
+  const raw = String(value ?? "").trim();
+  const name = basename2(raw).replace(/[^\p{L}\p{N}._ ()-]+/gu, "_").replace(/^[._]+/, "").slice(0, 120);
+  const candidate = name || "query-result.txt";
+  return ALLOWED_EXTENSIONS.has(extname(candidate).toLowerCase()) ? candidate : `${candidate}.txt`;
+}
+function writeUnique(directory, filename, text) {
+  const extension = extname(filename);
+  const stem = basename2(filename, extension);
+  for (let index = 0; index < 1e3; index += 1) {
+    const candidate = index === 0 ? filename : `${stem} (${index})${extension}`;
+    const target = join7(directory, candidate);
+    try {
+      writeFileSync5(target, text, { encoding: "utf8", flag: "wx" });
+      return { filename: candidate, path: target };
+    } catch (error) {
+      if (error.code !== "EEXIST") {
+        throw error;
+      }
+    }
+  }
+  throw new Error("\u65E0\u6CD5\u751F\u6210\u552F\u4E00\u7684\u5BFC\u51FA\u6587\u4EF6\u540D");
+}
+var ExportResultsService = class {
+  logger = Logger.getInstance();
+  /**
+   * 把查询结果写入本机下载目录。
+   *
+   * @param input 页面传来的格式、列名、行数据与表名
+   * @param directory 目标目录，测试可显式传入；默认使用系统下载目录
+   */
+  save(input, directory) {
+    const targetDir = directory || process.env.SQLENS_EXPORT_DIR || join7(homedir7(), "Downloads");
+    mkdirSync5(targetDir, { recursive: true });
+    const providedText = typeof input.text === "string" ? input.text : null;
+    if (providedText !== null) {
+      const targetName = safeFilename(input.filename);
+      const { filename: filename2, path: path6 } = writeUnique(targetDir, targetName, providedText);
+      const bytes2 = Buffer.byteLength(providedText, "utf8");
+      this.logger.logInfo(`\u5BFC\u51FA\u7ED3\u679C\u6587\u672C\uFF1A${path6}\uFF08${bytes2} \u5B57\u8282\uFF09`);
+      return { filename: filename2, path: path6, directory: targetDir, bytes: bytes2, rowCount: 0 };
+    }
+    const columns = Array.isArray(input.columns) ? input.columns.map((column) => String(column ?? "")).filter(Boolean) : [];
+    const rows = Array.isArray(input.rows) ? input.rows.filter((row) => Array.isArray(row)) : [];
+    const format = normalizeFormat(input.format);
+    const tableName = String(input.tableName ?? "").trim() || "query-result";
+    const base = fileBase(tableName);
+    let text = "";
+    if (format === "json") {
+      text = renderJson(columns, rows);
+    } else if (format === "sql") {
+      text = renderSql(columns, rows, tableName);
+    } else {
+      text = renderDelimited(columns, rows, format);
+    }
+    const { filename, path: path5 } = writeUnique(targetDir, `${base}.${format}`, text);
+    const bytes = Buffer.byteLength(text, "utf8");
+    this.logger.logInfo(`\u5BFC\u51FA\u67E5\u8BE2\u7ED3\u679C\uFF1A${path5}\uFF08${rows.length} \u884C\uFF0C${bytes} \u5B57\u8282\uFF09`);
+    return { filename, path: path5, directory: targetDir, bytes, rowCount: rows.length };
+  }
+};
+
 // daemon/src/services/mcpStatus.ts
 import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
-import { homedir as homedir7 } from "node:os";
-import { join as join7 } from "node:path";
+import { homedir as homedir8 } from "node:os";
+import { join as join8 } from "node:path";
 
 // daemon/src/tools.ts
 var SQL_DRIVER_TYPES = /* @__PURE__ */ new Set([
@@ -11056,11 +11180,11 @@ function libraryFilePath() {
   if (process.env.SQLENS_LIBRARY_FILE) {
     return process.env.SQLENS_LIBRARY_FILE;
   }
-  const base = process.env.XDG_CONFIG_HOME || join7(homedir7(), ".config");
-  return join7(base, "magpie", "library.json");
+  const base = process.env.XDG_CONFIG_HOME || join8(homedir8(), ".config");
+  return join8(base, "magpie", "library.json");
 }
 function displayPath(path5) {
-  const home = homedir7();
+  const home = homedir8();
   return home && path5.startsWith(home) ? `~${path5.slice(home.length)}` : path5;
 }
 function maskAuthorization(headers) {
@@ -11287,6 +11411,7 @@ var AiActivityService = class {
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
+var EXPORT_MAX_BODY = 64 * 1024 * 1024;
 var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes5(24).toString("hex");
 var settings = new SettingsService();
 var connections = new ConnectionService(settings);
@@ -11301,6 +11426,7 @@ var grid = new GridService(connections, settings);
 var tableAdmin = new TableAdminService(connections);
 var dashboards = new DashboardService();
 var erDiagram = new ERDiagramService(connections);
+var exportResults = new ExportResultsService();
 var mcpStatus = new McpStatusService(settings);
 var aiActivity = new AiActivityService();
 var connectionTransfer = new ConnectionTransferService({
@@ -11349,12 +11475,12 @@ function recordToolActivity(name, args, client, startedAt, output, error) {
     ...blocked ? { blocked: true } : {}
   });
 }
-async function readJson(req) {
+async function readJson(req, limit = MAX_BODY) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) {
+    if (size > limit) {
       throw new Error("Request body is too large");
     }
     chunks.push(chunk);
@@ -11804,6 +11930,11 @@ async function handle(req, res) {
   if (method === "POST" && path5 === "/grid/apply") {
     const body = await readJson(req);
     sendJson(res, 200, await grid.apply(body));
+    return;
+  }
+  if (method === "POST" && path5 === "/export/results") {
+    const body = await readJson(req, EXPORT_MAX_BODY);
+    sendJson(res, 200, { export: exportResults.save(body) });
     return;
   }
   if (method === "POST" && path5 === "/cancel") {

@@ -11,6 +11,7 @@ import { ConnectionTransferService } from './services/connectionTransfer';
 import { TableAdminService } from './services/tableAdmin';
 import { DashboardService } from './services/dashboard';
 import { ERDiagramService } from './services/erDiagram';
+import { ExportResultsService } from './services/exportResults';
 import { McpStatusService } from './services/mcpStatus';
 import { AiActivityService } from './services/aiActivity';
 import { executeTool } from './tools';
@@ -19,6 +20,8 @@ import { loadSharedConnections, saveSharedConnections } from './core/connection/
 
 const HOST = '127.0.0.1';
 const MAX_BODY = 1.5 * 1024 * 1024;
+/** 导出请求携带完整结果集，单独放宽请求体上限。 */
+const EXPORT_MAX_BODY = 64 * 1024 * 1024;
 
 const token = process.env.SQLENS_DAEMON_TOKEN || randomBytes(24).toString('hex');
 const settings = new SettingsService();
@@ -34,6 +37,7 @@ const grid = new GridService(connections, settings);
 const tableAdmin = new TableAdminService(connections);
 const dashboards = new DashboardService();
 const erDiagram = new ERDiagramService(connections);
+const exportResults = new ExportResultsService();
 const mcpStatus = new McpStatusService(settings);
 const aiActivity = new AiActivityService();
 const connectionTransfer = new ConnectionTransferService({
@@ -112,13 +116,16 @@ function recordToolActivity(
   });
 }
 
-/** 读取并解析 JSON 请求体，超过上限时拒绝。 */
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+/** 读取并解析 JSON 请求体，超过指定上限时拒绝。 */
+async function readJson(
+  req: http.IncomingMessage,
+  limit = MAX_BODY,
+): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) {
+    if (size > limit) {
       throw new Error('Request body is too large');
     }
     chunks.push(chunk as Buffer);
@@ -633,6 +640,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (method === 'POST' && path === '/grid/apply') {
     const body = await readJson(req);
     sendJson(res, 200, await grid.apply(body as never));
+    return;
+  }
+
+  if (method === 'POST' && path === '/export/results') {
+    // 结果导出由 daemon 直接写盘：WKWebView 可能静默丢弃页面侧的下载，
+    // 只有服务端写入成功后才能向用户提示导出完成。
+    const body = await readJson(req, EXPORT_MAX_BODY);
+    sendJson(res, 200, { export: exportResults.save(body) });
     return;
   }
 

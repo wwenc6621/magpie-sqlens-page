@@ -27074,15 +27074,6 @@ ${match.trim().toUpperCase()} `);
       return ok;
     }
   }
-  function downloadText(filename, text, mime) {
-    const blob = new Blob([text], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1e3);
-  }
   function downloadBase64(filename, dataUrl) {
     if (!dataUrl) {
       return;
@@ -27090,60 +27081,11 @@ ${match.trim().toUpperCase()} `);
     const link = document.createElement("a");
     link.href = dataUrl;
     link.download = filename || "diagram.png";
+    link.style.display = "none";
+    document.body.appendChild(link);
     link.click();
+    link.remove();
     console.info("[panel-bridge] download image", link.download);
-  }
-  function delimited(columns, rows, format, includeHeader) {
-    const delimiter = format === "tsv" ? "	" : ",";
-    const escape2 = (value) => {
-      const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-      return text.includes(delimiter) || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-    };
-    const lines = includeHeader ? [columns.map(escape2).join(delimiter)] : [];
-    for (const row of rows) {
-      lines.push(columns.map((_, index) => escape2(row[index])).join(delimiter));
-    }
-    return lines.join(delimiter === "	" ? "\n" : "\r\n");
-  }
-  function exportPayload(format, columns, rows, tableName) {
-    const base2 = tableName || "query-result";
-    if (format === "json") {
-      const records = rows.map((row) => {
-        const record = {};
-        columns.forEach((name2, index) => {
-          record[name2] = row[index] ?? null;
-        });
-        return record;
-      });
-      return { filename: `${base2}.json`, text: JSON.stringify(records, null, 2), mime: "application/json" };
-    }
-    if (format === "sql") {
-      const target = tableName || "table_name";
-      const literal2 = (value) => {
-        if (value === null || value === void 0) {
-          return "NULL";
-        }
-        if (typeof value === "number") {
-          return String(value);
-        }
-        if (typeof value === "boolean") {
-          return value ? "TRUE" : "FALSE";
-        }
-        if (typeof value === "object") {
-          return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
-        }
-        return `'${String(value).replace(/'/g, "''")}'`;
-      };
-      const text = rows.map(
-        (row) => `INSERT INTO ${target} (${columns.join(", ")}) VALUES (${row.map(literal2).join(", ")});`
-      ).join("\n");
-      return { filename: `${base2}.sql`, text, mime: "text/plain" };
-    }
-    return {
-      filename: `${base2}.${format}`,
-      text: delimited(columns, rows, format === "tsv" ? "tsv" : "csv", true),
-      mime: format === "tsv" ? "text/tab-separated-values" : "text/csv"
-    };
   }
   function rowsForExport(message, context) {
     const payload = message.data || {};
@@ -27331,9 +27273,29 @@ ${match.trim().toUpperCase()} `);
     const instanceId = message.instanceId;
     const context = contextOf(instanceId);
     const { columns, rows } = rowsForExport(message, context);
-    const payload = exportPayload(message.data?.format || "csv", columns, rows, context.tableName);
-    downloadText(payload.filename, payload.text, payload.mime);
-    emit({ type: "copyResult", instanceId, success: true, message: `Exported ${payload.filename}` });
+    const format = message.data?.format || "csv";
+    try {
+      const response = await api("/export/results", {
+        method: "POST",
+        body: {
+          format,
+          columns,
+          rows,
+          tableName: context.tableName || message.data?.tableName || void 0
+        }
+      });
+      const file = response?.export || {};
+      console.info("[panel-bridge] query result exported", file.path, file.bytes);
+      emit({
+        type: "copyResult",
+        instanceId,
+        success: true,
+        message: locale() === "zh" ? `\u5DF2\u5BFC\u51FA ${file.filename || "\u67E5\u8BE2\u7ED3\u679C"} \u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}` : `Exported ${file.filename || "query result"} to ${file.directory || "Downloads"}`
+      });
+    } catch (error) {
+      console.error("[panel-bridge] query result export failed", errorText(error));
+      emit({ type: "copyResult", instanceId, success: false, message: errorText(error) });
+    }
   }
   async function post(message) {
     if (!message || typeof message !== "object") {
@@ -28847,7 +28809,7 @@ ${match.trim().toUpperCase()} `);
       try {
         const ids = [...selected].join(",");
         const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
-        downloadText2(result.filename, result.content, "application/json");
+        downloadText(result.filename, result.content, "application/json");
         closeModal();
         toast(`\u5DF2\u5BFC\u51FA ${result.count} \u6761\u8FDE\u63A5`, "ok");
       } catch (error) {
@@ -30069,21 +30031,18 @@ ${match.trim().toUpperCase()} `);
         const rows = data.rows || [];
         let content2 = "";
         let extension = format;
-        let mime = "text/csv";
         if (format === "json") {
           content2 = serializeExportJson(columns, rows);
-          mime = "application/json";
         } else if (format === "sql") {
           content2 = serializeExportSql(schema, table, columns, rows);
-          mime = "text/plain";
         } else {
           content2 = serializeExportCsv(columns, rows);
         }
         const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
         const base2 = String(table || "table").replace(/[^\w.-]/g, "_");
-        downloadText2(`${base2}-${stamp}.${extension}`, content2, mime);
+        const file = await saveExportFile(`${base2}-${stamp}.${extension}`, content2);
         closeModal();
-        toast(`\u5DF2\u5BFC\u51FA ${rows.length} \u884C`, "ok");
+        toast(`\u5DF2\u5BFC\u51FA ${rows.length} \u884C\u5230 ${file.path || file.filename}`, "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
         busy = false;
@@ -32833,7 +32792,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     return serializeCsv(set, true);
   }
-  function downloadText2(filename, content2, mime) {
+  function downloadText(filename, content2, mime) {
     const blob = new Blob([content2], { type: `${mime};charset=utf-8` });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -32843,6 +32802,13 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1e3);
+  }
+  async function saveExportFile(filename, content2) {
+    const response = await api("/export/results", {
+      method: "POST",
+      body: { filename, text: content2 }
+    });
+    return response?.export || {};
   }
   async function copyResult(format) {
     const text = serializeResult(format);
@@ -32866,7 +32832,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       toast(error.message || String(error), "err");
     }
   }
-  function exportResult(format) {
+  async function exportResult(format) {
     const text = serializeResult(format);
     if (!text) {
       toast("\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u7ED3\u679C", "err");
@@ -32880,8 +32846,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       xml: [`sqlens-${stamp}.xml`, "application/xml"],
       sql: [`sqlens-${stamp}.sql`, "text/plain"]
     }[format] || [`sqlens-${stamp}.csv`, "text/csv"];
-    downloadText2(spec[0], text, spec[1]);
-    toast(`\u5DF2\u5BFC\u51FA ${spec[0]}`, "ok");
+    try {
+      const file = await saveExportFile(spec[0], text);
+      toast(`\u5DF2\u5BFC\u51FA ${file.filename || spec[0]} \u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}`, "ok");
+    } catch (error) {
+      toast(error.message || String(error), "err");
+    }
   }
   function wireSplitters() {
     const bind = (element, kind) => {
