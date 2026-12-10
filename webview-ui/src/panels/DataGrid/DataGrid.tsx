@@ -339,6 +339,17 @@ function buildColumnTooltip(col: ColumnHeader): string {
   return comment ? `${comment}\n${base}` : base;
 }
 
+/**
+ * 列管理弹层中的注释摘要：超过 8 个字符时截断并追加省略号，
+ * 完整注释由 title 提示显示。
+ */
+function commentSummary(comment?: string): string {
+  const text = typeof comment === 'string' ? comment.replace(/\s+/g, ' ').trim() : '';
+  if (!text) { return ''; }
+  const chars = Array.from(text);
+  return chars.length > 8 ? `${chars.slice(0, 8).join('')}…` : text;
+}
+
 export default function DataGrid({ instanceId = 'default' }: { instanceId?: string }) {
   // Every message is tagged with the tab instance so the extension can route
   // responses back to the grid that asked for them.
@@ -2722,22 +2733,28 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                     <span>{visibleColumnCount}/{result.columns.length}</span>
                   </div>
                   <div className="column-menu-list">
-                    {columnLayoutItems.map((item, idx) => (
-                      <div key={item.key} className={`column-menu-item ${item.visible ? '' : 'hidden'}`}>
-                        <label title={item.col.name}>
-                          <input
-                            type="checkbox"
-                            checked={item.visible}
-                            onChange={() => toggleColumnVisibility(item.key)}
-                          />
-                          <span>{item.col.name}</span>
-                        </label>
-                        <div className="column-menu-move">
-                          <button disabled={idx === 0} onClick={() => moveColumnLayoutItem(item.key, -1)} title={t('Move up')}><Icon name="chevronUp" size={12} /></button>
-                          <button disabled={idx === columnLayoutItems.length - 1} onClick={() => moveColumnLayoutItem(item.key, 1)} title={t('Move down')}><Icon name="chevronDown" size={12} /></button>
+                    {columnLayoutItems.map((item, idx) => {
+                      const comment = typeof item.col.comment === 'string' ? item.col.comment.trim() : '';
+                      return (
+                        <div key={item.key} className={`column-menu-item ${item.visible ? '' : 'hidden'}`}>
+                          <label title={comment ? `${item.col.name} — ${comment}` : item.col.name}>
+                            <input
+                              type="checkbox"
+                              checked={item.visible}
+                              onChange={() => toggleColumnVisibility(item.key)}
+                            />
+                            <span className="column-menu-name">{item.col.name}</span>
+                            {comment && (
+                              <span className="column-menu-comment">{commentSummary(comment)}</span>
+                            )}
+                          </label>
+                          <div className="column-menu-move">
+                            <button disabled={idx === 0} onClick={() => moveColumnLayoutItem(item.key, -1)} title={t('Move up')}><Icon name="chevronUp" size={12} /></button>
+                            <button disabled={idx === columnLayoutItems.length - 1} onClick={() => moveColumnLayoutItem(item.key, 1)} title={t('Move down')}><Icon name="chevronDown" size={12} /></button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   <div className="column-menu-footer">
                     <label className="column-menu-save" title={t('Show per-row action buttons (Quick View / Duplicate)')}>
