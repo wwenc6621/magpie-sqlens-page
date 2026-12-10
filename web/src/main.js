@@ -3567,7 +3567,7 @@ async function runQuery(sqlOverride, options = {}) {
     const result = data.result;
     // 单结果集查询交给 React 数据网格；写语句与失败交给执行结果页签。
     if (result?.columns?.length && !result.resultSets?.length) {
-      const instanceId = `query-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      const instanceId = `query-${conn.id}-${sql}`;
       state.query.useReact = true;
       state.query.reactInstanceId = instanceId;
       state.query.reactKind = "dataGrid";
@@ -3584,7 +3584,7 @@ async function runQuery(sqlOverride, options = {}) {
       });
       console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0);
     } else {
-      const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      const instanceId = `exec-${conn.id}-${sql}`;
       state.query.useReact = true;
       state.query.reactInstanceId = instanceId;
       state.query.reactKind = "execResult";
@@ -3619,7 +3619,7 @@ async function runQuery(sqlOverride, options = {}) {
   } catch (error) {
     if (error?.name !== "AbortError") {
       state.query.error = error.message || String(error);
-      const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+      const instanceId = `exec-${conn.id}-${sql}`;
       state.query.useReact = true;
       state.query.reactInstanceId = instanceId;
       state.query.reactKind = "execResult";

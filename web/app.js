@@ -30834,7 +30834,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       state.query.result = data.result;
       const result = data.result;
       if (result?.columns?.length && !result.resultSets?.length) {
-        const instanceId = `query-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+        const instanceId = `query-${conn.id}-${sql2}`;
         state.query.useReact = true;
         state.query.reactInstanceId = instanceId;
         state.query.reactKind = "dataGrid";
@@ -30851,7 +30851,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         });
         console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0);
       } else {
-        const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+        const instanceId = `exec-${conn.id}-${sql2}`;
         state.query.useReact = true;
         state.query.reactInstanceId = instanceId;
         state.query.reactKind = "execResult";
@@ -30884,7 +30884,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     } catch (error) {
       if (error?.name !== "AbortError") {
         state.query.error = error.message || String(error);
-        const instanceId = `exec-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+        const instanceId = `exec-${conn.id}-${sql2}`;
         state.query.useReact = true;
         state.query.reactInstanceId = instanceId;
         state.query.reactKind = "execResult";
