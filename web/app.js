@@ -27546,6 +27546,7 @@ ${match.trim().toUpperCase()} `);
     database: '<ellipse cx="10" cy="5.5" rx="5.6" ry="2.4"/><path d="M4.4 5.5v4.4c0 1.3 2.5 2.4 5.6 2.4s5.6-1.1 5.6-2.4V5.5"/><path d="M4.4 9.9v4.3c0 1.3 2.5 2.4 5.6 2.4 1 0 2-.1 2.8-.4"/>',
     table: '<rect x="3.2" y="4" width="13.6" height="12" rx="1.6"/><path d="M3.2 8h13.6M7.6 8v8"/>',
     column: '<path d="M4 5.5h12M4 10h12M4 14.5h12"/>',
+    eye: '<path d="M2.6 10S5.4 5.6 10 5.6 17.4 10 17.4 10 14.6 14.4 10 14.4 2.6 10 2.6 10z"/><circle cx="10" cy="10" r="2.2"/>',
     plus: '<path d="M10 4.5v11M4.5 10h11"/>',
     refresh: '<path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16 4.5V9h-4.5"/>',
     plug: '<path d="M6.5 3.5v4M13.5 3.5v4"/><path d="M4.5 7.5h11v1.8a5.5 5.5 0 0 1-11 0z"/><path d="M10 14.8v2"/>',
@@ -27647,6 +27648,8 @@ ${match.trim().toUpperCase()} `);
     columns: /* @__PURE__ */ new Map(),
     schemaExpanded: /* @__PURE__ */ new Set(),
     tableExpanded: /* @__PURE__ */ new Set(),
+    // 表与视图分组的折叠状态，键为 schema 与分组类型的组合。
+    tableGroupsCollapsed: /* @__PURE__ */ new Set(),
     savedQueries: [],
     savedGroupCollapsed: /* @__PURE__ */ new Set(),
     savedLoading: false,
@@ -27790,6 +27793,18 @@ ${match.trim().toUpperCase()} `);
       return "";
     }
     return text.length > limit ? `${text.slice(0, limit)}\u2026` : text;
+  }
+  function tableGroups(tables) {
+    const groups = [
+      { key: "tables", label: "Tables", icon: "table", items: [] },
+      { key: "views", label: "Views", icon: "eye", items: [] }
+    ];
+    for (const table of tables) {
+      const type = String(table.type || "table");
+      const group = type === "view" || type === "materializedView" ? groups[1] : groups[0];
+      group.items.push(table);
+    }
+    return groups;
   }
   function renderRail() {
     const conn = activeConnection();
@@ -28032,70 +28047,92 @@ ${match.trim().toUpperCase()} `);
       return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">\u6CA1\u6709\u53EF\u663E\u793A\u7684 schema\uFF0C\u6216\u5F53\u524D\u6570\u636E\u5E93\u6682\u4E0D\u652F\u6301\u7ED3\u6784\u6D4F\u89C8\u3002</div>`);
     }
     const tableQuery = state.tableFilter.trim().toLowerCase();
+    const filtering = Boolean(state.filter) || Boolean(tableQuery);
+    const showSchemaRoot = state.schemas.length > 1;
     const rows = [];
     for (const schema of state.schemas) {
       const name2 = schema.name || schema;
-      const expanded = state.schemaExpanded.has(name2) || Boolean(state.filter) || Boolean(tableQuery);
+      const expanded = showSchemaRoot ? state.schemaExpanded.has(name2) || filtering : true;
       const tables = state.tables.get(name2) || [];
       const loading = state.schemaLoading.has(name2);
       const visibleTables = tables.filter((table) => matchesFilter(`${table.name} ${table.comment || ""} ${name2}`) && (!tableQuery || String(table.name).toLowerCase().includes(tableQuery)));
       const count = tableQuery ? `${visibleTables.length}` : tables.length ? `${tables.length}` : "";
-      rows.push(`
-      <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name2)}" tabindex="0" role="button">
-        <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
-        ${icon("database")}
-        <span class="tree-name">${esc(name2)}</span>
-        <span class="tree-meta">${count}</span>
-      </div>`);
-      if (!expanded) {
-        continue;
+      if (showSchemaRoot) {
+        rows.push(`
+        <div class="tree-row schema-row ${expanded ? "open" : ""}" data-action="toggle-schema" data-schema="${esc(name2)}" tabindex="0" role="button">
+          <span class="tree-caret ${expanded ? "open" : ""}">${icon("chevronRight")}</span>
+          ${icon("database")}
+          <span class="tree-name">${esc(name2)}</span>
+          <span class="tree-meta">${count}</span>
+        </div>`);
+        if (!expanded) {
+          continue;
+        }
       }
       if (loading) {
-        rows.push(`<div class="tree-loading">\u6B63\u5728\u52A0\u8F7D\u8868\u2026</div>`);
+        rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">\u6B63\u5728\u52A0\u8F7D\u8868\u2026</div>`);
         continue;
       }
       if (!visibleTables.length) {
-        rows.push(`<div class="tree-loading">${tables.length || tableQuery ? "\u6CA1\u6709\u5339\u914D\u7684\u8868" : "\u6CA1\u6709\u8868"}</div>`);
+        rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${tables.length || filtering ? "\u6CA1\u6709\u5339\u914D\u7684\u8868" : "\u6CA1\u6709\u8868"}</div>`);
         continue;
       }
-      for (const table of visibleTables) {
-        const key = `${name2}\0${table.name}`;
-        const open = state.tableExpanded.has(key);
-        const columns = state.columns.get(key) || [];
-        const columnLoading = state.tableLoading.has(key);
-        const tableComment = treeComment(table.comment);
+      const groupClass = showSchemaRoot ? "nested" : "root";
+      for (const group of tableGroups(visibleTables)) {
+        if (!group.items.length) {
+          continue;
+        }
+        const groupKey = `${name2}\0${group.key}`;
+        const groupOpen = filtering || !state.tableGroupsCollapsed.has(groupKey);
+        rows.push(`<div class="tree-group ${groupClass}">`);
         rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="select-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
-          <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
-          ${icon("table")}
-          <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
-          ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
-          <span class="tree-meta">${esc(table.type === "view" ? "view" : "")}</span>
-          <span class="tree-actions">
-            <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u63D2\u5165\u8868\u540D">${icon("insert")}</button>
-            <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u9884\u89C8 100 \u884C">${icon("play", true)}</button>
-            <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u66F4\u591A\u8868\u64CD\u4F5C">${icon("more")}</button>
-          </span>
+        <div class="tree-row table-group-row ${groupClass} ${groupOpen ? "open" : ""}" data-action="toggle-table-group" data-schema="${esc(name2)}" data-group="${group.key}" tabindex="0" role="button" title="${group.label}">
+          <span class="tree-caret ${groupOpen ? "open" : ""}">${icon("chevronRight")}</span>
+          ${icon(group.icon)}
+          <span class="tree-name">${group.label}</span>
+          <span class="tree-meta">${group.items.length}</span>
         </div>`);
-        if (!open) {
-          continue;
+        if (groupOpen) {
+          for (const table of group.items) {
+            const key = `${name2}\0${table.name}`;
+            const open = state.tableExpanded.has(key);
+            const columns = state.columns.get(key) || [];
+            const columnLoading = state.tableLoading.has(key);
+            const tableComment = treeComment(table.comment);
+            rows.push(`
+            <div class="tree-row table-row grouped ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="select-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
+              <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
+              ${icon(group.icon)}
+              <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
+              ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
+              <span class="tree-actions">
+                <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u63D2\u5165\u8868\u540D">${icon("insert")}</button>
+                <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u9884\u89C8 100 \u884C">${icon("play", true)}</button>
+                <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u66F4\u591A\u8868\u64CD\u4F5C">${icon("more")}</button>
+              </span>
+            </div>`);
+            if (!open) {
+              continue;
+            }
+            if (columnLoading) {
+              rows.push(`<div class="tree-loading nested">\u6B63\u5728\u52A0\u8F7D\u5217\u2026</div>`);
+              continue;
+            }
+            for (const column of columns) {
+              const type = column.type || column.rawType || "";
+              const comment2 = treeComment(column.comment);
+              rows.push(`
+              <div class="tree-row column-row grouped" data-schema="${esc(name2)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
+                ${icon("column")}
+                <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
+                ${comment2 ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment2)}</span>` : ""}
+                ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
+                <span class="col-type">${esc(String(type).slice(0, 28))}</span>
+              </div>`);
+            }
+          }
         }
-        if (columnLoading) {
-          rows.push(`<div class="tree-loading">\u6B63\u5728\u52A0\u8F7D\u5217\u2026</div>`);
-          continue;
-        }
-        for (const column of columns) {
-          const type = column.type || column.rawType || "";
-          const comment2 = treeComment(column.comment);
-          rows.push(`
-          <div class="tree-row column-row" data-schema="${esc(name2)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
-            ${icon("column")}
-            <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
-            ${comment2 ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment2)}</span>` : ""}
-            ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
-            <span class="col-type">${esc(String(type).slice(0, 28))}</span>
-          </div>`);
-        }
+        rows.push(`</div>`);
       }
     }
     const actions = `
@@ -28489,6 +28526,7 @@ ${match.trim().toUpperCase()} `);
           state.columns.clear();
           state.schemaExpanded.clear();
           state.tableExpanded.clear();
+          state.tableGroupsCollapsed.clear();
           state.selectedTable = null;
           state.query.result = null;
           state.query.error = "";
@@ -28899,6 +28937,7 @@ ${match.trim().toUpperCase()} `);
     state.columns.clear();
     state.schemaExpanded.clear();
     state.tableExpanded.clear();
+    state.tableGroupsCollapsed.clear();
     await loadConnections();
     updateContext();
     renderRail();
@@ -28951,6 +28990,7 @@ ${match.trim().toUpperCase()} `);
     state.tables.clear();
     state.columns.clear();
     state.tableExpanded.clear();
+    state.tableGroupsCollapsed.clear();
     state.selectedTable = null;
     if (!conn || !conn.connected) {
       state.databases = [];
@@ -29027,6 +29067,16 @@ ${match.trim().toUpperCase()} `);
       await loadTables(schema).catch((error) => toast(error.message, "err"));
     }
   }
+  function toggleTableGroup(schema, group) {
+    const key = `${schema}\0${group}`;
+    console.log(`[sqlens] \u5207\u6362\u5BF9\u8C61\u5206\u7EC4 ${key}`);
+    if (state.tableGroupsCollapsed.has(key)) {
+      state.tableGroupsCollapsed.delete(key);
+    } else {
+      state.tableGroupsCollapsed.add(key);
+    }
+    renderRail();
+  }
   async function loadColumns(schema, table) {
     const conn = activeConnection();
     if (!conn) {
@@ -29090,6 +29140,7 @@ ${match.trim().toUpperCase()} `);
       completionTableLoad = null;
       state.tables.clear();
       state.columns.clear();
+      state.tableGroupsCollapsed.clear();
       const data = await api(`/connections/${encodeURIComponent(conn.id)}/schemas?database=${encodeURIComponent(database)}`);
       state.schemas = (data.schemas || []).map((item) => typeof item === "string" ? { name: item } : item);
       if (!state.schemas.length) {
@@ -33044,6 +33095,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
       if (action === "toggle-schema") {
         void toggleSchema(target.dataset.schema);
+        return;
+      }
+      if (action === "toggle-table-group") {
+        toggleTableGroup(target.dataset.schema, target.dataset.group);
         return;
       }
       if (action === "select-table") {
