@@ -25,6 +25,137 @@ export interface ExplainResult {
 }
 
 /**
+ * 支持把行数上限下推为 SQL LIMIT 的驱动。
+ *
+ * MSSQL 使用 TOP / OFFSET FETCH 语法，改写风险高，暂不参与下推；
+ * Redis、MongoDB、Elasticsearch 不走 SQL，天然不适用。
+ */
+const LIMIT_PUSHDOWN_DRIVERS = new Set(['mysql', 'mariadb', 'postgresql', 'sqlite', 'clickhouse']);
+
+/**
+ * 去掉 SQL 中的字符串字面量与注释，只保留语法结构。
+ *
+ * 用于关键字判定：避免列值里的 `limit`、注释里的 `delete` 被误判成
+ * 真实语法。替换为空格并保留换行，使下标与原语句保持一致。
+ */
+function stripSqlNoise(sql: string, hashComment: boolean): string {
+  let out = '';
+  let i = 0;
+  const length = sql.length;
+
+  while (i < length) {
+    const char = sql[i];
+    const next = sql[i + 1];
+
+    // 行注释：-- 始终生效；# 仅 MySQL / MariaDB 生效。
+    if ((char === '-' && next === '-') || (hashComment && char === '#')) {
+      while (i < length && sql[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+
+    // 块注释：保留换行，其余替换为空格。
+    if (char === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < length && !(sql[i] === '*' && sql[i + 1] === '/')) {
+        out += sql[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < length) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+
+    // 字符串与标识符：单引号、双引号、反引号。
+    if (char === "'" || char === '"' || char === '`') {
+      const quote = char;
+      out += ' ';
+      i += 1;
+      while (i < length) {
+        if (sql[i] === '\\' && quote !== '`') {
+          out += '  ';
+          i += 2;
+          continue;
+        }
+        if (sql[i] === quote) {
+          // 连续两个引号表示转义后的引号，仍在字符串内部。
+          if (sql[i + 1] === quote) {
+            out += '  ';
+            i += 2;
+            continue;
+          }
+          out += ' ';
+          i += 1;
+          break;
+        }
+        out += sql[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      continue;
+    }
+
+    out += char;
+    i += 1;
+  }
+
+  return out;
+}
+
+/**
+ * 把返回行数上限下推为 SQL 的 LIMIT 子句。
+ *
+ * 只改写可安全追加 LIMIT 的单条只读查询：SELECT / WITH 开头，且不含
+ * 多语句分隔符、写操作关键字、已有 LIMIT / OFFSET、以及 FOR UPDATE、
+ * INTO、FORMAT、SETTINGS 等必须位于语句末尾的子句。改写时多取一行，
+ * 用于判定结果是否被截断，保持 truncated 语义不变。
+ *
+ * @param sql 用户原始 SQL
+ * @param maxRows 返回行数上限
+ * @param driverType 驱动类型
+ * @returns 改写后的 SQL 与是否发生改写
+ */
+export function applyLimitPushdown(
+  sql: string,
+  maxRows: number,
+  driverType: string,
+): { sql: string; applied: boolean } {
+  const text = String(sql ?? '').trim();
+  if (!LIMIT_PUSHDOWN_DRIVERS.has(driverType)) { return { sql: text, applied: false }; }
+  if (!Number.isFinite(maxRows) || maxRows <= 0) { return { sql: text, applied: false }; }
+
+  // 去掉末尾分号与空白，便于直接在语句末尾追加 LIMIT。
+  const body = text.replace(/[\s;]+$/, '');
+  const hashComment = driverType === 'mysql' || driverType === 'mariadb';
+  const code = stripSqlNoise(body, hashComment).trim();
+  if (!code) { return { sql: text, applied: false }; }
+  if (!/^(select|with)\b/i.test(code)) { return { sql: text, applied: false }; }
+
+  // 多条语句无法整体追加 LIMIT，交给驱动原样执行。
+  if (code.includes(';')) { return { sql: text, applied: false }; }
+
+  // 已有分页或末尾专属子句时不再追加，避免生成非法语法。
+  if (/\b(limit|offset|fetch|into|format|settings|for\s+update|for\s+share|lock\s+in\s+share\s+mode)\b/i.test(code)) {
+    return { sql: text, applied: false };
+  }
+
+  // MySQL 的 \G 是语句结束符，后面不能再追加子句。
+  if (/\\[gG]\s*$/.test(code)) { return { sql: text, applied: false }; }
+
+  // 含写操作关键字（含数据修改型 CTE）时不做改写。
+  if (/\b(insert|update|delete|merge|create|drop|alter|truncate|grant|revoke)\b/i.test(code)) {
+    return { sql: text, applied: false };
+  }
+
+  // 用换行分隔：语句末尾若是 `--` 行注释，直接拼接会把 LIMIT 一起注释掉。
+  return { sql: `${body}\nLIMIT ${Math.floor(maxRows) + 1}`, applied: true };
+}
+
+/**
  * 把单元格值转换为可 JSON 序列化的形式。
  *
  * 与源扩展的 serializeQueryResult 保持一致：Buffer 转 UTF-8 文本，
@@ -99,21 +230,32 @@ export class QueryService {
     const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0
       ? Number(options.timeoutMs)
       : 60_000;
+    const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0
+      ? Math.floor(Number(options.maxRows))
+      : 1000;
     const started = Date.now();
+    // 页面手动执行时把行数上限下推为 SQL LIMIT，避免数据库全表扫描后再截断。
+    // AI 工具调用带 guard，保持原语句语义，不做改写。
+    let executedSql = trimmed;
+    if (!options.guard) {
+      const pushdown = applyLimitPushdown(trimmed, maxRows, entry.driver.driverType);
+      if (pushdown.applied) {
+        executedSql = pushdown.sql;
+        this.logger.logInfo(`[query] limit pushdown maxRows=${maxRows} sql=${executedSql}`);
+      }
+    }
     let result: QueryResult;
 
     try {
-      result = await this.withTimeout(entry.driver.query(trimmed), timeoutMs, () => entry.driver.cancelQuery());
+      result = await this.withTimeout(entry.driver.query(executedSql), timeoutMs, () => entry.driver.cancelQuery());
     } catch (error) {
       this.logger.logError(`Query failed on ${entry.config.name}`, error);
       throw error;
     }
 
-    this.logger.logSQL(trimmed, Date.now() - started);
+    this.logger.logSQL(executedSql, Date.now() - started);
 
-    const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0
-      ? Math.floor(Number(options.maxRows))
-      : 1000;
+    // LIMIT 下推时多取一行，此处据此判定是否发生截断。
     if (result.rows.length > maxRows) {
       result = { ...result, rows: result.rows.slice(0, maxRows), truncated: true };
     }
