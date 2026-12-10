@@ -27650,6 +27650,8 @@ ${match.trim().toUpperCase()} `);
     tableExpanded: /* @__PURE__ */ new Set(),
     // 表与视图分组的折叠状态，键为 schema 与分组类型的组合。
     tableGroupsCollapsed: /* @__PURE__ */ new Set(),
+    // 左栏三块的高度比例，首次使用时从 localStorage 读取。
+    railPaneSizes: null,
     savedQueries: [],
     savedLoading: false,
     groupCollapsed: /* @__PURE__ */ new Set(),
@@ -27733,6 +27735,9 @@ ${match.trim().toUpperCase()} `);
   var gridSaving = false;
   var DRAFT_KEY = "sqlens.draft";
   var EDITOR_TABS_KEY = "sqlens.tabs";
+  var RAIL_PANE_SIZES_KEY = "sqlens.railPaneSizes";
+  var RAIL_PANE_MIN_HEIGHT = 56;
+  var RAIL_PANE_DEFAULT_SIZES = [34, 40, 26];
   function toast(message, kind = "") {
     const item = document.createElement("div");
     item.className = `toast ${kind}`.trim();
@@ -27823,6 +27828,42 @@ ${match.trim().toUpperCase()} `);
     for (const pane of dom.railStack.querySelectorAll(".rail-pane")) {
       const collapsed = Boolean(pane.querySelector(".sec.collapsed"));
       pane.classList.toggle("is-collapsed", collapsed);
+    }
+    applyRailPaneSizes();
+  }
+  function readRailPaneSizes() {
+    if (Array.isArray(state.railPaneSizes) && state.railPaneSizes.length === 3) {
+      return state.railPaneSizes;
+    }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(RAIL_PANE_SIZES_KEY) || "null");
+      if (Array.isArray(parsed) && parsed.length === 3 && parsed.every((value) => Number.isFinite(value) && value > 0)) {
+        state.railPaneSizes = parsed;
+        return state.railPaneSizes;
+      }
+    } catch {
+    }
+    state.railPaneSizes = [...RAIL_PANE_DEFAULT_SIZES];
+    return state.railPaneSizes;
+  }
+  function applyRailPaneSizes() {
+    const sizes = readRailPaneSizes();
+    dom.railStack.querySelectorAll(".rail-pane").forEach((pane, index) => {
+      pane.style.flexGrow = pane.classList.contains("is-collapsed") ? "0" : String(sizes[index]);
+    });
+  }
+  function setRailPaneSizesByHeight(heights) {
+    const total = heights.reduce((sum, value) => sum + value, 0);
+    if (!Number.isFinite(total) || total <= 0) {
+      return;
+    }
+    state.railPaneSizes = heights.map((value) => value / total * 100);
+    applyRailPaneSizes();
+  }
+  function saveRailPaneSizes() {
+    try {
+      localStorage.setItem(RAIL_PANE_SIZES_KEY, JSON.stringify(readRailPaneSizes()));
+    } catch {
     }
   }
   function isFileConnection(conn) {
@@ -32898,6 +32939,69 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     };
     bind($("gutterLeft"), "rail");
     bind($("hsplit"), "editor");
+    wireRailPaneSplitters();
+    applyRailPaneSizes();
+  }
+  function wireRailPaneSplitters() {
+    const panes = [...dom.railStack.querySelectorAll(".rail-pane")];
+    const allCollapsed = () => panes.some((pane) => pane.classList.contains("is-collapsed"));
+    dom.railStack.querySelectorAll(".rail-split").forEach((splitter, index) => {
+      const before = panes[index];
+      const after = panes[index + 1];
+      if (!before || !after) {
+        return;
+      }
+      const resize = (delta, heights) => {
+        const bounded = Math.max(
+          RAIL_PANE_MIN_HEIGHT - heights[index],
+          Math.min(heights[index + 1] - RAIL_PANE_MIN_HEIGHT, delta)
+        );
+        const next = heights.slice();
+        next[index] += bounded;
+        next[index + 1] -= bounded;
+        setRailPaneSizesByHeight(next);
+      };
+      splitter.addEventListener("pointerdown", (event) => {
+        if (allCollapsed()) {
+          return;
+        }
+        event.preventDefault();
+        splitter.setPointerCapture(event.pointerId);
+        splitter.classList.add("drag");
+        document.body.classList.add("row-drag");
+        const startY = event.clientY;
+        const startHeights = panes.map((pane) => pane.getBoundingClientRect().height);
+        const move = (moveEvent) => resize(moveEvent.clientY - startY, startHeights);
+        const up = () => {
+          splitter.classList.remove("drag");
+          document.body.classList.remove("row-drag");
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", up);
+          saveRailPaneSizes();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
+      });
+      splitter.addEventListener("dblclick", () => {
+        state.railPaneSizes = [...RAIL_PANE_DEFAULT_SIZES];
+        applyRailPaneSizes();
+        saveRailPaneSizes();
+      });
+      splitter.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+          return;
+        }
+        event.preventDefault();
+        if (allCollapsed()) {
+          return;
+        }
+        const heights = panes.map((pane) => pane.getBoundingClientRect().height);
+        resize(event.key === "ArrowUp" ? -12 : 12, heights);
+        saveRailPaneSizes();
+      });
+    });
   }
   function wireRail() {
     dom.railStack.addEventListener("click", (event) => {

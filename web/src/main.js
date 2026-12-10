@@ -177,6 +177,8 @@ const state = {
   tableExpanded: new Set(),
   // 表与视图分组的折叠状态，键为 schema 与分组类型的组合。
   tableGroupsCollapsed: new Set(),
+  // 左栏三块的高度比例，首次使用时从 localStorage 读取。
+  railPaneSizes: null,
   savedQueries: [],
   savedLoading: false,
   groupCollapsed: new Set(),
@@ -262,6 +264,12 @@ let gridSaving = false;
 
 const DRAFT_KEY = "sqlens.draft";
 const EDITOR_TABS_KEY = "sqlens.tabs";
+/** 左栏三块高度比例的持久化键，值为连接、Schema、收藏的 flex-grow 比例。 */
+const RAIL_PANE_SIZES_KEY = "sqlens.railPaneSizes";
+/** 拖拽时每块保留的最小高度，保证标题行和至少一行内容可见。 */
+const RAIL_PANE_MIN_HEIGHT = 56;
+/** 三块默认高度比例，与样式表中的初始值保持一致。 */
+const RAIL_PANE_DEFAULT_SIZES = [34, 40, 26];
 
 /* ── 提示与状态 ───────────────────────────────────────────── */
 
@@ -392,6 +400,60 @@ function syncPaneCollapsed() {
     const collapsed = Boolean(pane.querySelector(".sec.collapsed"));
     pane.classList.toggle("is-collapsed", collapsed);
   }
+  applyRailPaneSizes();
+}
+
+/**
+ * 读取左栏三块的高度比例。
+ *
+ * 存储缺失或内容损坏时回退到默认比例，避免异常数据把某一块压成 0。
+ */
+function readRailPaneSizes() {
+  if (Array.isArray(state.railPaneSizes) && state.railPaneSizes.length === 3) {
+    return state.railPaneSizes;
+  }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RAIL_PANE_SIZES_KEY) || "null");
+    if (Array.isArray(parsed) && parsed.length === 3
+      && parsed.every(value => Number.isFinite(value) && value > 0)) {
+      state.railPaneSizes = parsed;
+      return state.railPaneSizes;
+    }
+  } catch { /* 存储不可用时使用默认比例 */ }
+  state.railPaneSizes = [...RAIL_PANE_DEFAULT_SIZES];
+  return state.railPaneSizes;
+}
+
+/**
+ * 把高度比例写入左栏三块。
+ *
+ * 折叠块保持标题行高度，不参与剩余空间分配；展开时自动恢复原比例。
+ */
+function applyRailPaneSizes() {
+  const sizes = readRailPaneSizes();
+  dom.railStack.querySelectorAll(".rail-pane").forEach((pane, index) => {
+    pane.style.flexGrow = pane.classList.contains("is-collapsed") ? "0" : String(sizes[index]);
+  });
+}
+
+/**
+ * 按像素高度设置左栏三块比例，并同步到内存。
+ *
+ * 拖拽只改变相邻两块，第三块保持原像素高度；统一换算为百分比后，
+ * 窗口缩放时三块仍按用户设定的比例伸缩。
+ */
+function setRailPaneSizesByHeight(heights) {
+  const total = heights.reduce((sum, value) => sum + value, 0);
+  if (!Number.isFinite(total) || total <= 0) { return; }
+  state.railPaneSizes = heights.map(value => (value / total) * 100);
+  applyRailPaneSizes();
+}
+
+/** 保存左栏三块高度比例，刷新页面后沿用上次拖拽结果。 */
+function saveRailPaneSizes() {
+  try {
+    localStorage.setItem(RAIL_PANE_SIZES_KEY, JSON.stringify(readRailPaneSizes()));
+  } catch { /* 存储不可用时仅本次生效 */ }
 }
 
 /** 判断连接是否直接使用本地文件。 */
@@ -5788,6 +5850,75 @@ function wireSplitters() {
   };
   bind($("gutterLeft"), "rail");
   bind($("hsplit"), "editor");
+  wireRailPaneSplitters();
+  applyRailPaneSizes();
+}
+
+/**
+ * 绑定左栏「连接 / Schema / 收藏」之间的横向分隔条。
+ *
+ * 拖动只调整相邻两块，其余块保持原高度；存在折叠块时直接跳过拖拽，
+ * 双击分隔条恢复默认比例。
+ */
+function wireRailPaneSplitters() {
+  const panes = [...dom.railStack.querySelectorAll(".rail-pane")];
+  const allCollapsed = () => panes.some(pane => pane.classList.contains("is-collapsed"));
+  dom.railStack.querySelectorAll(".rail-split").forEach((splitter, index) => {
+    const before = panes[index];
+    const after = panes[index + 1];
+    if (!before || !after) { return; }
+
+    /** 按像素增量调整相邻两块，超出最小高度时截断。 */
+    const resize = (delta, heights) => {
+      const bounded = Math.max(
+        RAIL_PANE_MIN_HEIGHT - heights[index],
+        Math.min(heights[index + 1] - RAIL_PANE_MIN_HEIGHT, delta),
+      );
+      const next = heights.slice();
+      next[index] += bounded;
+      next[index + 1] -= bounded;
+      setRailPaneSizesByHeight(next);
+    };
+
+    splitter.addEventListener("pointerdown", event => {
+      if (allCollapsed()) { return; }
+      event.preventDefault();
+      splitter.setPointerCapture(event.pointerId);
+      splitter.classList.add("drag");
+      document.body.classList.add("row-drag");
+      const startY = event.clientY;
+      const startHeights = panes.map(pane => pane.getBoundingClientRect().height);
+      const move = moveEvent => resize(moveEvent.clientY - startY, startHeights);
+      const up = () => {
+        splitter.classList.remove("drag");
+        document.body.classList.remove("row-drag");
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        saveRailPaneSizes();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    });
+
+    // 双击恢复默认比例，便于用户快速回到初始布局。
+    splitter.addEventListener("dblclick", () => {
+      state.railPaneSizes = [...RAIL_PANE_DEFAULT_SIZES];
+      applyRailPaneSizes();
+      saveRailPaneSizes();
+    });
+
+    // 键盘上下箭头以 12 像素为步长调整，保留分隔条的无障碍操作。
+    splitter.addEventListener("keydown", event => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") { return; }
+      event.preventDefault();
+      if (allCollapsed()) { return; }
+      const heights = panes.map(pane => pane.getBoundingClientRect().height);
+      resize(event.key === "ArrowUp" ? -12 : 12, heights);
+      saveRailPaneSizes();
+    });
+  });
 }
 
 /* ── 事件绑定 ─────────────────────────────────────────────── */
