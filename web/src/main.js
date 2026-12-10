@@ -519,6 +519,7 @@ function renderConnectionsSection(conn) {
       <div class="conn-group ${collapsed ? "collapsed" : ""}">
         <button class="conn-group-head" type="button" data-action="toggle-group" data-group="${esc(group)}" aria-expanded="${collapsed ? "false" : "true"}">
           <span class="conn-group-caret ${collapsed ? "" : "open"}">${icon("chevronRight")}</span>
+          <span class="conn-group-folder" aria-hidden="true">${icon("folder")}</span>
           <span class="conn-group-name">${esc(group)}</span>
           <span class="conn-group-count">${items.length}</span>
         </button>
@@ -616,11 +617,12 @@ function renderSavedQueriesSection() {
 function renderDatabasePicker(conn) {
   if (!conn?.connected || databaseNames(conn).length <= 1) { return ""; }
   return `
-    <div class="db-pick">
+    <div class="db-pick" title="切换当前数据库">
       ${icon("database")}
       <select id="dbSelect" aria-label="数据库">
         ${renderDatabaseOptions(conn)}
       </select>
+      <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
     </div>`;
 }
 

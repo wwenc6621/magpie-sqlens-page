@@ -515,9 +515,10 @@ svg { display: block; }
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 1px 2px 5px;
-  height: 26px;
-  padding: 0 4px 0 7px;
+  margin: 2px 2px 6px;
+  height: 28px;
+  padding: 0 6px 0 7px;
+  border: 1px solid var(--line-2);
   border-radius: var(--r-s);
   background: var(--surface);
   color: var(--muted);
@@ -526,19 +527,41 @@ svg { display: block; }
   position: sticky;
   top: 0;
   z-index: 3;
-  box-shadow: 0 1px 0 var(--line);
+  cursor: pointer;
+  transition: border-color .12s ease, background .12s ease, box-shadow .12s ease;
+}
+.db-pick:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  color: var(--fg-2);
+}
+.db-pick:focus-within {
+  border-color: var(--accent);
+  color: var(--fg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .db-pick svg { width: 13px; height: 13px; flex: none; }
 .db-pick select {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  height: 26px;
   border: 0;
   background: none;
   color: var(--fg-2);
   font-size: var(--fs-s);
+  font-weight: 500;
   appearance: none;
+  cursor: pointer;
 }
+.db-pick-chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+}
+.db-pick-chevron svg { width: 12px; height: 12px; }
+.db-pick:hover .db-pick-chevron,
+.db-pick:focus-within .db-pick-chevron { color: var(--accent); }
 /* Schema 分区内的表名筛选，紧跟数据库切换条，随分区滚动。 */
 .schema-filter {
   display: flex;
@@ -1123,6 +1146,16 @@ table.grid {
 .conn-group-head:hover { background: var(--surface); color: var(--fg-2); }
 .conn-group-caret { width: 10px; flex: none; display: inline-flex; color: var(--faint); }
 .conn-group-caret svg { width: 9px; height: 9px; }
+.conn-group-folder {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+}
+.conn-group-folder svg { width: 12px; height: 12px; }
 .conn-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-group-count {
   min-width: 15px;
