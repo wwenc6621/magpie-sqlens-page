@@ -212,9 +212,6 @@ const state = {
     loaded: false,
   },
   filter: "",
-  // Schema 分区内的表名筛选，与左栏全局筛选相互独立。
-  tableFilter: "",
-  schemaFilterConnectionId: "",
   query: {
     running: false,
     controller: null,
@@ -373,12 +370,6 @@ function renderRail() {
   // 会把滚动容器一并重建并让 scrollTop 归零，因此先记录偏移，重绘后写回。
   const panes = [dom.railConnections, dom.railSchema, dom.railSaved];
   const scrollTops = panes.map(container => container?.querySelector(".sec-body")?.scrollTop || 0);
-  // 表名筛选框位于 Schema 分区内，重绘会替换输入框；记录焦点与光标位置，
-  // 重绘后恢复，否则连续输入第二个字符就会失焦。
-  const schemaFilter = dom.railSchema?.querySelector("#schemaFilter");
-  const filterFocus = schemaFilter && document.activeElement === schemaFilter
-    ? { caret: schemaFilter.selectionStart }
-    : null;
   dom.railMeta.textContent = `${state.connections.length} 连接`;
   dom.railConnections.innerHTML = renderConnectionsSection(conn);
   dom.railSchema.innerHTML = renderSchemaSection(conn);
@@ -388,14 +379,6 @@ function renderRail() {
     const body = container?.querySelector(".sec-body");
     if (body && top) { body.scrollTop = top; }
   });
-  if (filterFocus) {
-    const next = dom.railSchema?.querySelector("#schemaFilter");
-    if (next) {
-      next.focus();
-      const caret = Math.min(filterFocus.caret ?? next.value.length, next.value.length);
-      next.setSelectionRange(caret, caret);
-    }
-  }
   syncPaneCollapsed();
 }
 
@@ -656,19 +639,6 @@ function renderDatabaseOptions(conn) {
   return names.map(name => `<option value="${esc(name)}" ${name === current ? "selected" : ""}>${esc(name)}</option>`).join("");
 }
 
-/**
- * Schema 分区内的表名筛选框。
- *
- * 只在表树可用时出现；输入内容按表名子串匹配，不区分大小写。
- */
-function renderSchemaFilter() {
-  return `
-    <div class="schema-filter">
-      ${icon("search")}
-      <input id="schemaFilter" type="search" placeholder="筛选表名" value="${esc(state.tableFilter)}" autocomplete="off" spellcheck="false" aria-label="筛选表名">
-    </div>`;
-}
-
 /** Schema 与表树。 */
 function renderSchemaSection(conn) {
   if (!conn) {
@@ -685,8 +655,7 @@ function renderSchemaSection(conn) {
     return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">没有可显示的 schema，或当前数据库暂不支持结构浏览。</div>`);
   }
 
-  const tableQuery = state.tableFilter.trim().toLowerCase();
-  const filtering = Boolean(state.filter) || Boolean(tableQuery);
+  const filtering = Boolean(state.filter);
   // 单库连接隐藏重复的库名根节点，直接以 Tables / Views 分组作为根节点。
   const showSchemaRoot = state.schemas.length > 1;
   const rows = [];
@@ -699,10 +668,9 @@ function renderSchemaSection(conn) {
     const tables = state.tables.get(name) || [];
     const loading = state.schemaLoading.has(name);
     const visibleTables = tables.filter(table =>
-      matchesFilter(`${table.name} ${table.comment || ""} ${name}`)
-      && (!tableQuery || String(table.name).toLowerCase().includes(tableQuery)));
+      matchesFilter(`${table.name} ${table.comment || ""} ${name}`));
     // 筛选时显示命中数量，平时显示表总数。
-    const count = tableQuery
+    const count = filtering
       ? `${visibleTables.length}`
       : (tables.length ? `${tables.length}` : "");
     if (showSchemaRoot) {
@@ -783,7 +751,7 @@ function renderSchemaSection(conn) {
     <button class="ibtn" type="button" data-action="create-table" title="新建表">${icon("plus")}</button>
     <button class="ibtn" type="button" data-action="er-diagram" title="ER 图">${icon("share")}</button>
     <button class="ibtn" type="button" data-action="create-database" title="新建数据库">${icon("database")}</button>`;
-  return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${renderSchemaFilter()}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
+  return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
 }
 
 /** 判断连接是否为 Redis；Redis 走独立的键浏览分支。 */
@@ -1719,16 +1687,9 @@ async function loadDatabaseContext() {
   if (!conn || !conn.connected) {
     state.databases = [];
     state.schemas = [];
-    state.tableFilter = "";
-    state.schemaFilterConnectionId = "";
     renderRail();
     updateContext();
     return;
-  }
-  // 切换连接后清空表名筛选，避免上一个连接的条件让新连接的树看起来为空。
-  if (state.schemaFilterConnectionId !== conn.id) {
-    state.tableFilter = "";
-    state.schemaFilterConnectionId = conn.id;
   }
 
   editor?.setDialect(conn.type);
@@ -1888,7 +1849,6 @@ async function switchDatabase(database) {
       return;
     }
     state.schemas = [];
-    state.tableFilter = "";
     completionTableLoad = null;
     state.tables.clear();
     state.columns.clear();
@@ -5999,20 +5959,6 @@ function wireRail() {
     if (event.target.id === "dbSelect") { void switchDatabase(event.target.value); }
   });
 
-  // Schema 表名筛选：直接在分区内输入即时过滤，并自动展开尚未加载表的库。
-  dom.railStack.addEventListener("input", event => {
-    if (event.target.id !== "schemaFilter") { return; }
-    state.tableFilter = event.target.value;
-    renderRail();
-    if (!state.tableFilter.trim()) { return; }
-    for (const schema of state.schemas) {
-      const name = schema.name || schema;
-      if (!state.tables.has(name) && !state.schemaLoading.has(name)) {
-        void loadTables(name).catch(error => toast(error.message || String(error), "err"));
-      }
-    }
-  });
-
   dom.railStack.addEventListener("keydown", event => {
     if (event.key !== "Enter" && event.key !== " ") { return; }
     const target = event.target.closest("[data-action]");
@@ -6032,6 +5978,16 @@ function wireRail() {
   dom.railFilter.addEventListener("input", debounce(() => {
     state.filter = dom.railFilter.value.trim().toLowerCase();
     renderRail();
+    // 全局筛选命中表名时补充加载尚未读取的 schema，避免搜索结果遗漏。
+    const conn = activeConnection();
+    if (state.filter && conn?.connected && !isRedisConnection(conn)) {
+      for (const schema of state.schemas) {
+        const name = schema.name || schema;
+        if (!state.tables.has(name) && !state.schemaLoading.has(name)) {
+          void loadTables(name).catch(error => toast(error.message || String(error), "err"));
+        }
+      }
+    }
     void refreshRedisFilter();
   }, 120));
 
