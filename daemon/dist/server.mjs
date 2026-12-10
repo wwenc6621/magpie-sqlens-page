@@ -6614,6 +6614,96 @@ function firstToken(text) {
 }
 
 // daemon/src/services/query.ts
+var LIMIT_PUSHDOWN_DRIVERS = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql", "sqlite", "clickhouse"]);
+function stripSqlNoise(sql, hashComment) {
+  let out = "";
+  let i = 0;
+  const length = sql.length;
+  while (i < length) {
+    const char = sql[i];
+    const next = sql[i + 1];
+    if (char === "-" && next === "-" || hashComment && char === "#") {
+      while (i < length && sql[i] !== "\n") {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < length && !(sql[i] === "*" && sql[i + 1] === "/")) {
+        out += sql[i] === "\n" ? "\n" : " ";
+        i += 1;
+      }
+      if (i < length) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      const quote = char;
+      out += " ";
+      i += 1;
+      while (i < length) {
+        if (sql[i] === "\\" && quote !== "`") {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            out += "  ";
+            i += 2;
+            continue;
+          }
+          out += " ";
+          i += 1;
+          break;
+        }
+        out += sql[i] === "\n" ? "\n" : " ";
+        i += 1;
+      }
+      continue;
+    }
+    out += char;
+    i += 1;
+  }
+  return out;
+}
+function applyLimitPushdown(sql, maxRows, driverType) {
+  const text = String(sql ?? "").trim();
+  if (!LIMIT_PUSHDOWN_DRIVERS.has(driverType)) {
+    return { sql: text, applied: false };
+  }
+  if (!Number.isFinite(maxRows) || maxRows <= 0) {
+    return { sql: text, applied: false };
+  }
+  const body = text.replace(/[\s;]+$/, "");
+  const hashComment = driverType === "mysql" || driverType === "mariadb";
+  const code = stripSqlNoise(body, hashComment).trim();
+  if (!code) {
+    return { sql: text, applied: false };
+  }
+  if (!/^(select|with)\b/i.test(code)) {
+    return { sql: text, applied: false };
+  }
+  if (code.includes(";")) {
+    return { sql: text, applied: false };
+  }
+  if (/\b(limit|offset|fetch|into|format|settings|for\s+update|for\s+share|lock\s+in\s+share\s+mode)\b/i.test(code)) {
+    return { sql: text, applied: false };
+  }
+  if (/\\[gG]\s*$/.test(code)) {
+    return { sql: text, applied: false };
+  }
+  if (/\b(insert|update|delete|merge|create|drop|alter|truncate|grant|revoke)\b/i.test(code)) {
+    return { sql: text, applied: false };
+  }
+  return { sql: `${body}
+LIMIT ${Math.floor(maxRows) + 1}`, applied: true };
+}
 function serializeCell(value) {
   if (value === null || value === void 0) {
     return null;
@@ -6671,16 +6761,24 @@ var QueryService = class {
       }
     }
     const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6e4;
+    const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0 ? Math.floor(Number(options.maxRows)) : 1e3;
     const started = Date.now();
+    let executedSql = trimmed;
+    if (!options.guard) {
+      const pushdown = applyLimitPushdown(trimmed, maxRows, entry.driver.driverType);
+      if (pushdown.applied) {
+        executedSql = pushdown.sql;
+        this.logger.logInfo(`[query] limit pushdown maxRows=${maxRows} sql=${executedSql}`);
+      }
+    }
     let result;
     try {
-      result = await this.withTimeout(entry.driver.query(trimmed), timeoutMs, () => entry.driver.cancelQuery());
+      result = await this.withTimeout(entry.driver.query(executedSql), timeoutMs, () => entry.driver.cancelQuery());
     } catch (error) {
       this.logger.logError(`Query failed on ${entry.config.name}`, error);
       throw error;
     }
-    this.logger.logSQL(trimmed, Date.now() - started);
-    const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0 ? Math.floor(Number(options.maxRows)) : 1e3;
+    this.logger.logSQL(executedSql, Date.now() - started);
     if (result.rows.length > maxRows) {
       result = { ...result, rows: result.rows.slice(0, maxRows), truncated: true };
     }
