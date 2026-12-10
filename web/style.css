@@ -483,7 +483,23 @@ svg { display: block; }
 .row-tail { flex: none; color: var(--faint); font: 9.5px/1 var(--mono); }
 .row:hover .row-tail { display: none; }
 
-/* 连接类型图标：未连接使用灰色资源，已连接使用品牌色资源。 */
+/* 连接状态圆点：已连接显示绿色，未连接显示灰色，自定义颜色覆盖默认绿色。 */
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--c, var(--green));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--green)) 16%, transparent);
+}
+.conn-dot.off { background: var(--faint); box-shadow: none; opacity: .45; }
+/* 连接类型图标固定在行尾，未连接使用灰色资源，已连接使用品牌色资源。 */
+.conn-type-slot {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
 .conn-type-icon {
   width: 14px;
   height: 14px;
@@ -1379,15 +1395,7 @@ table.grid {
   padding: 1px 4px 1px 17px;
   gap: 6px;
 }
-.conn-type {
-  margin-left: auto;
-  flex: none;
-  color: var(--faint);
-  font: 9px/1 var(--mono);
-  letter-spacing: .03em;
-  text-transform: uppercase;
-}
-.conn-row:hover .conn-type { display: none; }
+.conn-row:hover .conn-type-slot { display: none; }
 .conn-row .row-actions { margin-left: 1px; }
 .conn-group-head {
   background: color-mix(in srgb, var(--fg) 2.5%, transparent);
