@@ -723,11 +723,23 @@ th,
   text-transform: none;
   color: inherit;
 }
-.column-menu-item label span {
+.column-menu-name {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 列名后的注释摘要使用浅色小字，保持与列名同一行，超长部分由文案截断。 */
+.column-menu-comment {
+  flex: 0 0 auto;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+  font-size: 10px;
+  opacity: 0.85;
 }
 .column-menu-move { display: inline-flex; gap: 3px; }
 .column-menu-move button,
