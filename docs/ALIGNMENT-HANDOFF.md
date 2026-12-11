@@ -425,7 +425,7 @@ npx tsc --noEmit
 
 新会话启动提示：
 
-> 继续 `/Users/wwenc/Documents/code/extensions/magpie-sqlens-page` 的后续工作。先读 `docs/ALIGNMENT-HANDOFF.md` 和 `README.md`；令牌失效、图表、仪表盘与 ER 图均已完成并验收，不要重复排查。修改源码后运行 `node build.mjs`、`npm run build:webview`、`npm test`、`npx tsc --noEmit`，并用 Thorium 实测。不要提交 git，不要创建分支，不要使用 Thorium 以外的浏览器。
+> 继续 `magpie-sqlens-page` 仓库的后续工作。先读 `docs/ALIGNMENT-HANDOFF.md` 和 `README.md`；令牌失效、图表、仪表盘与 ER 图均已完成并验收，不要重复排查。修改源码后运行 `node build.mjs`、`npm run build:webview`、`npm test`、`npx tsc --noEmit`，并用 Thorium 实测。不要提交 git，不要创建分支，不要使用 Thorium 以外的浏览器。
 
 ## 关键文件索引
 

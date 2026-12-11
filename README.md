@@ -32,7 +32,7 @@
 ```bash
 npm install
 npm run build
-magpie plugin add /Users/wwenc/Documents/code/extensions/magpie-sqlens-page
+magpie plugin add .
 ```
 
 也可以从远端安装，或直接使用命令行安装：
