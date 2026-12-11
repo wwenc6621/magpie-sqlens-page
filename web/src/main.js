@@ -9,6 +9,7 @@ import { api, onUnauthorized, setToken, stream, UnauthorizedError } from "./api.
 import { applyTheme, listenTheme, readInitialTheme } from "./theme.js";
 import { localeFromHash, setLocale, t } from "./locale.js";
 import { createEditor } from "./editor.js";
+import { initAssistant } from "./assistant.js";
 import {
   clearResults as clearReactResults,
   openDashboard as openReactDashboard,
@@ -420,6 +421,31 @@ function activeConnection() {
   return state.connections.find(item => item.id === state.activeId)
     || state.connections.find(item => item.connected)
     || null;
+}
+
+/**
+ * 组装 AI 对话所需的编辑器上下文。
+ *
+ * 只传递连接标识、驱动类型、数据库与当前文本，不包含账号密码；
+ * 完整表结构由模型按需通过工具读取。
+ */
+function assistantContext() {
+  const conn = activeConnection();
+  const database = state.currentDatabase || "";
+  const schema = database && state.schemas.includes(database) ? database : "";
+  const sql = editor?.getValue() || "";
+  const selection = editor?.getSelection() || "";
+  return {
+    ...(conn ? {
+      connectionId: conn.id,
+      name: conn.name,
+      type: conn.type,
+    } : {}),
+    ...(database ? { database } : {}),
+    ...(schema ? { schema } : {}),
+    ...(sql ? { sql } : {}),
+    ...(selection ? { selection } : {}),
+  };
 }
 
 /** 根据连接类型选择标识符引用方式。 */
@@ -1055,6 +1081,8 @@ function updateContext() {
   } else if (!state.query.running) {
     setStatus("ok", `${conn.name} 已连接`);
   }
+  // 对话栏据此刷新底部的连接上下文提示，不直接读取页面内部状态。
+  window.dispatchEvent(new CustomEvent("sqlens:connection-changed"));
 }
 
 /**
@@ -7478,6 +7506,27 @@ async function boot() {
   await waitForWorkbench();
   initEditor();
   wireRunShortcuts();
+  // 对话栏在编辑器就绪后初始化，生成结果需要直接落到当前页签。
+  void initAssistant({
+    getContext: assistantContext,
+    insertCode: code => {
+      if (editor) {
+        editor.replaceSelection(code);
+      } else {
+        addEditorTab(code, "AI 生成");
+      }
+    },
+    addTab: code => { addEditorTab(code, "AI 生成"); },
+    runCode: code => { void runQuery(code, { keepEditor: true }); },
+    copyText: writeClipboard,
+    toast,
+    prompt: openPrompt,
+    confirm: openConfirm,
+    closeModal,
+  }).catch(error => {
+    console.error("[sqlens] AI 对话栏初始化失败", error);
+    toast(error?.message || String(error), "err");
+  });
   wireRail();
   wireTableMenu();
   wireWorkbench();

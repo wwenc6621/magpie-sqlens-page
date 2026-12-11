@@ -9,7 +9,7 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
 
 // daemon/src/server.ts
 import http from "node:http";
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 
 // daemon/src/core/drivers/DatabaseDriver.ts
 var BaseDriver = class {
@@ -12041,11 +12041,842 @@ var AiActivityService = class {
   }
 };
 
+// daemon/src/services/assistantAgent.ts
+import { existsSync as existsSync7, readFileSync as readFileSync7, statSync } from "node:fs";
+import { join as join10 } from "node:path";
+
+// daemon/src/core/utils/configDir.ts
+import { chmodSync as chmodSync2, existsSync as existsSync6, mkdirSync as mkdirSync6 } from "node:fs";
+import { homedir as homedir9 } from "node:os";
+import { join as join9 } from "node:path";
+function sqlensConfigDir() {
+  return process.env.SQLENS_PAGE_CONFIG || join9(process.env.XDG_CONFIG_HOME || join9(homedir9(), ".config"), "magpie", "sqlens-page");
+}
+function ensurePrivateDir(dir) {
+  if (!existsSync6(dir)) {
+    mkdirSync6(dir, { recursive: true, mode: 448 });
+  }
+  try {
+    chmodSync2(dir, 448);
+  } catch {
+  }
+  return dir;
+}
+
+// daemon/src/services/assistantAgent.ts
+var DISABLED_NOTICE = "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B";
+var AssistantAgentService = class {
+  filePath;
+  logger = Logger.getInstance();
+  cachedMtime = -1;
+  cached = null;
+  /**
+   * 创建配置读取服务。
+   *
+   * 允许测试注入配置路径，默认指向 magpie 的 sqlens-page 配置目录。
+   */
+  constructor(filePath) {
+    this.filePath = filePath || join10(sqlensConfigDir(), "agent.json");
+  }
+  /**
+   * 读取可下发的配置。
+   *
+   * 未启用、文件缺失或解析失败时返回 enabled: false，并给出统一引导，
+   * 不静默回退到 magpie 的全量模型。
+   */
+  getConfig() {
+    const connection = this.connection();
+    if (!connection || !connection.models.length) {
+      return { enabled: false, models: [], notice: DISABLED_NOTICE };
+    }
+    return {
+      enabled: true,
+      models: connection.models,
+      defaultModel: connection.models[0]?.id
+    };
+  }
+  /**
+   * 读取网关连接配置。
+   *
+   * 仅由对话代理调用；页面接口必须使用 getConfig()，避免密钥外泄。
+   */
+  connection() {
+    let mtime = -1;
+    try {
+      if (!existsSync7(this.filePath)) {
+        this.cached = null;
+        this.cachedMtime = -1;
+        return null;
+      }
+      mtime = statSync(this.filePath).mtimeMs;
+    } catch (error) {
+      this.logger.logError("[assistant] \u8BFB\u53D6 agent \u914D\u7F6E\u72B6\u6001\u5931\u8D25", error);
+      return this.cached;
+    }
+    if (this.cached && mtime === this.cachedMtime) {
+      return this.cached;
+    }
+    try {
+      const raw = JSON.parse(readFileSync7(this.filePath, "utf8"));
+      const parsed = this.parse(raw);
+      this.cached = parsed;
+      this.cachedMtime = mtime;
+      this.logger.logInfo(
+        `[assistant] agent \u914D\u7F6E\u5DF2\u52A0\u8F7D\uFF1A${parsed ? `${parsed.models.length} \u4E2A\u6A21\u578B` : "\u672A\u542F\u7528"}`
+      );
+      return parsed;
+    } catch (error) {
+      this.logger.logError("[assistant] agent \u914D\u7F6E\u89E3\u6790\u5931\u8D25", error);
+      this.cached = null;
+      this.cachedMtime = mtime;
+      return null;
+    }
+  }
+  /**
+   * 校验并裁剪 agent 配置字段。
+   *
+   * baseURL 必须是 http(s) 地址；模型必须有非空 id，其余字段缺失时补默认值。
+   */
+  parse(raw) {
+    const baseURL = typeof raw.baseURL === "string" ? raw.baseURL.trim() : "";
+    const gatewayKey = typeof raw.gatewayKey === "string" ? raw.gatewayKey.trim() : "";
+    if (!/^https?:\/\//i.test(baseURL) || !gatewayKey) {
+      this.logger.logInfo("[assistant] agent \u914D\u7F6E\u7F3A\u5C11 baseURL \u6216 gatewayKey\uFF0C\u6309\u672A\u542F\u7528\u5904\u7406");
+      return null;
+    }
+    const models = Array.isArray(raw.models) ? raw.models.filter((item) => Boolean(item) && typeof item === "object").map((item) => ({
+      id: String(item.id ?? "").trim(),
+      name: String(item.name ?? item.id ?? "").trim(),
+      ...typeof item.context === "number" ? { context: item.context } : {},
+      ...typeof item.output === "number" ? { output: item.output } : {},
+      ...typeof item.images === "boolean" ? { images: item.images } : {},
+      ...Array.isArray(item.efforts) ? { efforts: item.efforts } : {}
+    })).filter((model) => Boolean(model.id)) : [];
+    return { baseURL: baseURL.replace(/\/+$/, ""), gatewayKey, models };
+  }
+};
+
+// daemon/src/services/assistant.ts
+import { randomBytes as randomBytes5 } from "node:crypto";
+
+// daemon/src/services/toolActivity.ts
+function summarizeToolArgs(name, args) {
+  const sql = typeof args.sql === "string" ? args.sql.trim() : "";
+  if (sql) {
+    return sql.replace(/\s+/g, " ").slice(0, 300);
+  }
+  const pairs = Object.entries(args).filter(([, value]) => value !== void 0 && value !== null && value !== "").map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`);
+  if (!pairs.length) {
+    return name;
+  }
+  return pairs.join(", ");
+}
+function recordToolActivity(input) {
+  const { connections: connections2, aiActivity: aiActivity2, name, args, client, startedAt, output, error } = input;
+  const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
+  let connectionName;
+  try {
+    connectionName = connections2.list().find((item) => item.id === connectionId)?.name;
+  } catch {
+    connectionName = void 0;
+  }
+  const result = output;
+  const rowCount = Array.isArray(result?.rows) ? result.rows.length : typeof result?.affectedRows === "number" ? result.affectedRows : void 0;
+  const errorText = error instanceof Error ? error.message : error ? String(error) : "";
+  const blocked = /blocked|not allowed|read-only|read only|Multiple statements/i.test(errorText);
+  aiActivity2.add({
+    tool: name,
+    client,
+    argsSummary: summarizeToolArgs(name, args),
+    ...typeof args.sql === "string" && args.sql.trim() ? { sql: String(args.sql) } : {},
+    ...connectionName ? { connectionName } : {},
+    durationMs: Date.now() - startedAt,
+    ...rowCount === void 0 ? {} : { rowCount },
+    success: !error,
+    ...errorText ? { error: errorText } : {},
+    ...blocked ? { blocked: true } : {}
+  });
+}
+
+// daemon/src/services/assistant.ts
+var MAX_TOOL_ROUNDS = 3;
+var TOOL_RESULT_ROWS = 20;
+var TOOL_RESULT_CHARS = 12e3;
+var CONTEXT_CHARS = 4e3;
+var HISTORY_MESSAGES = 20;
+var ALLOWED_TOOLS = /* @__PURE__ */ new Set([
+  "list_connections",
+  "list_databases",
+  "list_schemas",
+  "list_tables",
+  "search_schema",
+  "describe_table",
+  "table_stats",
+  "explain_query",
+  "run_query"
+]);
+var AssistantService = class {
+  agent;
+  conversations;
+  aiActivity;
+  tools;
+  logger = Logger.getInstance();
+  /**
+   * 创建对话服务。
+   *
+   * 工具执行复用 daemon 的统一入口，因此 MCP 的连接与表白名单、
+   * 只读限制和行数上限都会同样生效。
+   */
+  constructor(dependencies) {
+    this.agent = dependencies.agent;
+    this.conversations = dependencies.conversations;
+    this.aiActivity = dependencies.aiActivity;
+    this.tools = dependencies.tools;
+  }
+  /**
+   * 处理一次流式对话请求。
+   *
+   * 校验会话与模型后写入用户消息，随后按轮次调用网关；工具调用结果回填
+   * 给模型继续生成，最终把助手消息持久化。所有事件都通过 SSE 发送，
+   * 客户端断开时中止上游请求。
+   */
+  async stream(body, req, res) {
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      connection: "keep-alive",
+      "x-accel-buffering": "no"
+    });
+    const controller = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        this.logger.logInfo("[assistant] \u5BA2\u6237\u7AEF\u65AD\u5F00\uFF0C\u4E2D\u6B62\u4E0A\u6E38\u8BF7\u6C42");
+        controller.abort();
+      }
+    });
+    const send = (event) => {
+      if (res.destroyed || res.writableEnded) {
+        return;
+      }
+      try {
+        res.write(`data: ${JSON.stringify(event)}
+
+`);
+      } catch {
+      }
+    };
+    const conversationId = String(body.conversationId || "").trim();
+    const conversation = conversationId ? this.conversations.get(conversationId) : null;
+    if (!conversation) {
+      send({ type: "error", message: "\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF0C\u8BF7\u65B0\u5EFA\u4F1A\u8BDD\u540E\u91CD\u8BD5" });
+      res.end();
+      return;
+    }
+    const connection = this.agent.connection();
+    if (!connection || !connection.models.length) {
+      send({ type: "error", message: "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B" });
+      res.end();
+      return;
+    }
+    const model = String(body.model || conversation.model || connection.models[0]?.id || "").trim();
+    if (!connection.models.some((item) => item.id === model)) {
+      send({ type: "error", message: "\u6240\u9009\u6A21\u578B\u672A\u5728 magpie Agents \u9875\u9762\u6388\u6743\u7ED9 Sqlens" });
+      res.end();
+      return;
+    }
+    const message = String(body.message || "").trim();
+    if (!message) {
+      send({ type: "error", message: "\u6D88\u606F\u4E0D\u80FD\u4E3A\u7A7A" });
+      res.end();
+      return;
+    }
+    const context = this.normalizeContext(body.context);
+    const userMessage = this.message("user", message);
+    this.conversations.update(conversation.id, {
+      model,
+      ...context ? { connection: this.connectionOf(context) } : {}
+    });
+    this.conversations.appendMessages(conversation.id, [userMessage]);
+    this.logger.logInfo(
+      `[assistant] \u5BF9\u8BDD\u5F00\u59CB\uFF1A${conversation.id}\uFF0C\u6A21\u578B ${model}\uFF0C\u8FDE\u63A5 ${context?.name || context?.connectionId || "\u65E0"}`
+    );
+    const history2 = conversation.messages.filter((item) => item.role === "user" || item.role === "assistant").slice(-HISTORY_MESSAGES).map((item) => ({ role: item.role, content: item.content }));
+    const messages = [
+      { role: "system", content: this.systemPrompt(context) },
+      ...history2,
+      { role: "user", content: message }
+    ];
+    let visible = "";
+    const usedTools = [];
+    let toolRounds = 0;
+    try {
+      while (true) {
+        const result = await this.callUpstream(
+          connection,
+          model,
+          messages,
+          controller.signal,
+          (delta) => {
+            visible += delta;
+            send({ type: "delta", content: delta });
+          }
+        );
+        if (!result.toolCalls.length) {
+          break;
+        }
+        if (toolRounds >= MAX_TOOL_ROUNDS) {
+          this.logger.logInfo(`[assistant] \u5DF2\u8FBE\u5230\u5DE5\u5177\u8F6E\u6B21\u4E0A\u9650\uFF1A${conversation.id}`);
+          send({ type: "notice", message: "\u5DF2\u8FBE\u5230\u5DE5\u5177\u8C03\u7528\u4E0A\u9650\uFF0C\u4EE5\u4E0B\u4E3A\u5F53\u524D\u7ED3\u8BBA" });
+          break;
+        }
+        toolRounds += 1;
+        messages.push({
+          role: "assistant",
+          content: result.content || null,
+          tool_calls: result.toolCalls
+        });
+        for (const call of result.toolCalls) {
+          usedTools.push(call.function.name);
+          const output = await this.runTool(call, send);
+          messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: output
+          });
+        }
+      }
+      if (visible.trim()) {
+        const assistantMessage = this.message("assistant", visible.trim(), usedTools);
+        this.conversations.appendMessages(conversation.id, [assistantMessage]);
+      }
+      const latest = this.conversations.get(conversation.id);
+      send({
+        type: "done",
+        messageId: randomBytes5(4).toString("hex"),
+        title: latest?.title,
+        tools: usedTools,
+        toolRounds
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        if (visible.trim()) {
+          this.conversations.appendMessages(conversation.id, [
+            this.message("assistant", visible.trim(), usedTools)
+          ]);
+        }
+        this.logger.logInfo(`[assistant] \u5BF9\u8BDD\u88AB\u4E2D\u65AD\uFF1A${conversation.id}`);
+      } else {
+        const messageText = error instanceof Error ? error.message : String(error);
+        this.logger.logError("[assistant] \u5BF9\u8BDD\u5931\u8D25", error);
+        send({ type: "error", message: messageText });
+      }
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  }
+  /**
+   * 调用网关的流式 Chat Completions 接口。
+   *
+   * 逐块解析 SSE，内容通过回调实时下发；工具调用的参数可能分片到达，
+   * 需要按 index 累积后再 JSON 解析。
+   */
+  async callUpstream(connection, model, messages, signal, onDelta) {
+    const tools = toolDefinitions().filter((item) => ALLOWED_TOOLS.has(item.name)).map((item) => ({
+      type: "function",
+      function: {
+        name: item.name,
+        description: item.description,
+        parameters: item.parameters
+      }
+    }));
+    const response = await fetch(`${connection.baseURL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${connection.gatewayKey}`,
+        "content-type": "application/json",
+        accept: "text/event-stream"
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+        ...tools.length ? { tools } : {}
+      }),
+      signal
+    });
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 500);
+      throw new Error(`\u6A21\u578B\u7F51\u5173\u8FD4\u56DE ${response.status}${detail ? `\uFF1A${detail}` : ""}`);
+    }
+    if (!response.body) {
+      throw new Error("\u6A21\u578B\u7F51\u5173\u6CA1\u6709\u8FD4\u56DE\u6570\u636E\u6D41");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const toolCalls = /* @__PURE__ */ new Map();
+    let content = "";
+    let finishReason = "";
+    let buffer = "";
+    const consume = (block) => {
+      const payload = block.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n").trim();
+      if (!payload || payload === "[DONE]") {
+        return;
+      }
+      let chunk;
+      try {
+        chunk = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      for (const choice of chunk.choices || []) {
+        const delta = choice.delta || {};
+        if (delta.content) {
+          content += delta.content;
+          onDelta(delta.content);
+        }
+        for (const item of delta.tool_calls || []) {
+          const index = Number(item.index) || 0;
+          const current = toolCalls.get(index) || {
+            id: "",
+            type: "function",
+            function: { name: "", arguments: "" }
+          };
+          if (item.id) {
+            current.id = item.id;
+          }
+          if (item.function?.name) {
+            current.function.name += item.function.name;
+          }
+          if (item.function?.arguments) {
+            current.function.arguments += item.function.arguments;
+          }
+          toolCalls.set(index, current);
+        }
+        if (choice.finish_reason) {
+          finishReason = choice.finish_reason;
+        }
+      }
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        consume(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    if (buffer.trim()) {
+      consume(buffer);
+    }
+    return {
+      content,
+      finishReason,
+      toolCalls: [...toolCalls.entries()].sort((left, right) => left[0] - right[0]).map(([, call]) => call).filter((call) => Boolean(call.function.name))
+    };
+  }
+  /**
+   * 执行一次模型工具调用。
+   *
+   * 白名单之外的工具直接返回错误文本，让模型自行修正；执行结果按行数
+   * 与字符数截断后回填，完整数据仍进入 AI 活动记录。
+   */
+  async runTool(call, send) {
+    const name = call.function.name;
+    let args;
+    try {
+      args = this.parseArguments(call.function.arguments);
+    } catch {
+      const summary2 = summarizeToolArgs(name, {});
+      send({ type: "tool", name, status: "error", summary: summary2, message: "\u53C2\u6570\u4E0D\u662F\u5408\u6CD5 JSON" });
+      return JSON.stringify({ error: "Tool arguments must be a JSON object" });
+    }
+    const summary = summarizeToolArgs(name, args);
+    if (!ALLOWED_TOOLS.has(name)) {
+      send({ type: "tool", name, status: "error", summary, message: "\u5DE5\u5177\u4E0D\u5728\u5141\u8BB8\u8303\u56F4\u5185" });
+      return JSON.stringify({ error: `Tool ${name} is not allowed` });
+    }
+    send({ type: "tool", name, status: "running", summary });
+    const startedAt = Date.now();
+    try {
+      const output = await executeTool(name, args, this.tools);
+      recordToolActivity({
+        connections: this.tools.connections,
+        aiActivity: this.aiActivity,
+        name,
+        args,
+        client: "Sqlens AI",
+        startedAt,
+        output
+      });
+      send({ type: "tool", name, status: "ok", summary, durationMs: Date.now() - startedAt });
+      this.logger.logInfo(`[assistant] \u5DE5\u5177\u5B8C\u6210\uFF1A${name} ${Date.now() - startedAt}ms`);
+      return JSON.stringify(this.compactOutput(output));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      recordToolActivity({
+        connections: this.tools.connections,
+        aiActivity: this.aiActivity,
+        name,
+        args,
+        client: "Sqlens AI",
+        startedAt,
+        error
+      });
+      send({ type: "tool", name, status: "error", summary, message, durationMs: Date.now() - startedAt });
+      this.logger.logError(`[assistant] \u5DE5\u5177\u5931\u8D25\uFF1A${name}`, error);
+      return JSON.stringify({ error: message });
+    }
+  }
+  /**
+   * 把工具结果裁剪为适合回填模型的结构。
+   *
+   * 表格结果保留列名、总行数与前 20 行；其他结果序列化后按字符数截断。
+   */
+  compactOutput(output) {
+    if (output && typeof output === "object") {
+      const result = output;
+      if (Array.isArray(result.rows)) {
+        return {
+          columns: result.columns ?? [],
+          rowCount: result.rows.length,
+          rows: result.rows.slice(0, TOOL_RESULT_ROWS),
+          truncated: result.rows.length > TOOL_RESULT_ROWS
+        };
+      }
+    }
+    let text = "";
+    try {
+      text = JSON.stringify(output);
+    } catch {
+      text = String(output);
+    }
+    if (!text) {
+      return null;
+    }
+    return text.length > TOOL_RESULT_CHARS ? { truncated: true, preview: text.slice(0, TOOL_RESULT_CHARS) } : output;
+  }
+  /** 解析工具参数；非 JSON 对象时返回空对象，由执行层给出明确错误。 */
+  parseArguments(raw) {
+    if (!raw.trim()) {
+      return {};
+    }
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  }
+  /**
+   * 生成系统提示。
+   *
+   * 提示词只描述当前编辑器上下文与输出格式，不预置表结构；模型需要
+   * 先调用工具确认字段，避免凭猜测生成不存在的列。
+   */
+  systemPrompt(context) {
+    const type = String(context?.type || "").toLowerCase();
+    const format = this.outputFormat(type);
+    const selection = String(context?.selection || "").trim().slice(0, CONTEXT_CHARS);
+    const sql = String(context?.sql || "").trim().slice(0, CONTEXT_CHARS);
+    const lines = [
+      "\u4F60\u662F Sqlens \u7684\u6570\u636E\u5E93\u52A9\u624B\uFF0C\u5E2E\u52A9\u7528\u6237\u7F16\u5199\u53EF\u5728\u5F53\u524D\u7F16\u8F91\u5668\u4E2D\u6267\u884C\u7684\u67E5\u8BE2\u8BED\u53E5\u3002",
+      "\u6D89\u53CA\u8868\u540D\u3001\u5B57\u6BB5\u540D\u6216\u6570\u636E\u89C4\u6A21\u65F6\uFF0C\u5148\u8C03\u7528\u5DE5\u5177\u786E\u8BA4\uFF0C\u4E0D\u8981\u731C\u6D4B\uFF1B\u5DE5\u5177\u7ED3\u679C\u53EA\u5305\u542B\u524D 20 \u884C\u3002",
+      "\u53EA\u751F\u6210\u53EA\u8BFB\u64CD\u4F5C\uFF1B\u4E0D\u8981\u8C03\u7528 write_query\uFF0C\u4E5F\u4E0D\u8981\u5EFA\u8BAE\u5728\u672A\u786E\u8BA4\u7684\u60C5\u51B5\u4E0B\u6267\u884C\u5199\u64CD\u4F5C\u6216 DDL\u3002",
+      "\u9700\u8981\u9A8C\u8BC1\u8BED\u53E5\u65F6\u53EF\u4EE5\u4F7F\u7528 run_query\uFF0C\u4F46\u5E94\u4F7F\u7528 LIMIT \u63A7\u5236\u8FD4\u56DE\u884C\u6570\u3002",
+      `\u5355\u6B21\u56DE\u7B54\u6700\u591A\u6267\u884C ${MAX_TOOL_ROUNDS} \u8F6E\u5DE5\u5177\u8C03\u7528\u3002`,
+      "\u751F\u6210\u7ED3\u679C\u5FC5\u987B\u653E\u5728\u5E26\u8BED\u8A00\u6807\u8BB0\u7684\u4EE3\u7801\u5757\u4E2D\uFF0C\u4EE3\u7801\u5757\u5185\u53EA\u653E\u53EF\u76F4\u63A5\u6267\u884C\u7684\u8BED\u53E5\u3002",
+      "\u56DE\u7B54\u4F7F\u7528\u7B80\u4F53\u4E2D\u6587\uFF0C\u5148\u7ED9\u7ED3\u8BBA\uFF0C\u518D\u7ED9\u5FC5\u8981\u8BF4\u660E\u3002",
+      `\u8F93\u51FA\u683C\u5F0F\uFF1A${format}`
+    ];
+    if (context?.name || context?.connectionId) {
+      lines.push(`\u5F53\u524D\u8FDE\u63A5\uFF1A${context.name || context.connectionId}`);
+    }
+    if (type) {
+      lines.push(`\u9A71\u52A8\u7C7B\u578B\uFF1A${type}`);
+    }
+    if (context?.database) {
+      lines.push(`\u5F53\u524D\u6570\u636E\u5E93\uFF1A${context.database}`);
+    }
+    if (context?.schema) {
+      lines.push(`\u5F53\u524D schema\uFF1A${context.schema}`);
+    }
+    if (sql) {
+      lines.push("\u5F53\u524D\u7F16\u8F91\u5668\u5185\u5BB9\uFF1A");
+      lines.push("```");
+      lines.push(sql);
+      lines.push("```");
+    }
+    if (selection) {
+      lines.push("\u5F53\u524D\u9009\u533A\uFF08\u7528\u6237\u5E0C\u671B\u4F18\u5148\u5904\u7406\uFF09\uFF1A");
+      lines.push("```");
+      lines.push(selection);
+      lines.push("```");
+    }
+    return lines.join("\n");
+  }
+  /** 按驱动类型返回输出格式约束。 */
+  outputFormat(type) {
+    if (type === "redis") {
+      return "\u4F7F\u7528 ```redis \u4EE3\u7801\u5757\uFF0C\u6BCF\u884C\u4E00\u6761 redis-cli \u547D\u4EE4\uFF0C\u4E0D\u8981\u6DFB\u52A0\u884C\u53F7\u6216\u63D0\u793A\u7B26\u3002";
+    }
+    if (type === "elasticsearch") {
+      return "\u4F7F\u7528 ```http \u4EE3\u7801\u5757\uFF0C\u6309 Kibana Console \u683C\u5F0F\u4E66\u5199\uFF1A\u9996\u884C METHOD /path?query\uFF0C\u7A7A\u884C\u540E\u63A5 JSON \u8BF7\u6C42\u4F53\u3002";
+    }
+    if (type === "mongodb") {
+      return "\u4F7F\u7528 ```javascript \u4EE3\u7801\u5757\uFF0C\u6309 mongosh \u8BED\u6CD5\u4E66\u5199\u3002";
+    }
+    return "\u4F7F\u7528 ```sql \u4EE3\u7801\u5757\uFF0C\u8BED\u53E5\u4EE5\u5206\u53F7\u7ED3\u5C3E\uFF0C\u6807\u8BC6\u7B26\u5F15\u7528\u65B9\u5F0F\u4E0E\u5F53\u524D\u9A71\u52A8\u4E00\u81F4\u3002";
+  }
+  /** 归一化页面传入的连接上下文，只保留展示与提示所需字段。 */
+  normalizeContext(input) {
+    if (!input || typeof input !== "object") {
+      return void 0;
+    }
+    const text = (value) => String(value ?? "").trim();
+    const context = {
+      ...text(input.connectionId) ? { connectionId: text(input.connectionId) } : {},
+      ...text(input.name) ? { name: text(input.name) } : {},
+      ...text(input.type) ? { type: text(input.type) } : {},
+      ...text(input.database) ? { database: text(input.database) } : {},
+      ...text(input.schema) ? { schema: text(input.schema) } : {},
+      ...text(input.sql) ? { sql: text(input.sql) } : {},
+      ...text(input.selection) ? { selection: text(input.selection) } : {}
+    };
+    return Object.keys(context).length ? context : void 0;
+  }
+  /** 把对话上下文转换为会话文件中的连接元信息。 */
+  connectionOf(context) {
+    return {
+      ...context.connectionId ? { id: context.connectionId } : {},
+      ...context.name ? { name: context.name } : {},
+      ...context.type ? { type: context.type } : {},
+      ...context.database ? { database: context.database } : {},
+      ...context.schema ? { schema: context.schema } : {}
+    };
+  }
+  /** 构造一条待持久化的消息。 */
+  message(role, content, tools) {
+    return {
+      id: randomBytes5(8).toString("hex"),
+      role,
+      content,
+      createdAt: Date.now(),
+      ...tools?.length ? { tools: [...new Set(tools)] } : {}
+    };
+  }
+};
+
+// daemon/src/services/conversations.ts
+import { randomBytes as randomBytes6 } from "node:crypto";
+import {
+  existsSync as existsSync8,
+  readdirSync,
+  readFileSync as readFileSync8,
+  renameSync as renameSync5,
+  unlinkSync,
+  writeFileSync as writeFileSync6
+} from "node:fs";
+import { join as join11 } from "node:path";
+var ID_PATTERN = /^[a-f0-9]{8,64}$/;
+var MAX_TITLE = 80;
+var ConversationService = class {
+  dir;
+  logger = Logger.getInstance();
+  /**
+   * 创建会话服务。
+   *
+   * 允许测试注入目录；目录在首次使用时创建并收紧为 0700。
+   */
+  constructor(dir) {
+    this.dir = dir || join11(sqlensConfigDir(), "conversations");
+  }
+  /**
+   * 列出会话元信息。
+   *
+   * 按更新时间倒序返回，支持 offset/limit 分页；单个文件损坏时跳过，
+   * 不影响其余会话展示。
+   */
+  list(offset = 0, limit = 50) {
+    const start = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+    const size = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
+    const items = [];
+    let files = [];
+    try {
+      files = readdirSync(this.directory()).filter((name) => ID_PATTERN.test(name.replace(/\.json$/, "")) && name.endsWith(".json"));
+    } catch (error) {
+      this.logger.logError("[conversations] \u8BFB\u53D6\u4F1A\u8BDD\u76EE\u5F55\u5931\u8D25", error);
+      return { total: 0, items: [] };
+    }
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync8(join11(this.directory(), file), "utf8"));
+        const id = String(parsed.id || file.replace(/\.json$/, ""));
+        if (!ID_PATTERN.test(id)) {
+          continue;
+        }
+        items.push({
+          id,
+          title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title : "\u65B0\u4F1A\u8BDD",
+          createdAt: Number(parsed.createdAt) || 0,
+          updatedAt: Number(parsed.updatedAt) || 0,
+          messageCount: Array.isArray(parsed.messages) ? parsed.messages.length : 0,
+          model: typeof parsed.model === "string" ? parsed.model : "",
+          ...parsed.connection?.name ? { connectionName: parsed.connection.name } : {}
+        });
+      } catch (error) {
+        this.logger.logInfo(`[conversations] \u8DF3\u8FC7\u635F\u574F\u6587\u4EF6 ${file}`);
+      }
+    }
+    items.sort((left, right) => right.updatedAt - left.updatedAt);
+    return { total: items.length, items: items.slice(start, start + size) };
+  }
+  /**
+   * 创建空会话。
+   *
+   * id 使用 16 字节随机十六进制串，文件名与 id 一致，便于页面直接引用。
+   */
+  create(input = {}) {
+    const now = Date.now();
+    const conversation = {
+      id: randomBytes6(8).toString("hex"),
+      title: this.cleanTitle(input.title) || "\u65B0\u4F1A\u8BDD",
+      createdAt: now,
+      updatedAt: now,
+      model: String(input.model || ""),
+      ...input.connection ? { connection: input.connection } : {},
+      messages: []
+    };
+    this.write(conversation);
+    this.logger.logInfo(`[conversations] \u65B0\u5EFA\u4F1A\u8BDD ${conversation.id}`);
+    return conversation;
+  }
+  /** 读取单个会话；id 非法或文件缺失时返回 null。 */
+  get(id) {
+    if (!ID_PATTERN.test(id)) {
+      return null;
+    }
+    const file = this.pathOf(id);
+    if (!existsSync8(file)) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(readFileSync8(file, "utf8"));
+      return {
+        ...parsed,
+        id,
+        messages: Array.isArray(parsed.messages) ? parsed.messages : []
+      };
+    } catch (error) {
+      this.logger.logError(`[conversations] \u8BFB\u53D6\u4F1A\u8BDD\u5931\u8D25 ${id}`, error);
+      return null;
+    }
+  }
+  /**
+   * 更新会话元信息。
+   *
+   * 只接受标题、模型与连接上下文；消息内容通过 appendMessages 追加，
+   * 避免整段覆盖造成并发写入丢失。
+   */
+  update(id, patch) {
+    const current = this.get(id);
+    if (!current) {
+      return null;
+    }
+    if (patch.title !== void 0) {
+      current.title = this.cleanTitle(patch.title) || current.title;
+    }
+    if (patch.model !== void 0) {
+      current.model = String(patch.model || "");
+    }
+    if (patch.connection) {
+      current.connection = { ...patch.connection };
+    }
+    current.updatedAt = Date.now();
+    this.write(current);
+    this.logger.logInfo(`[conversations] \u66F4\u65B0\u4F1A\u8BDD ${id}`);
+    return current;
+  }
+  /**
+   * 追加消息并刷新标题。
+   *
+   * 首条用户消息自动作为标题，后续消息不再改写标题，除非用户显式重命名。
+   */
+  appendMessages(id, messages) {
+    const current = this.get(id);
+    if (!current) {
+      return null;
+    }
+    if (!messages.length) {
+      return current;
+    }
+    const hasUserMessage = current.messages.some((item) => item.role === "user");
+    current.messages.push(...messages);
+    current.updatedAt = Date.now();
+    if (!hasUserMessage) {
+      const first = messages.find((item) => item.role === "user");
+      if (first?.content) {
+        current.title = this.cleanTitle(first.content) || current.title;
+      }
+    }
+    this.write(current);
+    this.logger.logInfo(`[conversations] \u4F1A\u8BDD ${id} \u8FFD\u52A0 ${messages.length} \u6761\u6D88\u606F`);
+    return current;
+  }
+  /** 删除会话文件；不存在时返回 false。 */
+  remove(id) {
+    if (!ID_PATTERN.test(id)) {
+      return false;
+    }
+    try {
+      unlinkSync(this.pathOf(id));
+      this.logger.logInfo(`[conversations] \u5220\u9664\u4F1A\u8BDD ${id}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** 返回会话目录，首次调用时创建并收紧权限。 */
+  directory() {
+    if (!existsSync8(this.dir)) {
+      ensurePrivateDir(this.dir);
+    }
+    return this.dir;
+  }
+  /** 返回会话文件路径。 */
+  pathOf(id) {
+    return join11(this.directory(), `${id}.json`);
+  }
+  /**
+   * 原子写入会话文件。
+   *
+   * 先写同目录临时文件，再 rename 覆盖；中断时最多留下临时文件，
+   * 不会破坏已有会话。
+   */
+  write(conversation) {
+    const file = this.pathOf(conversation.id);
+    const tmp = `${file}.tmp`;
+    writeFileSync6(tmp, JSON.stringify(conversation, null, 2), { mode: 384 });
+    renameSync5(tmp, file);
+  }
+  /** 归一化标题：压缩空白并按字符截断。 */
+  cleanTitle(value) {
+    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    if (!text) {
+      return "";
+    }
+    const chars = Array.from(text);
+    return chars.length > MAX_TITLE ? `${chars.slice(0, MAX_TITLE).join("")}\u2026` : text;
+  }
+};
+
 // daemon/src/server.ts
 var HOST = "127.0.0.1";
 var MAX_BODY = 1.5 * 1024 * 1024;
 var EXPORT_MAX_BODY = 64 * 1024 * 1024;
-var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes5(24).toString("hex");
+var token = process.env.SQLENS_DAEMON_TOKEN || randomBytes7(24).toString("hex");
 var settings = new SettingsService();
 var connections = new ConnectionService(settings);
 var connectionAdmin = new ConnectionAdminService(
@@ -12062,51 +12893,24 @@ var erDiagram = new ERDiagramService(connections);
 var exportResults = new ExportResultsService();
 var mcpStatus = new McpStatusService(settings);
 var aiActivity = new AiActivityService();
+var assistantAgent = new AssistantAgentService();
+var conversations = new ConversationService();
+var assistant = new AssistantService({
+  agent: assistantAgent,
+  conversations,
+  aiActivity,
+  tools: { connections, queries, settings }
+});
 var connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections
 });
 var logger2 = Logger.getInstance();
-function summarizeToolArgs(name, args) {
-  const sql = typeof args.sql === "string" ? args.sql.trim() : "";
-  if (sql) {
-    return sql.replace(/\s+/g, " ").slice(0, 300);
-  }
-  const pairs = Object.entries(args).filter(([, value]) => value !== void 0 && value !== null && value !== "").map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`);
-  if (!pairs.length) {
-    return name;
-  }
-  return pairs.join(", ");
-}
+ensurePrivateDir(sqlensConfigDir());
 function clientOf(req) {
   const value = req.headers["x-sqlens-client"];
   const text = Array.isArray(value) ? value[0] : value;
   return String(text || "").trim() || "MCP";
-}
-function recordToolActivity(name, args, client, startedAt, output, error) {
-  const connectionId = typeof args.connectionId === "string" ? args.connectionId : void 0;
-  let connectionName;
-  try {
-    connectionName = connections.list().find((item) => item.id === connectionId)?.name;
-  } catch {
-    connectionName = void 0;
-  }
-  const result = output;
-  const rowCount = Array.isArray(result?.rows) ? result.rows.length : typeof result?.affectedRows === "number" ? result.affectedRows : void 0;
-  const errorText = error instanceof Error ? error.message : error ? String(error) : "";
-  const blocked = /blocked|not allowed|read-only|read only|Multiple statements/i.test(errorText);
-  aiActivity.add({
-    tool: name,
-    client,
-    argsSummary: summarizeToolArgs(name, args),
-    ...typeof args.sql === "string" && args.sql.trim() ? { sql: String(args.sql) } : {},
-    ...connectionName ? { connectionName } : {},
-    durationMs: Date.now() - startedAt,
-    ...rowCount === void 0 ? {} : { rowCount },
-    success: !error,
-    ...errorText ? { error: errorText } : {},
-    ...blocked ? { blocked: true } : {}
-  });
 }
 async function readJson(req, limit = MAX_BODY) {
   const chunks = [];
@@ -12152,6 +12956,57 @@ async function handle(req, res) {
   const method = req.method || "GET";
   if (method === "GET" && path5 === "/health") {
     sendJson(res, 200, { ok: true, pid: process.pid });
+    return;
+  }
+  if (method === "GET" && path5 === "/assistant/config") {
+    sendJson(res, 200, assistantAgent.getConfig());
+    return;
+  }
+  if (method === "GET" && path5 === "/assistant/conversations") {
+    const offset = Number(url.searchParams.get("offset") || 0);
+    const limit = Number(url.searchParams.get("limit") || 50);
+    sendJson(res, 200, conversations.list(offset, limit));
+    return;
+  }
+  if (method === "POST" && path5 === "/assistant/conversations") {
+    const body = await readJson(req);
+    sendJson(res, 200, { conversation: conversations.create(body) });
+    return;
+  }
+  const conversationMatch = /^\/assistant\/conversations\/([^/]+)$/.exec(path5);
+  if (conversationMatch) {
+    const id = decodeURIComponent(conversationMatch[1]);
+    if (method === "GET") {
+      const conversation = conversations.get(id);
+      if (!conversation) {
+        sendJson(res, 404, { error: "Conversation not found" });
+        return;
+      }
+      sendJson(res, 200, { conversation });
+      return;
+    }
+    if (method === "PUT") {
+      const body = await readJson(req);
+      const conversation = conversations.update(id, body);
+      if (!conversation) {
+        sendJson(res, 404, { error: "Conversation not found" });
+        return;
+      }
+      sendJson(res, 200, { conversation });
+      return;
+    }
+    if (method === "DELETE") {
+      if (!conversations.remove(id)) {
+        sendJson(res, 404, { error: "Conversation not found" });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
+  if (method === "POST" && path5 === "/assistant/chat") {
+    const body = await readJson(req);
+    await assistant.stream(body, req, res);
     return;
   }
   if (method === "GET" && path5 === "/connections") {
@@ -12586,10 +13441,26 @@ async function handle(req, res) {
     try {
       output = await executeTool(name, body, { connections, queries, settings });
     } catch (error) {
-      recordToolActivity(name, body, client, startedAt, void 0, error);
+      recordToolActivity({
+        connections,
+        aiActivity,
+        name,
+        args: body,
+        client,
+        startedAt,
+        error
+      });
       throw error;
     }
-    recordToolActivity(name, body, client, startedAt, output);
+    recordToolActivity({
+      connections,
+      aiActivity,
+      name,
+      args: body,
+      client,
+      startedAt,
+      output
+    });
     sendJson(res, 200, output);
     return;
   }

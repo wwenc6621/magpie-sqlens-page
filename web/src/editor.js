@@ -330,6 +330,27 @@ export function createEditor(options) {
     view.focus();
   }
 
+  /**
+   * 把 AI 生成的内容落到编辑器。
+   *
+   * 有选区时替换选区，否则在光标处插入；两种方式都通过 dispatch 完成，
+   * 保留 CodeMirror 的撤销栈，用户可以一次撤销整段生成结果。
+   */
+  function replaceSelection(text) {
+    const value = String(text || "").trim();
+    if (!value) { return; }
+    const range = view.state.selection.main;
+    if (range.empty) {
+      insert(value);
+      return;
+    }
+    view.dispatch({
+      changes: { from: range.from, to: range.to, insert: value },
+      selection: { anchor: range.from + value.length },
+    });
+    view.focus();
+  }
+
   /** 按连接类型切换 SQL 方言。 */
   function setDialect(type) {
     const selected = DIALECTS[String(type || "").toLowerCase()] || StandardSQL;
@@ -369,6 +390,7 @@ export function createEditor(options) {
     getValue,
     setValue,
     insert,
+    replaceSelection,
     setDialect,
     setAutoUppercase,
     format,

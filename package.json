@@ -1,6 +1,6 @@
 {
   "name": "magpie-sqlens-page",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "连接数据库、浏览表结构并执行 SQL 查询。",
   "license": "MIT",
@@ -26,6 +26,7 @@
   "main": "./index.mjs",
   "files": [
     "index.mjs",
+    "sqlens.agent.js",
     "lib",
     "daemon/dist",
     "page",
@@ -44,6 +45,7 @@
       "en": "Connect to databases, browse schemas and run SQL queries.",
       "zh": "连接数据库、浏览表结构并执行 SQL 查询。"
     },
+    "agent": "./sqlens.agent.js",
     "page": {
       "title": "Sqlens",
       "titles": {

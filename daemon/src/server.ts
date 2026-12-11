@@ -14,8 +14,13 @@ import { ERDiagramService } from './services/erDiagram';
 import { ExportResultsService } from './services/exportResults';
 import { McpStatusService } from './services/mcpStatus';
 import { AiActivityService } from './services/aiActivity';
+import { AssistantAgentService } from './services/assistantAgent';
+import { AssistantService } from './services/assistant';
+import { ConversationService } from './services/conversations';
+import { recordToolActivity } from './services/toolActivity';
 import { executeTool } from './tools';
 import { Logger } from './core/utils/Logger';
+import { ensurePrivateDir, sqlensConfigDir } from './core/utils/configDir';
 import { loadSharedConnections, saveSharedConnections } from './core/connection/SharedConnectionFile';
 
 const HOST = '127.0.0.1';
@@ -40,27 +45,22 @@ const erDiagram = new ERDiagramService(connections);
 const exportResults = new ExportResultsService();
 const mcpStatus = new McpStatusService(settings);
 const aiActivity = new AiActivityService();
+const assistantAgent = new AssistantAgentService();
+const conversations = new ConversationService();
+const assistant = new AssistantService({
+  agent: assistantAgent,
+  conversations,
+  aiActivity,
+  tools: { connections, queries, settings },
+});
 const connectionTransfer = new ConnectionTransferService({
   load: loadSharedConnections,
   save: saveSharedConnections,
 });
 const logger = Logger.getInstance();
 
-/**
- * 生成工具调用的参数摘要。
- *
- * 页面与 AI 活动页签只需要一眼看清调用意图，因此优先展示 SQL，其余
- * 参数压缩为键值对；超长内容由活动服务统一截断。
- */
-function summarizeToolArgs(name: string, args: Record<string, unknown>): string {
-  const sql = typeof args.sql === 'string' ? args.sql.trim() : '';
-  if (sql) { return sql.replace(/\s+/g, ' ').slice(0, 300); }
-  const pairs = Object.entries(args)
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([key, value]) => `${key}=${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
-  if (!pairs.length) { return name; }
-  return pairs.join(', ');
-}
+// daemon 启动时先建好插件配置目录并收紧权限，保证首次配置模型前目录已存在。
+ensurePrivateDir(sqlensConfigDir());
 
 /**
  * 从请求头解析发起调用的客户端名称。
@@ -72,48 +72,6 @@ function clientOf(req: http.IncomingMessage): string {
   const value = req.headers['x-sqlens-client'];
   const text = Array.isArray(value) ? value[0] : value;
   return String(text || '').trim() || 'MCP';
-}
-
-/**
- * 记录一次工具调用结果。
- *
- * 从返回值中提取行数与 SQL，失败时写入错误信息；连接名按 connectionId
- * 反查，便于用户在活动列表里直接定位数据库。
- */
-function recordToolActivity(
-  name: string,
-  args: Record<string, unknown>,
-  client: string,
-  startedAt: number,
-  output: unknown,
-  error?: unknown,
-): void {
-  const connectionId = typeof args.connectionId === 'string' ? args.connectionId : undefined;
-  let connectionName: string | undefined;
-  try {
-    connectionName = connections.list().find(item => item.id === connectionId)?.name;
-  } catch {
-    connectionName = undefined;
-  }
-  const result = output as { rows?: unknown[]; affectedRows?: number } | undefined;
-  const rowCount = Array.isArray(result?.rows)
-    ? result.rows.length
-    : (typeof result?.affectedRows === 'number' ? result.affectedRows : undefined);
-  const errorText = error instanceof Error ? error.message : (error ? String(error) : '');
-  // 被安全策略拦截的调用单独标记，页面据此显示锁图标而不是普通失败。
-  const blocked = /blocked|not allowed|read-only|read only|Multiple statements/i.test(errorText);
-  aiActivity.add({
-    tool: name,
-    client,
-    argsSummary: summarizeToolArgs(name, args),
-    ...(typeof args.sql === 'string' && args.sql.trim() ? { sql: String(args.sql) } : {}),
-    ...(connectionName ? { connectionName } : {}),
-    durationMs: Date.now() - startedAt,
-    ...(rowCount === undefined ? {} : { rowCount }),
-    success: !error,
-    ...(errorText ? { error: errorText } : {}),
-    ...(blocked ? { blocked: true } : {}),
-  });
 }
 
 /** 读取并解析 JSON 请求体，超过指定上限时拒绝。 */
@@ -174,6 +132,64 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (method === 'GET' && path === '/health') {
     sendJson(res, 200, { ok: true, pid: process.pid });
+    return;
+  }
+
+  if (method === 'GET' && path === '/assistant/config') {
+    // 只下发启用状态与模型列表，网关密钥始终留在 daemon 进程内。
+    sendJson(res, 200, assistantAgent.getConfig());
+    return;
+  }
+
+  if (method === 'GET' && path === '/assistant/conversations') {
+    const offset = Number(url.searchParams.get('offset') || 0);
+    const limit = Number(url.searchParams.get('limit') || 50);
+    sendJson(res, 200, conversations.list(offset, limit));
+    return;
+  }
+
+  if (method === 'POST' && path === '/assistant/conversations') {
+    const body = await readJson(req);
+    sendJson(res, 200, { conversation: conversations.create(body as never) });
+    return;
+  }
+
+  const conversationMatch = /^\/assistant\/conversations\/([^/]+)$/.exec(path);
+  if (conversationMatch) {
+    const id = decodeURIComponent(conversationMatch[1]);
+    if (method === 'GET') {
+      const conversation = conversations.get(id);
+      if (!conversation) {
+        sendJson(res, 404, { error: 'Conversation not found' });
+        return;
+      }
+      sendJson(res, 200, { conversation });
+      return;
+    }
+    if (method === 'PUT') {
+      const body = await readJson(req);
+      const conversation = conversations.update(id, body as never);
+      if (!conversation) {
+        sendJson(res, 404, { error: 'Conversation not found' });
+        return;
+      }
+      sendJson(res, 200, { conversation });
+      return;
+    }
+    if (method === 'DELETE') {
+      if (!conversations.remove(id)) {
+        sendJson(res, 404, { error: 'Conversation not found' });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
+
+  if (method === 'POST' && path === '/assistant/chat') {
+    const body = await readJson(req);
+    // 对话服务自行写出 SSE 响应头并结束响应，这里不再经过 sendJson。
+    await assistant.stream(body as never, req, res);
     return;
   }
 
@@ -669,10 +685,26 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       output = await executeTool(name, body as Record<string, unknown>, { connections, queries, settings });
     } catch (error) {
       // 失败调用同样进入活动列表，用户才能看到被策略拦截的请求。
-      recordToolActivity(name, body as Record<string, unknown>, client, startedAt, undefined, error);
+      recordToolActivity({
+        connections,
+        aiActivity,
+        name,
+        args: body as Record<string, unknown>,
+        client,
+        startedAt,
+        error,
+      });
       throw error;
     }
-    recordToolActivity(name, body as Record<string, unknown>, client, startedAt, output);
+    recordToolActivity({
+      connections,
+      aiActivity,
+      name,
+      args: body as Record<string, unknown>,
+      client,
+      startedAt,
+      output,
+    });
     sendJson(res, 200, output);
     return;
   }
