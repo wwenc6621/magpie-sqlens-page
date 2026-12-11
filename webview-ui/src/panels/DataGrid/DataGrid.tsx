@@ -2224,12 +2224,6 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
           )}
           <button
             className="toolbar-btn icon-btn"
-            onClick={() => post({ type: 'saveGridQuery' })}
-            disabled={!result}
-            title={t('Save as query')}
-          ><Icon name="save" /></button>
-          <button
-            className="toolbar-btn icon-btn"
             onClick={() => post({ type: 'addToDashboard' })}
             disabled={!result}
             title={t('Add to Dashboard')}

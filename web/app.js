@@ -27435,9 +27435,6 @@ ${match.trim().toUpperCase()} `);
       case "executeDDL":
         await executeDdl(message);
         return;
-      case "saveGridQuery":
-        document.getElementById("btnSaveQuery")?.click();
-        return;
       case "visualizeResult":
         visualizeResult(message);
         return;
