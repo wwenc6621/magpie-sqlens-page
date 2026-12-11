@@ -1020,10 +1020,16 @@ function updateContext() {
  */
 function editorSyntaxBadge(conn) {
   const type = normalizeConnectionIconType(conn?.type);
+  const hasSyntaxHelp = Boolean(NATIVE_SYNTAX_EXAMPLES[type]);
   if (!CONNECTION_ICON_TYPES.has(type)) {
     return conn ? esc(conn.type.toUpperCase()) : "";
   }
   const mediaBase = (typeof window !== "undefined" && window.__MEDIA_BASE__) || "assets/icons";
+  if (!hasSyntaxHelp) {
+    return `<span class="syntax-badge disabled" title="暂无官方语法样例">
+      <img src="${esc(`${mediaBase}/db-${type}-grey.svg`)}" alt="" aria-hidden="true">
+    </span>`;
+  }
   return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="查看官方语法样例" aria-label="查看官方语法样例">
     <img src="${esc(`${mediaBase}/db-${type}.svg`)}" alt="" aria-hidden="true">
   </button>`;

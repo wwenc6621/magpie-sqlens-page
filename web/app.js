@@ -28340,10 +28340,16 @@ ${match.trim().toUpperCase()} `);
   }
   function editorSyntaxBadge(conn) {
     const type = normalizeConnectionIconType(conn?.type);
+    const hasSyntaxHelp = Boolean(NATIVE_SYNTAX_EXAMPLES[type]);
     if (!CONNECTION_ICON_TYPES.has(type)) {
       return conn ? esc(conn.type.toUpperCase()) : "";
     }
     const mediaBase = typeof window !== "undefined" && window.__MEDIA_BASE__ || "assets/icons";
+    if (!hasSyntaxHelp) {
+      return `<span class="syntax-badge disabled" title="\u6682\u65E0\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B">
+      <img src="${esc(`${mediaBase}/db-${type}-grey.svg`)}" alt="" aria-hidden="true">
+    </span>`;
+    }
     return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B" aria-label="\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B">
     <img src="${esc(`${mediaBase}/db-${type}.svg`)}" alt="" aria-hidden="true">
   </button>`;

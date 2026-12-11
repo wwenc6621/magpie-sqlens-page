@@ -34,6 +34,14 @@ test("编辑器类型标识渲染为语法徽章", () => {
   assert.match(source, /data-syntax-insert/);
 });
 
+/** 没有官方样例的数据源只展示灰色图标，不可触发浮层。 */
+test("无样例类型展示灰色禁用徽章", () => {
+  const source = mainSource();
+  assert.match(source, /hasSyntaxHelp/);
+  assert.match(source, /syntax-badge disabled/);
+  assert.match(source, /db-\$\{type\}-grey\.svg/);
+});
+
 /** Redis 与 Elasticsearch 的编辑器默认语句必须使用官方原生入口。 */
 test("Redis 与 Elasticsearch 默认语句使用原生命令", () => {
   const source = mainSource();

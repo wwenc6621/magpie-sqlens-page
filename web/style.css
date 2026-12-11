@@ -871,6 +871,12 @@ body.col-drag { cursor: col-resize; user-select: none; }
   background: none;
   cursor: pointer;
 }
+.syntax-badge.disabled {
+  cursor: default;
+}
+.syntax-badge.disabled img {
+  opacity: 0.55;
+}
 .syntax-badge img {
   display: block;
   width: 16px;
