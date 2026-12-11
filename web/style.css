@@ -919,11 +919,9 @@ body.col-drag { cursor: col-resize; user-select: none; }
   min-height: 0;
   max-height: 272px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
 }
 .syntax-example {
+  flex: none;
   border: 0;
   border-bottom: 1px solid var(--line-2);
   border-radius: 0;
