@@ -72,3 +72,14 @@ test("Redis 编辑保存走原生网格回读", () => {
   assert.match(grid, /isRedisGridRequest/);
   assert.match(grid, /redisPage/);
 });
+
+/** 编辑器页签右键必须提供批量关闭操作，避免触发浏览器默认菜单。 */
+test("编辑器页签右键提供批量关闭菜单", () => {
+  const source = mainSource();
+  assert.match(source, /target\.closest\("\.editor-tab"\)/);
+  assert.match(source, /menuEntry\("close-other-editor-tabs", "关闭其他标签"/);
+  assert.match(source, /menuEntry\("close-all-editor-tabs", "关闭所有标签"\)/);
+  assert.match(source, /dom\.editorTabs\?\.addEventListener\("contextmenu", openContextMenu\)/);
+  assert.match(source, /function closeOtherEditorTabs/);
+  assert.match(source, /function closeAllEditorTabs/);
+});

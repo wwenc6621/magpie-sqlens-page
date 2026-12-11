@@ -29543,7 +29543,7 @@ ${match.trim().toUpperCase()} `);
     const element = document.createElement("div");
     element.className = "tree-menu";
     element.setAttribute("role", "menu");
-    element.innerHTML = entries.map((entry) => entry.divider ? '<div class="tree-menu-sep" role="separator"></div>' : `<button class="tree-menu-item ${entry.danger ? "tree-menu-danger" : ""}" type="button" role="menuitem" data-menu-action="${entry.action}">${esc(entry.label)}</button>`).join("");
+    element.innerHTML = entries.map((entry) => entry.divider ? '<div class="tree-menu-sep" role="separator"></div>' : `<button class="tree-menu-item ${entry.danger ? "tree-menu-danger" : ""}" type="button" role="menuitem" data-menu-action="${entry.action}"${entry.disabled ? " disabled" : ""}>${esc(entry.label)}</button>`).join("");
     document.body.appendChild(element);
     const rect = element.getBoundingClientRect();
     const left = Math.min(menu.x, window.innerWidth - rect.width - 8);
@@ -29675,6 +29675,23 @@ ${match.trim().toUpperCase()} `);
     return { action, label, ...extra };
   }
   function contextMenuEntries(target) {
+    const editorTab = target.closest(".editor-tab");
+    if (editorTab) {
+      const tabId = editorTab.querySelector("[data-tab]")?.dataset.tab || "";
+      if (!tabId) {
+        return null;
+      }
+      return {
+        kind: "editor-tab",
+        context: { tabId },
+        entries: [
+          menuEntry("close-other-editor-tabs", "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E", {
+            disabled: state.editorTabs.length <= 1
+          }),
+          menuEntry("close-all-editor-tabs", "\u5173\u95ED\u6240\u6709\u6807\u7B7E")
+        ]
+      };
+    }
     const connRow = target.closest(".conn-row");
     if (connRow) {
       const item = state.connections.find((entry) => entry.id === connRow.dataset.id);
@@ -29871,6 +29888,16 @@ ${match.trim().toUpperCase()} `);
   async function runContextMenuAction(action, context, menu = state.tableMenu) {
     const conn = activeConnection();
     const kind = menu?.kind || "";
+    if (kind === "editor-tab") {
+      if (action === "close-other-editor-tabs") {
+        closeOtherEditorTabs(context.tabId);
+        return;
+      }
+      if (action === "close-all-editor-tabs") {
+        closeAllEditorTabs();
+        return;
+      }
+    }
     if (action === "refresh") {
       if (kind === "saved") {
         await loadSavedQueries();
@@ -31001,6 +31028,31 @@ ${match.trim().toUpperCase()} `);
     renderEditorTabs();
     scheduleDraftSave();
     console.info("[sqlens] \u5173\u95ED\u7F16\u8F91\u5668\u9875\u7B7E", id);
+  }
+  function closeOtherEditorTabs(id) {
+    const keep = state.editorTabs.find((tab) => tab.id === id);
+    if (!keep) {
+      return;
+    }
+    captureActiveTab();
+    const kept = state.editorTabs.find((tab) => tab.id === id);
+    const keepSql = kept?.sql ?? keep.sql;
+    state.editorTabs = [kept || keep];
+    state.activeEditorTabId = id;
+    editor.setValue(keepSql, true);
+    renderEditorTabs();
+    scheduleDraftSave();
+    console.info("[sqlens] \u5173\u95ED\u5176\u4ED6\u7F16\u8F91\u5668\u9875\u7B7E", id);
+  }
+  function closeAllEditorTabs() {
+    captureActiveTab();
+    const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
+    state.editorTabs = [tab];
+    state.activeEditorTabId = tab.id;
+    editor.setValue(tab.sql, true);
+    renderEditorTabs();
+    scheduleDraftSave();
+    console.info("[sqlens] \u5173\u95ED\u5168\u90E8\u7F16\u8F91\u5668\u9875\u7B7E");
   }
   function saveDraftNow() {
     if (!editor) {
@@ -33563,6 +33615,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         addEditorTab();
       }
     });
+    dom.editorTabs?.addEventListener("contextmenu", openContextMenu);
     dom.editorTabs?.addEventListener("wheel", (event) => {
       const host = dom.editorTabs;
       if (!host || host.scrollWidth <= host.clientWidth) {

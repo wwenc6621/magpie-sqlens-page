@@ -2267,7 +2267,7 @@ function renderTableMenu() {
   element.setAttribute("role", "menu");
   element.innerHTML = entries.map(entry => entry.divider
     ? '<div class="tree-menu-sep" role="separator"></div>'
-    : `<button class="tree-menu-item ${entry.danger ? "tree-menu-danger" : ""}" type="button" role="menuitem" data-menu-action="${entry.action}">${esc(entry.label)}</button>`).join("");
+    : `<button class="tree-menu-item ${entry.danger ? "tree-menu-danger" : ""}" type="button" role="menuitem" data-menu-action="${entry.action}"${entry.disabled ? " disabled" : ""}>${esc(entry.label)}</button>`).join("");
   document.body.appendChild(element);
 
   // 贴近视口边缘时向内收，避免菜单被裁切。
@@ -2387,6 +2387,23 @@ function menuEntry(action, label, extra = {}) {
  * 返回 null 表示该位置不提供菜单，调用方不拦截浏览器默认行为。
  */
 function contextMenuEntries(target) {
+  // 编辑器页签：提供批量关闭操作。
+  const editorTab = target.closest(".editor-tab");
+  if (editorTab) {
+    const tabId = editorTab.querySelector("[data-tab]")?.dataset.tab || "";
+    if (!tabId) { return null; }
+    return {
+      kind: "editor-tab",
+      context: { tabId },
+      entries: [
+        menuEntry("close-other-editor-tabs", "关闭其他标签", {
+          disabled: state.editorTabs.length <= 1,
+        }),
+        menuEntry("close-all-editor-tabs", "关闭所有标签"),
+      ],
+    };
+  }
+
   // 连接行：连接状态、编辑、复制与删除。
   const connRow = target.closest(".conn-row");
   if (connRow) {
@@ -2608,6 +2625,16 @@ function openContextMenu(event) {
 async function runContextMenuAction(action, context, menu = state.tableMenu) {
   const conn = activeConnection();
   const kind = menu?.kind || "";
+  if (kind === "editor-tab") {
+    if (action === "close-other-editor-tabs") {
+      closeOtherEditorTabs(context.tabId);
+      return;
+    }
+    if (action === "close-all-editor-tabs") {
+      closeAllEditorTabs();
+      return;
+    }
+  }
   if (action === "refresh") {
     if (kind === "saved") {
       await loadSavedQueries();
@@ -3759,6 +3786,33 @@ function closeEditorTab(id) {
   renderEditorTabs();
   scheduleDraftSave();
   console.info("[sqlens] 关闭编辑器页签", id);
+}
+
+/** 关闭除指定页签之外的所有编辑器页签。 */
+function closeOtherEditorTabs(id) {
+  const keep = state.editorTabs.find(tab => tab.id === id);
+  if (!keep) { return; }
+  captureActiveTab();
+  const kept = state.editorTabs.find(tab => tab.id === id);
+  const keepSql = kept?.sql ?? keep.sql;
+  state.editorTabs = [kept || keep];
+  state.activeEditorTabId = id;
+  editor.setValue(keepSql, true);
+  renderEditorTabs();
+  scheduleDraftSave();
+  console.info("[sqlens] 关闭其他编辑器页签", id);
+}
+
+/** 关闭全部编辑器页签，并保留一个默认页签用于继续编写。 */
+function closeAllEditorTabs() {
+  captureActiveTab();
+  const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
+  state.editorTabs = [tab];
+  state.activeEditorTabId = tab.id;
+  editor.setValue(tab.sql, true);
+  renderEditorTabs();
+  scheduleDraftSave();
+  console.info("[sqlens] 关闭全部编辑器页签");
 }
 
 /** 立即把编辑器内容写入本地草稿与页签存储。 */
@@ -6445,6 +6499,8 @@ function wireWorkbench() {
     }
     if (action === "editor-tab-add") { addEditorTab(); }
   });
+  // 编辑器页签右键：接管浏览器默认菜单，提供批量关闭操作。
+  dom.editorTabs?.addEventListener("contextmenu", openContextMenu);
   // 编辑器页签过多时，把纵向滚轮转换为横向滚动，避免末尾页签无法到达。
   dom.editorTabs?.addEventListener("wheel", event => {
     const host = dom.editorTabs;
