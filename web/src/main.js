@@ -3511,9 +3511,34 @@ async function openRedisKey(group, key, type) {
   const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
   state.redis.current = { group, key, type: type || "string" };
   // 编码后的表名同时携带类型与键名，网格保存时驱动可无歧义地还原目标。
-  state.selectedTable = { schema: group, table: redisKeyTable(type || "string", key) };
-  showResult(data.result, `KEY ${key} (${type || "string"})`);
+  const table = redisKeyTable(type || "string", key);
+  state.selectedTable = { schema: group, table };
+  state.query.result = data.result;
+  state.query.sql = "";
+  state.query.error = "";
+  state.query.resultIndex = 0;
+  state.query.useReact = true;
+  state.query.reactKind = "dataGrid";
+  state.query.reactInstanceId = `redis-key-${conn.id}-${table}`;
+  resetResultView();
+  state.consoleTab = "result";
+  showReactQueryResult({
+    instanceId: state.query.reactInstanceId,
+    connectionId: conn.id,
+    tableName: table,
+    schemaName: group,
+    tabKind: "dataGrid",
+    tabTitle: key,
+    activate: true,
+    data: data.result,
+    pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 10,
+    hasMore: Boolean(data.hasMore),
+    querySql: "",
+  });
+  dom.consoleMeta.textContent = `${fmtNumber(data.result?.rows?.length || 0)} 行`;
   renderRail();
+  setConsoleTab("result");
+  console.info("[sqlens] dispatch redis key grid", state.query.reactInstanceId, type || "string");
 }
 
 /**
@@ -4706,7 +4731,7 @@ function renderConsole() {
   renderResult();
 }
 
-/** 渲染 SQL 回显条。 */
+/** 渲染 SQL 回显条；Redis 原生命令由结果页签标题呈现，不重复显示命令。 */
 function renderSqlEcho() {
   const sql = state.query.sql || "";
   if (!sql) { return ""; }

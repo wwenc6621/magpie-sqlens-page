@@ -30789,9 +30789,34 @@ ${match.trim().toUpperCase()} `);
     const query = new URLSearchParams({ key, type: type || "string", page: "0" });
     const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
     state.redis.current = { group, key, type: type || "string" };
-    state.selectedTable = { schema: group, table: redisKeyTable(type || "string", key) };
-    showResult(data.result, `KEY ${key} (${type || "string"})`);
+    const table = redisKeyTable(type || "string", key);
+    state.selectedTable = { schema: group, table };
+    state.query.result = data.result;
+    state.query.sql = "";
+    state.query.error = "";
+    state.query.resultIndex = 0;
+    state.query.useReact = true;
+    state.query.reactKind = "dataGrid";
+    state.query.reactInstanceId = `redis-key-${conn.id}-${table}`;
+    resetResultView();
+    state.consoleTab = "result";
+    showQueryResult({
+      instanceId: state.query.reactInstanceId,
+      connectionId: conn.id,
+      tableName: table,
+      schemaName: group,
+      tabKind: "dataGrid",
+      tabTitle: key,
+      activate: true,
+      data: data.result,
+      pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 10,
+      hasMore: Boolean(data.hasMore),
+      querySql: ""
+    });
+    dom.consoleMeta.textContent = `${fmtNumber(data.result?.rows?.length || 0)} \u884C`;
     renderRail();
+    setConsoleTab("result");
+    console.info("[sqlens] dispatch redis key grid", state.query.reactInstanceId, type || "string");
   }
   function redisKeyTable(type, key) {
     const bytes = new TextEncoder().encode(`${type}\0${key}`);
@@ -32059,19 +32084,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     return `
     <span class="result-count" id="resultCount">${state.resultView.filter ? `\u5339\u914D ${fmtNumber(total)} \u884C` : `\u5171 ${fmtNumber(total)} \u884C`}</span>
     ${time}${warning}${affected}${messageText}`;
-  }
-  function showResult(result, sql2) {
-    state.query.useReact = false;
-    state.query.reactInstanceId = "";
-    state.query.reactKind = "";
-    state.query.result = result;
-    state.query.error = "";
-    state.query.sql = sql2 || "";
-    state.query.resultIndex = 0;
-    resetResultView();
-    state.consoleTab = "result";
-    setConsoleTab("result");
-    dom.consoleMeta.textContent = `${fmtNumber(result?.rows?.length || 0)} \u884C`;
   }
   function renderResult() {
     if (shouldUseReactResult()) {

@@ -42,6 +42,16 @@ test("无样例类型展示灰色禁用徽章", () => {
   assert.match(source, /db-\$\{type\}-grey\.svg/);
 });
 
+/** Redis 键浏览与查询执行必须复用 React 数据网格和页签标题。 */
+test("Redis 键浏览复用 React 数据网格", () => {
+  const source = mainSource();
+  assert.match(source, /async function openRedisKey/);
+  assert.match(source, /state\.query\.reactKind = "dataGrid"/);
+  assert.match(source, /showReactQueryResult\(\{/);
+  assert.match(source, /tabTitle: key/);
+  assert.match(source, /schemaName: group/);
+});
+
 /** Redis 与 Elasticsearch 的编辑器默认语句必须使用官方原生入口。 */
 test("Redis 与 Elasticsearch 默认语句使用原生命令", () => {
   const source = mainSource();
