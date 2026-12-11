@@ -137,3 +137,13 @@ test("编辑器页签右键提供批量关闭菜单", () => {
   assert.match(source, /function closeOtherEditorTabs/);
   assert.match(source, /function closeAllEditorTabs/);
 });
+
+/** 没有自定义菜单的区域必须屏蔽浏览器原生右键菜单。 */
+test("空白区域屏蔽原生右键菜单", () => {
+  const source = mainSource();
+  assert.match(source, /function wireNativeContextMenuGuard/);
+  assert.match(source, /document\.addEventListener\("contextmenu"/);
+  assert.match(source, /event\.defaultPrevented/);
+  assert.match(source, /input, textarea, \[contenteditable="true"\], a\[href\]/);
+  assert.match(source, /wireNativeContextMenuGuard\(\);/);
+});

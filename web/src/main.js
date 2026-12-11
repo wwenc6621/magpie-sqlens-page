@@ -7520,8 +7520,26 @@ function wireRunShortcuts() {
   }, true);
 }
 
+/**
+ * 屏蔽没有自定义右键功能的区域的原生菜单。
+ *
+ * 自定义菜单会先调用 preventDefault 或 stopPropagation；本监听器只处理
+ * 未被接管的场景。输入框、文本域、可编辑区域与链接仍保留原生菜单，
+ * 便于复制、粘贴和打开链接。
+ */
+function wireNativeContextMenuGuard() {
+  document.addEventListener("contextmenu", event => {
+    if (event.defaultPrevented) { return; }
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, textarea, [contenteditable="true"], a[href]')) { return; }
+    event.preventDefault();
+    console.debug("[sqlens] 已禁用页面原生右键菜单");
+  });
+}
+
 /** 初始化页面。 */
 async function boot() {
+  wireNativeContextMenuGuard();
   const initial = readInitialTheme();
   setLocale(initial.lang || localeFromHash());
   if (!initial.token) {
