@@ -822,21 +822,43 @@ body.col-drag { cursor: col-resize; user-select: none; }
   position: relative;
 }
 .assistant-head .pane-title svg { color: var(--accent); }
+/* 模型选择以胶囊按钮呈现，与输入区同框，展开时保留原生下拉行为。 */
+.assistant-model-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 150px;
+  flex: 0 1 150px;
+  min-width: 0;
+  max-width: 62%;
+}
+.assistant-model-wrap::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1.2px solid var(--muted);
+  border-bottom: 1.2px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
 .assistant-model {
   min-width: 0;
-  width: 150px;
-  max-width: 100%;
-  flex: 0 1 150px;
-  height: 24px;
-  padding: 0 2px;
+  width: 100%;
+  height: 26px;
+  padding: 0 26px 0 10px;
   border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--card);
+  border-radius: 6px;
+  background: var(--surface);
   color: var(--fg-2);
-  font: 10px/1 var(--mono);
+  font: 10.5px/1 var(--mono);
+  text-overflow: ellipsis;
   appearance: none;
   cursor: pointer;
 }
+.assistant-model:hover:not(:disabled) { border-color: var(--faint); color: var(--fg); }
 .assistant-model:disabled { opacity: .6; cursor: default; }
 
 .assistant-resizer {
@@ -1081,31 +1103,44 @@ body.col-drag { cursor: col-resize; user-select: none; }
 
 .assistant-compose {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
   padding: 8px 10px 9px;
   border-top: 1px solid var(--line);
   background: var(--card);
 }
+/*
+ * 输入区与模型、发送操作共用一个外框；聚焦时整框高亮，
+ * 避免输入框与底部操作行视觉上分成两块。
+ */
+.assistant-compose-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  transition: border-color .12s var(--ease), box-shadow .12s var(--ease);
+}
+.assistant-compose-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
 .assistant-compose textarea {
   width: 100%;
-  min-height: 46px;
+  min-height: 44px;
   max-height: 160px;
-  padding: 7px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
-  background: var(--card);
+  padding: 10px 12px 2px;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
   color: var(--fg);
   font: 11.5px/1.5 var(--font);
   resize: none;
 }
-.assistant-compose textarea:focus { border-color: var(--accent); }
 .assistant-compose textarea:disabled { opacity: .6; }
 .assistant-compose-foot {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 3px 8px 8px 10px;
 }
 /* 生成中「发送」按钮切换为「停止」，使用次级底色与主操作区分。 */
 .assistant-compose-foot .btn.stop {

@@ -17,6 +17,9 @@ const MIN_WIDTH = 260;
 const MAX_WIDTH = 560;
 const NARROW_BREAKPOINT = 1100;
 const HISTORY_PAGE = 50;
+const CONFIG_POLL_MS = 30000;
+const CONFIG_STALE_MS = 5000;
+const DISABLED_NOTICE = "请到 magpie Agents 页面启用 Sqlens 并选择模型";
 
 const SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
 const COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
@@ -131,6 +134,9 @@ export async function initAssistant(hooks) {
     narrowExpanded: false,
     width: clampWidth(Number(readStorage(WIDTH_KEY)) || DEFAULT_WIDTH),
   };
+  // 配置刷新使用单飞请求，避免聚焦、定时器与发送前检查同时触发多次。
+  let configRefreshing = null;
+  let configFetchedAt = 0;
 
   /** 限制对话栏宽度。 */
   function clampWidth(value) {
@@ -212,6 +218,7 @@ export async function initAssistant(hooks) {
       option.value = "";
       els.model.appendChild(option);
       els.model.disabled = true;
+      els.model.title = option.textContent;
       return;
     }
     for (const model of models) {
@@ -227,6 +234,63 @@ export async function initAssistant(hooks) {
     if (state.conversation && state.conversation.model !== selected) {
       state.conversation.model = selected;
     }
+    els.model.title = els.model.options[els.model.selectedIndex]?.textContent || "选择模型";
+  }
+
+  /**
+   * 应用最新对话配置。
+   *
+   * 仅在启用状态或模型列表变化时重绘，避免定时刷新打断用户输入；
+   * force 用于首次加载，确保提示条与禁用状态一定被初始化。
+   *
+   * @returns {boolean} 配置是否发生变化
+   */
+  function applyConfig(config, force = false) {
+    const enabled = Boolean(config?.enabled);
+    const models = Array.isArray(config?.models) ? config.models : [];
+    const changed = enabled !== state.enabled
+      || models.length !== state.models.length
+      || models.some((model, index) => model.id !== state.models[index]?.id
+        || model.name !== state.models[index]?.name);
+    state.enabled = enabled;
+    state.models = models;
+    if (changed || force) {
+      showNotice(enabled ? "" : (config?.notice || DISABLED_NOTICE));
+      renderModels();
+      updateComposer();
+    }
+    return changed;
+  }
+
+  /**
+   * 拉取最新对话配置。
+   *
+   * Magpie Agents 页面调整模型授权后 agent.json 会更新，daemon 按
+   * mtime 重新读取；页面在聚焦、切回标签页、定时轮询与发送前调用
+   * 本方法，无需刷新页面或重启服务。
+   */
+  async function refreshConfig(force = false) {
+    if (configRefreshing) { return configRefreshing; }
+    configRefreshing = (async () => {
+      try {
+        const config = await api("/assistant/config");
+        configFetchedAt = Date.now();
+        const changed = applyConfig(config, force);
+        if (changed) {
+          console.info(
+            "[sqlens] AI 对话配置已更新",
+            config.enabled ? `${state.models.length} 个模型` : "未启用",
+          );
+        }
+        return config;
+      } catch (error) {
+        console.info("[sqlens] AI 对话配置刷新失败", error?.message || error);
+        return null;
+      } finally {
+        configRefreshing = null;
+      }
+    })();
+    return configRefreshing;
   }
 
   /** 返回当前选中的模型。 */
@@ -483,6 +547,14 @@ export async function initAssistant(hooks) {
   async function sendMessage(messageText) {
     const content = String(messageText ?? els.input.value).trim();
     if (!content || state.sending || !state.enabled) { return; }
+    // 发送前确保模型列表为最新，避免 Agent 页面刚调整后提交已失效的模型。
+    if (Date.now() - configFetchedAt > CONFIG_STALE_MS) {
+      await refreshConfig();
+    }
+    if (!state.enabled) {
+      showNotice(DISABLED_NOTICE);
+      return;
+    }
     if (!state.conversation) {
       await createConversation();
     }
@@ -861,6 +933,17 @@ export async function initAssistant(hooks) {
         void syncConversationMeta();
       }
     });
+    // Agent 页面调整模型授权后无需重启：窗口聚焦、切回标签页、
+    // 定时轮询与展开下拉时都会刷新模型列表。
+    window.addEventListener("focus", () => { void refreshConfig(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") { void refreshConfig(); }
+    });
+    window.setInterval(() => {
+      if (document.visibilityState === "visible") { void refreshConfig(); }
+    }, CONFIG_POLL_MS);
+    els.model.addEventListener("pointerdown", () => { void refreshConfig(); });
+    els.model.addEventListener("focus", () => { void refreshConfig(); });
 
     // 拖动条只调整对话栏宽度，结果控制台保持整行宽度。
     els.resizer.addEventListener("pointerdown", event => {
@@ -904,11 +987,8 @@ export async function initAssistant(hooks) {
 
   try {
     const config = await api("/assistant/config");
-    state.enabled = Boolean(config.enabled);
-    state.models = Array.isArray(config.models) ? config.models : [];
-    showNotice(config.enabled ? "" : (config.notice || "请到 magpie Agents 页面启用 Sqlens 并选择模型"));
-    renderModels();
-    updateComposer();
+    configFetchedAt = Date.now();
+    applyConfig(config, true);
     if (state.enabled) {
       try {
         await restoreConversation();

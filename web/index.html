@@ -104,11 +104,15 @@
             <div class="assistant-notice" id="assistantNotice" hidden></div>
             <div class="assistant-messages" id="assistantMessages" aria-live="polite"></div>
             <form class="assistant-compose" id="assistantCompose">
-              <textarea id="assistantInput" rows="2" placeholder="描述要生成的查询，Enter 发送，Shift+Enter 换行" spellcheck="false"></textarea>
-              <div class="assistant-compose-foot">
-                <select class="assistant-model" id="assistantModel" title="选择模型" aria-label="选择模型"></select>
-                <span class="pane-spacer"></span>
-                <button class="btn primary sm" id="btnAssistantSend" type="submit">发送</button>
+              <div class="assistant-compose-box">
+                <textarea id="assistantInput" rows="2" placeholder="描述要生成的查询，Enter 发送，Shift+Enter 换行" spellcheck="false"></textarea>
+                <div class="assistant-compose-foot">
+                  <span class="assistant-model-wrap">
+                    <select class="assistant-model" id="assistantModel" title="选择模型" aria-label="选择模型"></select>
+                  </span>
+                  <span class="pane-spacer"></span>
+                  <button class="btn primary sm" id="btnAssistantSend" type="submit">发送</button>
+                </div>
               </div>
             </form>
             <div class="assistant-history" id="assistantHistoryPanel" hidden>

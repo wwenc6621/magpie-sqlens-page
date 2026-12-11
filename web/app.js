@@ -30835,6 +30835,9 @@ ${text2}</tr>
   var MAX_WIDTH = 560;
   var NARROW_BREAKPOINT = 1100;
   var HISTORY_PAGE = 50;
+  var CONFIG_POLL_MS = 3e4;
+  var CONFIG_STALE_MS = 5e3;
+  var DISABLED_NOTICE = "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B";
   var SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
   var COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
   function readStorage(key) {
@@ -30930,6 +30933,8 @@ ${text2}</tr>
       narrowExpanded: false,
       width: clampWidth(Number(readStorage(WIDTH_KEY)) || DEFAULT_WIDTH)
     };
+    let configRefreshing = null;
+    let configFetchedAt = 0;
     function clampWidth(value) {
       return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
     }
@@ -31003,6 +31008,7 @@ ${text2}</tr>
         option.value = "";
         els.model.appendChild(option);
         els.model.disabled = true;
+        els.model.title = option.textContent;
         return;
       }
       for (const model of models) {
@@ -31018,6 +31024,45 @@ ${text2}</tr>
       if (state2.conversation && state2.conversation.model !== selected) {
         state2.conversation.model = selected;
       }
+      els.model.title = els.model.options[els.model.selectedIndex]?.textContent || "\u9009\u62E9\u6A21\u578B";
+    }
+    function applyConfig(config2, force = false) {
+      const enabled = Boolean(config2?.enabled);
+      const models = Array.isArray(config2?.models) ? config2.models : [];
+      const changed = enabled !== state2.enabled || models.length !== state2.models.length || models.some((model, index) => model.id !== state2.models[index]?.id || model.name !== state2.models[index]?.name);
+      state2.enabled = enabled;
+      state2.models = models;
+      if (changed || force) {
+        showNotice(enabled ? "" : config2?.notice || DISABLED_NOTICE);
+        renderModels();
+        updateComposer();
+      }
+      return changed;
+    }
+    async function refreshConfig(force = false) {
+      if (configRefreshing) {
+        return configRefreshing;
+      }
+      configRefreshing = (async () => {
+        try {
+          const config2 = await api("/assistant/config");
+          configFetchedAt = Date.now();
+          const changed = applyConfig(config2, force);
+          if (changed) {
+            console.info(
+              "[sqlens] AI \u5BF9\u8BDD\u914D\u7F6E\u5DF2\u66F4\u65B0",
+              config2.enabled ? `${state2.models.length} \u4E2A\u6A21\u578B` : "\u672A\u542F\u7528"
+            );
+          }
+          return config2;
+        } catch (error) {
+          console.info("[sqlens] AI \u5BF9\u8BDD\u914D\u7F6E\u5237\u65B0\u5931\u8D25", error?.message || error);
+          return null;
+        } finally {
+          configRefreshing = null;
+        }
+      })();
+      return configRefreshing;
     }
     function selectedModel() {
       return els.model.value || state2.models[0]?.id || "";
@@ -31251,6 +31296,13 @@ ${text2}</tr>
     async function sendMessage(messageText) {
       const content2 = String(messageText ?? els.input.value).trim();
       if (!content2 || state2.sending || !state2.enabled) {
+        return;
+      }
+      if (Date.now() - configFetchedAt > CONFIG_STALE_MS) {
+        await refreshConfig();
+      }
+      if (!state2.enabled) {
+        showNotice(DISABLED_NOTICE);
         return;
       }
       if (!state2.conversation) {
@@ -31630,6 +31682,25 @@ ${text2}</tr>
           void syncConversationMeta();
         }
       });
+      window.addEventListener("focus", () => {
+        void refreshConfig();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          void refreshConfig();
+        }
+      });
+      window.setInterval(() => {
+        if (document.visibilityState === "visible") {
+          void refreshConfig();
+        }
+      }, CONFIG_POLL_MS);
+      els.model.addEventListener("pointerdown", () => {
+        void refreshConfig();
+      });
+      els.model.addEventListener("focus", () => {
+        void refreshConfig();
+      });
       els.resizer.addEventListener("pointerdown", (event) => {
         event.preventDefault();
         els.resizer.setPointerCapture(event.pointerId);
@@ -31669,11 +31740,8 @@ ${text2}</tr>
     renderMessages();
     try {
       const config2 = await api("/assistant/config");
-      state2.enabled = Boolean(config2.enabled);
-      state2.models = Array.isArray(config2.models) ? config2.models : [];
-      showNotice(config2.enabled ? "" : config2.notice || "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B");
-      renderModels();
-      updateComposer();
+      configFetchedAt = Date.now();
+      applyConfig(config2, true);
       if (state2.enabled) {
         try {
           await restoreConversation();
