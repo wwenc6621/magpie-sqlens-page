@@ -7259,11 +7259,11 @@ var SecurityGuard = class {
       return { ok: false, reason: ddl.reason ?? "DDL statements (CREATE/ALTER/DROP/TRUNCATE...) are not allowed via AI tools. Use the Sqlens UI instead." };
     }
     const hasWrite = classified.some((c) => c.category === "write");
+    if (hasWrite && !opts.allowWrite) {
+      return { ok: false, reason: 'Write statements are not allowed (sqlens.mcp.writeMode = "deny").' };
+    }
     if (!hasWrite && !(ddl && opts.allowDdl)) {
       return { ok: false, reason: "Statement is not allowed." };
-    }
-    if (!opts.allowWrite) {
-      return { ok: false, reason: 'Write statements are not allowed (sqlens.mcp.writeMode = "deny").' };
     }
     if (classifier.driverType === "sql") {
       const unbounded = statements.find((s) => /^(update|delete)\b/i.test(s.trim()) && !/\bwhere\b/i.test(s));
@@ -11620,7 +11620,7 @@ function toolDefinitions() {
     },
     {
       name: "write_query",
-      description: "Run one write statement. Disabled unless allowWrite is on in the plugin settings; UPDATE/DELETE must have a WHERE clause.",
+      description: "Run one write statement. Disabled unless writes or DDL are enabled in the plugin settings; UPDATE/DELETE must have a WHERE clause.",
       parameters: {
         type: "object",
         properties: { connectionId: connectionArg, sql: { type: "string" } },
@@ -12204,7 +12204,7 @@ var TOOL_RESULT_ROWS = 20;
 var TOOL_RESULT_CHARS = 12e3;
 var CONTEXT_CHARS = 4e3;
 var HISTORY_MESSAGES = 20;
-var ALLOWED_TOOLS = /* @__PURE__ */ new Set([
+var BASE_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
   "list_connections",
   "list_databases",
   "list_schemas",
@@ -12215,6 +12215,7 @@ var ALLOWED_TOOLS = /* @__PURE__ */ new Set([
   "explain_query",
   "run_query"
 ]);
+var WRITE_TOOL = "write_query";
 var AssistantService = class {
   agent;
   conversations;
@@ -12300,6 +12301,10 @@ var AssistantService = class {
     this.logger.logInfo(
       `[assistant] \u5BF9\u8BDD\u5F00\u59CB\uFF1A${conversation.id}\uFF0C\u6A21\u578B ${model}\uFF0C\u8FDE\u63A5 ${context?.name || context?.connectionId || "\u65E0"}`
     );
+    const writePolicy = this.writePolicy();
+    this.logger.logInfo(
+      `[assistant] \u5199\u5DE5\u5177${writePolicy.enabled ? "\u5DF2\u5F00\u653E" : "\u672A\u5F00\u653E"}\uFF0C\u5199\u8BED\u53E5${writePolicy.canWrite ? "\u5141\u8BB8" : "\u7981\u6B62"}\uFF0CDDL${writePolicy.canDdl ? "\u5141\u8BB8" : "\u7981\u6B62"}`
+    );
     const history2 = conversation.messages.filter((item) => item.role === "user" || item.role === "assistant").slice(-HISTORY_MESSAGES).map((item) => ({ role: item.role, content: item.content }));
     const messages = [
       { role: "system", content: this.systemPrompt(context) },
@@ -12383,7 +12388,8 @@ var AssistantService = class {
    * 需要按 index 累积后再 JSON 解析。
    */
   async callUpstream(connection, model, messages, signal, onDelta) {
-    const tools = toolDefinitions().filter((item) => ALLOWED_TOOLS.has(item.name)).map((item) => ({
+    const allowedTools = this.allowedTools();
+    const tools = toolDefinitions().filter((item) => allowedTools.has(item.name)).map((item) => ({
       type: "function",
       function: {
         name: item.name,
@@ -12498,7 +12504,8 @@ var AssistantService = class {
       return JSON.stringify({ error: "Tool arguments must be a JSON object" });
     }
     const summary = summarizeToolArgs(name, args);
-    if (!ALLOWED_TOOLS.has(name)) {
+    if (!this.allowedTools().has(name)) {
+      this.logger.logInfo(`[assistant] \u5DE5\u5177\u88AB MCP \u6743\u9650\u62E6\u622A\uFF1A${name}`);
       send({ type: "tool", name, status: "error", summary, message: "\u5DE5\u5177\u4E0D\u5728\u5141\u8BB8\u8303\u56F4\u5185" });
       return JSON.stringify({ error: `Tool ${name} is not allowed` });
     }
@@ -12579,12 +12586,13 @@ var AssistantService = class {
   systemPrompt(context) {
     const type = String(context?.type || "").toLowerCase();
     const format = this.outputFormat(type);
+    const writePolicy = this.writePolicy();
     const selection = String(context?.selection || "").trim().slice(0, CONTEXT_CHARS);
     const sql = String(context?.sql || "").trim().slice(0, CONTEXT_CHARS);
     const lines = [
       "\u4F60\u662F Sqlens \u7684\u6570\u636E\u5E93\u52A9\u624B\uFF0C\u5E2E\u52A9\u7528\u6237\u7F16\u5199\u53EF\u5728\u5F53\u524D\u7F16\u8F91\u5668\u4E2D\u6267\u884C\u7684\u67E5\u8BE2\u8BED\u53E5\u3002",
       "\u6D89\u53CA\u8868\u540D\u3001\u5B57\u6BB5\u540D\u6216\u6570\u636E\u89C4\u6A21\u65F6\uFF0C\u5148\u8C03\u7528\u5DE5\u5177\u786E\u8BA4\uFF0C\u4E0D\u8981\u731C\u6D4B\uFF1B\u5DE5\u5177\u7ED3\u679C\u53EA\u5305\u542B\u524D 20 \u884C\u3002",
-      "\u53EA\u751F\u6210\u53EA\u8BFB\u64CD\u4F5C\uFF1B\u4E0D\u8981\u8C03\u7528 write_query\uFF0C\u4E5F\u4E0D\u8981\u5EFA\u8BAE\u5728\u672A\u786E\u8BA4\u7684\u60C5\u51B5\u4E0B\u6267\u884C\u5199\u64CD\u4F5C\u6216 DDL\u3002",
+      this.writePrompt(writePolicy),
       "\u9700\u8981\u9A8C\u8BC1\u8BED\u53E5\u65F6\u53EF\u4EE5\u4F7F\u7528 run_query\uFF0C\u4F46\u5E94\u4F7F\u7528 LIMIT \u63A7\u5236\u8FD4\u56DE\u884C\u6570\u3002",
       `\u5355\u6B21\u56DE\u7B54\u6700\u591A\u6267\u884C ${MAX_TOOL_ROUNDS} \u8F6E\u5DE5\u5177\u8C03\u7528\u3002`,
       "\u751F\u6210\u7ED3\u679C\u5FC5\u987B\u653E\u5728\u5E26\u8BED\u8A00\u6807\u8BB0\u7684\u4EE3\u7801\u5757\u4E2D\uFF0C\u4EE3\u7801\u5757\u5185\u53EA\u653E\u53EF\u76F4\u63A5\u6267\u884C\u7684\u8BED\u53E5\u3002",
@@ -12616,6 +12624,41 @@ var AssistantService = class {
       lines.push("```");
     }
     return lines.join("\n");
+  }
+  /**
+   * 按当前 MCP 设置计算写工具权限。
+   *
+   * 权限语义与 SecurityGuard 保持一致：只读模式优先；allowWrite 控制
+   * INSERT/UPDATE/DELETE；allowDdl 独立控制 CREATE/ALTER。
+   */
+  writePolicy() {
+    const settings2 = this.tools.settings.get();
+    const writable = !settings2.readOnly;
+    const canWrite = writable && Boolean(settings2.allowWrite);
+    const canDdl = writable && Boolean(settings2.allowDdl);
+    return {
+      enabled: canWrite || canDdl,
+      canWrite,
+      canDdl
+    };
+  }
+  /** 返回当前对话可用的工具名集合，写工具跟随 MCP 设置实时变化。 */
+  allowedTools() {
+    const allowed = new Set(BASE_ALLOWED_TOOLS);
+    if (this.writePolicy().enabled) {
+      allowed.add(WRITE_TOOL);
+    }
+    return allowed;
+  }
+  /** 生成与当前 MCP 权限一致的系统提示，避免模型调用必然被拒绝的工具。 */
+  writePrompt(policy) {
+    if (policy.canDdl) {
+      return policy.canWrite ? "\u5F53\u524D MCP \u5DF2\u5141\u8BB8\u5199\u8BED\u53E5\u4E0E DDL\u3002\u7528\u6237\u660E\u786E\u8981\u6C42\u4FEE\u6539\u6570\u636E\u6216\u7ED3\u6784\u65F6\uFF0C\u53EF\u4EE5\u8C03\u7528 write_query \u6267\u884C\uFF1BDROP\u3001TRUNCATE \u7B49\u5371\u9669\u8BED\u53E5\u4ECD\u88AB\u7981\u6B62\u3002" : "\u5F53\u524D MCP \u5DF2\u5141\u8BB8 DDL\uFF0C\u4F46\u672A\u5141\u8BB8\u5199\u6570\u636E\u3002\u7528\u6237\u660E\u786E\u8981\u6C42\u4FEE\u6539\u8868\u7ED3\u6784\u65F6\u53EF\u4EE5\u8C03\u7528 write_query \u6267\u884C CREATE/ALTER\uFF1BINSERT/UPDATE/DELETE \u4ECD\u88AB\u7981\u6B62\uFF0CDROP\u3001TRUNCATE \u7B49\u5371\u9669\u8BED\u53E5\u4E5F\u59CB\u7EC8\u62D2\u7EDD\u3002";
+    }
+    if (policy.canWrite) {
+      return "\u5F53\u524D MCP \u5DF2\u5141\u8BB8 INSERT/UPDATE/DELETE\u3002\u7528\u6237\u660E\u786E\u8981\u6C42\u4FEE\u6539\u6570\u636E\u65F6\uFF0C\u53EF\u4EE5\u8C03\u7528 write_query \u6267\u884C\uFF1BDDL\u3001DROP\u3001TRUNCATE \u4ECD\u88AB\u7981\u6B62\u3002";
+    }
+    return "\u5F53\u524D MCP \u4E3A\u53EA\u8BFB\u914D\u7F6E\u3002\u53EF\u4EE5\u751F\u6210\u5199\u8BED\u53E5\u6216 DDL \u4F9B\u7528\u6237\u9884\u89C8\uFF0C\u4F46\u4E0D\u8981\u8C03\u7528 write_query\uFF1B\u9700\u8981\u6267\u884C\u65F6\u7531\u7528\u6237\u5728 MCP \u914D\u7F6E\u4E2D\u5F00\u653E\u5199\u6743\u9650\u3002";
   }
   /** 按驱动类型返回输出格式约束。 */
   outputFormat(type) {

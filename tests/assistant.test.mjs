@@ -212,13 +212,25 @@ function sseResponse(chunks) {
  * @returns {string} SSE 文本
  */
 function toolCallChunk(id) {
+  return namedToolCallChunk(id, "list_connections", {});
+}
+
+/**
+ * 生成指定工具调用的 SSE 分片。
+ *
+ * @param {string} id 工具调用 id
+ * @param {string} name 工具名
+ * @param {object} args 工具参数
+ * @returns {string} SSE 文本
+ */
+function namedToolCallChunk(id, name, args) {
   return `data: ${JSON.stringify({
     choices: [{
       delta: {
         tool_calls: [{
           index: 0,
           id,
-          function: { name: "list_connections", arguments: "{}" },
+          function: { name, arguments: JSON.stringify(args) },
         }],
       },
       finish_reason: "tool_calls",
@@ -242,14 +254,16 @@ function contentChunk(text) {
  * 构造对话服务与依赖。
  *
  * @param {string} dir 会话目录
+ * @param {object} settings MCP 设置覆盖
  * @returns {Promise<object>} 服务与记录容器
  */
-async function createAssistant(dir) {
+async function createAssistant(dir, settings = {}) {
   const { AssistantService } = await importTs("daemon/src/services/assistant.ts");
   const { ConversationService } = await importTs("daemon/src/services/conversations.ts");
   const conversations = new ConversationService(dir);
   const conversation = conversations.create({ model: "gpt-test" });
   const activity = [];
+  const queryCalls = [];
   const assistant = new AssistantService({
     agent: {
       connection: () => ({
@@ -271,20 +285,26 @@ async function createAssistant(dir) {
         getActiveId: () => "c1",
       },
       queries: {
-        run: async () => ({ columns: [], rows: [] }),
+        run: async (connectionId, sql, options) => {
+          queryCalls.push({ connectionId, sql, options });
+          return { columns: [], rows: [] };
+        },
       },
       settings: {
         get: () => ({
           mcpAllowedConnections: [],
           mcpBlockedTables: [],
           readOnly: true,
+          allowWrite: false,
+          allowDdl: false,
           maxRows: 100,
           timeoutMs: 1000,
+          ...settings,
         }),
       },
     },
   });
-  return { assistant, conversations, conversation, activity };
+  return { assistant, conversations, conversation, activity, queryCalls };
 }
 
 /**
@@ -350,6 +370,133 @@ test("对话在工具调用后继续流式输出", async () => {
     assert.equal(saved.messages.length, 2);
     assert.equal(saved.messages[1].content, "已列出连接。");
     assert.deepEqual(saved.messages[1].tools, ["list_connections"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    cleanDir(dir);
+  }
+});
+
+/** 只读配置下不应向模型声明写工具，但仍允许生成写语句文本。 */
+test("只读配置不向模型声明写工具", async () => {
+  const dir = tempDir();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    const { assistant, conversation } = await createAssistant(dir);
+    globalThis.fetch = async (_url, options) => {
+      calls.push(JSON.parse(options.body));
+      return sseResponse([contentChunk("已生成更新语句。")]);
+    };
+
+    const { res } = sseResponseRecorder();
+    await assistant.stream({
+      conversationId: conversation.id,
+      model: "gpt-test",
+      message: "生成一条更新语句",
+    }, new EventEmitter(), res);
+
+    const toolNames = calls[0].tools.map(item => item.function.name);
+    assert.equal(toolNames.includes("write_query"), false);
+    assert.match(calls[0].messages[0].content, /只读配置/);
+    assert.match(calls[0].messages[0].content, /可以生成写语句或 DDL/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    cleanDir(dir);
+  }
+});
+
+/** 开启写权限后应声明并执行 write_query，安全策略沿用 MCP 设置。 */
+test("允许写时执行 write_query", async () => {
+  const dir = tempDir();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    const { assistant, conversation, activity, queryCalls } = await createAssistant(dir, {
+      readOnly: false,
+      allowWrite: true,
+    });
+    const responses = [
+      sseResponse([namedToolCallChunk("call-write", "write_query", {
+        connectionId: "c1",
+        sql: "update users set name = 'a' where id = 1",
+      })]),
+      sseResponse([contentChunk("已更新 1 行。")]),
+    ];
+    globalThis.fetch = async (_url, options) => {
+      calls.push(JSON.parse(options.body));
+      return responses.shift();
+    };
+
+    const { res, events } = sseResponseRecorder();
+    await assistant.stream({
+      conversationId: conversation.id,
+      model: "gpt-test",
+      message: "把用户 1 的名称改为 a",
+      context: { connectionId: "c1", name: "本地库", type: "mysql" },
+    }, new EventEmitter(), res);
+
+    const toolNames = calls[0].tools.map(item => item.function.name);
+    assert.equal(toolNames.includes("write_query"), true);
+    assert.match(calls[0].messages[0].content, /已允许 INSERT\/UPDATE\/DELETE/);
+    assert.equal(activity.length, 1);
+    assert.equal(activity[0].tool, "write_query");
+    assert.equal(activity[0].success, true);
+    assert.deepEqual(queryCalls[0].options.guard, {
+      readOnly: false,
+      allowWrite: true,
+      allowDdl: false,
+    });
+    assert.equal(events.some(item => item.type === "tool" && item.name === "write_query" && item.status === "ok"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    cleanDir(dir);
+  }
+});
+
+/** 仅开启 DDL 时也应声明并执行 write_query，同时拒绝数据写入。 */
+test("仅开启 DDL 时仍可执行 write_query", async () => {
+  const dir = tempDir();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    const { assistant, conversation, activity, queryCalls } = await createAssistant(dir, {
+      readOnly: false,
+      allowWrite: false,
+      allowDdl: true,
+    });
+    const responses = [
+      sseResponse([namedToolCallChunk("call-ddl", "write_query", {
+        connectionId: "c1",
+        sql: "create table demo (id int)",
+      })]),
+      sseResponse([contentChunk("已创建 demo 表。")]),
+    ];
+    globalThis.fetch = async (_url, options) => {
+      calls.push(JSON.parse(options.body));
+      return responses.shift();
+    };
+
+    const { res, events } = sseResponseRecorder();
+    await assistant.stream({
+      conversationId: conversation.id,
+      model: "gpt-test",
+      message: "创建一张测试表",
+      context: { connectionId: "c1", name: "本地库", type: "mysql" },
+    }, new EventEmitter(), res);
+
+    const toolNames = calls[0].tools.map(item => item.function.name);
+    assert.equal(toolNames.includes("write_query"), true);
+    assert.match(calls[0].messages[0].content, /已允许 DDL，但未允许写数据/);
+    assert.match(calls[0].messages[0].content, /DROP、TRUNCATE 等危险语句/);
+    assert.equal(activity.length, 1);
+    assert.equal(activity[0].tool, "write_query");
+    assert.equal(activity[0].success, true);
+    assert.deepEqual(queryCalls[0].options.guard, {
+      readOnly: false,
+      allowWrite: false,
+      allowDdl: true,
+    });
+    assert.equal(events.some(item => item.type === "tool" && item.name === "write_query" && item.status === "ok"), true);
   } finally {
     globalThis.fetch = originalFetch;
     cleanDir(dir);
