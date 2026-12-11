@@ -7,6 +7,21 @@ function mainSource() {
   return readFileSync(new URL("../web/src/main.js", import.meta.url), "utf8");
 }
 
+/** 读取结果网格源码，验证列宽拖拽入口。 */
+function dataGridSource() {
+  return readFileSync(new URL("../webview-ui/src/panels/DataGrid/DataGrid.tsx", import.meta.url), "utf8");
+}
+
+/** 查询结果列宽支持鼠标拖动并持久化。 */
+test("查询结果列宽支持鼠标拖动", () => {
+  const source = dataGridSource();
+  assert.match(source, /columnWidths\?: Record<string, number>/);
+  assert.match(source, /const startColumnResize/);
+  assert.match(source, /className="column-resize-handle"/);
+  assert.match(source, /columnWidthStyles\[i\]/);
+  assert.match(source, /columnWidthStyles\[ci\]/);
+});
+
 /** Redis 示例必须保持 redis-cli 原生命令语法。 */
 test("Redis 语法样例使用原生命令", () => {
   const source = mainSource();

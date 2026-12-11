@@ -417,6 +417,7 @@ const zh: Record<string, string> = {
   'Clear column filters': '清除列筛选',
   'Duplicate': '复制行',
   'Drag to resize': '拖动调整宽度',
+  'Drag to resize column': '拖动调整列宽',
   'Click to view full value': '点击查看完整值',
   'Copy value': '复制值',
   'CSV (with header)': 'CSV（含表头）',

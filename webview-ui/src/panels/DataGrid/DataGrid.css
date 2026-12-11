@@ -1073,6 +1073,19 @@ th,
 /* Column names stay real text so they can be selected and copied. */
 .column-header-th .col-name { user-select: text; cursor: text; }
 .column-header-th:hover { background: var(--vscode-list-hoverBackground); }
+.column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  z-index: 2;
+  cursor: col-resize;
+}
+.column-resize-handle:hover,
+.column-resize-handle:active { background: var(--vscode-focusBorder, #007acc); opacity: 0.6; }
+.datagrid-table .column-resizing,
+.datagrid-table .column-resizing * { cursor: col-resize !important; }
 .column-header-th.sorted-asc,
 .column-header-th.sorted-desc {
   background: var(--vscode-sideBar-background, var(--vscode-editor-background));
