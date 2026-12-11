@@ -31287,19 +31287,36 @@ ${text2}</tr>
       renderMessages();
       updateComposer();
     }
-    async function createConversation() {
+    function conversationConnection() {
       const context = currentContext2();
+      return {
+        ...context.connectionId ? { id: context.connectionId } : {},
+        ...context.name ? { name: context.name } : {},
+        ...context.type ? { type: context.type } : {},
+        ...context.database ? { database: context.database } : {},
+        ...context.schema ? { schema: context.schema } : {}
+      };
+    }
+    function startDraftConversation() {
+      const connection = conversationConnection();
+      writeStorage(SESSION_KEY, "");
+      applyConversation({
+        id: "",
+        title: "\u65B0\u4F1A\u8BDD",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        model: selectedModel(),
+        ...Object.keys(connection).length ? { connection } : {},
+        messages: []
+      });
+      console.info("[sqlens] \u5DF2\u8FDB\u5165 AI \u8349\u7A3F\u4F1A\u8BDD");
+    }
+    async function createConversation() {
       const data = await api("/assistant/conversations", {
         method: "POST",
         body: {
           model: selectedModel(),
-          connection: {
-            ...context.connectionId ? { id: context.connectionId } : {},
-            ...context.name ? { name: context.name } : {},
-            ...context.type ? { type: context.type } : {},
-            ...context.database ? { database: context.database } : {},
-            ...context.schema ? { schema: context.schema } : {}
-          }
+          connection: conversationConnection()
         }
       });
       const conversation = data.conversation;
@@ -31316,37 +31333,31 @@ ${text2}</tr>
         const data = await api(`/assistant/conversations/${encodeURIComponent(id)}`);
         return data.conversation || null;
       } catch (error) {
-        console.info("[sqlens] AI \u4F1A\u8BDD\u6062\u590D\u5931\u8D25\uFF0C\u5C06\u65B0\u5EFA\u4F1A\u8BDD", error?.message || error);
+        console.info("[sqlens] AI \u4F1A\u8BDD\u6062\u590D\u5931\u8D25\uFF0C\u5C06\u8FDB\u5165\u8349\u7A3F\u4F1A\u8BDD", error?.message || error);
         return null;
       }
     }
     async function restoreConversation() {
       const id = readStorage(SESSION_KEY);
       const conversation = await loadConversation(id);
-      if (conversation) {
+      const emptyDefault = conversation && Array.isArray(conversation.messages) && conversation.messages.length === 0 && String(conversation.title || "\u65B0\u4F1A\u8BDD").trim() === "\u65B0\u4F1A\u8BDD";
+      if (conversation && !emptyDefault) {
         applyConversation(conversation);
         console.info("[sqlens] \u6062\u590D AI \u4F1A\u8BDD", conversation.id);
         return;
       }
-      await createConversation();
+      startDraftConversation();
     }
     async function syncConversationMeta() {
-      if (!state2.conversation) {
+      if (!state2.conversation?.id) {
         return;
       }
-      const context = currentContext2();
       try {
         const data = await api(`/assistant/conversations/${encodeURIComponent(state2.conversation.id)}`, {
           method: "PUT",
           body: {
             model: selectedModel(),
-            connection: {
-              ...context.connectionId ? { id: context.connectionId } : {},
-              ...context.name ? { name: context.name } : {},
-              ...context.type ? { type: context.type } : {},
-              ...context.database ? { database: context.database } : {},
-              ...context.schema ? { schema: context.schema } : {}
-            }
+            connection: conversationConnection()
           }
         });
         if (data.conversation) {
@@ -31379,7 +31390,7 @@ ${text2}</tr>
         showNotice(DISABLED_NOTICE);
         return;
       }
-      if (!state2.conversation) {
+      if (!state2.conversation?.id) {
         await createConversation();
       }
       const model = selectedModel();
@@ -31651,7 +31662,7 @@ ${text2}</tr>
           }
           hooks.closeModal?.();
           if (state2.conversation?.id === id) {
-            await createConversation();
+            startDraftConversation();
           }
           await loadHistory2(true);
           hooks.toast?.("\u4F1A\u8BDD\u5DF2\u5220\u9664", "ok");
@@ -31673,7 +31684,7 @@ ${text2}</tr>
             state2.historyItems = [];
             state2.historyTotal = 0;
             console.info("[sqlens] \u5DF2\u6E05\u7A7A AI \u4F1A\u8BDD", removed);
-            await createConversation();
+            startDraftConversation();
             await loadHistory2(true);
             hooks.closeModal?.();
             hooks.toast?.(`\u5DF2\u6E05\u7A7A ${removed} \u4E2A\u4F1A\u8BDD`, "ok");
@@ -31784,12 +31795,9 @@ ${text2}</tr>
         if (state2.sending) {
           stopGeneration();
         }
-        void createConversation().then(() => {
-          toggleHistory(false);
-          hooks.toast?.("\u5DF2\u65B0\u5EFA\u4F1A\u8BDD", "ok");
-        }).catch((error) => {
-          hooks.toast?.(error?.message || String(error), "err");
-        });
+        startDraftConversation();
+        toggleHistory(false);
+        hooks.toast?.("\u5DF2\u65B0\u5EFA\u4F1A\u8BDD", "ok");
       });
       els.model.addEventListener("change", () => {
         if (state2.conversation) {

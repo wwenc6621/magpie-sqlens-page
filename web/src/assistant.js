@@ -541,20 +541,46 @@ export async function initAssistant(hooks) {
     updateComposer();
   }
 
-  /** 新建会话。 */
-  async function createConversation() {
+  /** 读取当前连接上下文，用于写入会话元信息。 */
+  function conversationConnection() {
     const context = currentContext();
+    return {
+      ...(context.connectionId ? { id: context.connectionId } : {}),
+      ...(context.name ? { name: context.name } : {}),
+      ...(context.type ? { type: context.type } : {}),
+      ...(context.database ? { database: context.database } : {}),
+      ...(context.schema ? { schema: context.schema } : {}),
+    };
+  }
+
+  /**
+   * 进入未落盘的草稿会话。
+   *
+   * 页面初始化、点击新建、删除当前会话以及清空历史时都只切换本地草稿，
+   * 避免产生没有消息的空会话文件；首次发送消息时再创建真实会话。
+   */
+  function startDraftConversation() {
+    const connection = conversationConnection();
+    writeStorage(SESSION_KEY, "");
+    applyConversation({
+      id: "",
+      title: "新会话",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      model: selectedModel(),
+      ...(Object.keys(connection).length ? { connection } : {}),
+      messages: [],
+    });
+    console.info("[sqlens] 已进入 AI 草稿会话");
+  }
+
+  /** 首次发送时创建并持久化会话。 */
+  async function createConversation() {
     const data = await api("/assistant/conversations", {
       method: "POST",
       body: {
         model: selectedModel(),
-        connection: {
-          ...(context.connectionId ? { id: context.connectionId } : {}),
-          ...(context.name ? { name: context.name } : {}),
-          ...(context.type ? { type: context.type } : {}),
-          ...(context.database ? { database: context.database } : {}),
-          ...(context.schema ? { schema: context.schema } : {}),
-        },
+        connection: conversationConnection(),
       },
     });
     const conversation = data.conversation;
@@ -571,39 +597,36 @@ export async function initAssistant(hooks) {
       const data = await api(`/assistant/conversations/${encodeURIComponent(id)}`);
       return data.conversation || null;
     } catch (error) {
-      console.info("[sqlens] AI 会话恢复失败，将新建会话", error?.message || error);
+      console.info("[sqlens] AI 会话恢复失败，将进入草稿会话", error?.message || error);
       return null;
     }
   }
 
-  /** 恢复上次会话；不存在时新建。 */
+  /** 恢复上次会话；不存在时停留在草稿，首次发送再创建。 */
   async function restoreConversation() {
     const id = readStorage(SESSION_KEY);
     const conversation = await loadConversation(id);
-    if (conversation) {
+    const emptyDefault = conversation
+      && Array.isArray(conversation.messages)
+      && conversation.messages.length === 0
+      && String(conversation.title || "新会话").trim() === "新会话";
+    if (conversation && !emptyDefault) {
       applyConversation(conversation);
       console.info("[sqlens] 恢复 AI 会话", conversation.id);
       return;
     }
-    await createConversation();
+    startDraftConversation();
   }
 
   /** 更新当前会话的模型与连接元信息。 */
   async function syncConversationMeta() {
-    if (!state.conversation) { return; }
-    const context = currentContext();
+    if (!state.conversation?.id) { return; }
     try {
       const data = await api(`/assistant/conversations/${encodeURIComponent(state.conversation.id)}`, {
         method: "PUT",
         body: {
           model: selectedModel(),
-          connection: {
-            ...(context.connectionId ? { id: context.connectionId } : {}),
-            ...(context.name ? { name: context.name } : {}),
-            ...(context.type ? { type: context.type } : {}),
-            ...(context.database ? { database: context.database } : {}),
-            ...(context.schema ? { schema: context.schema } : {}),
-          },
+          connection: conversationConnection(),
         },
       });
       if (data.conversation) { state.conversation = data.conversation; }
@@ -638,7 +661,7 @@ export async function initAssistant(hooks) {
       showNotice(DISABLED_NOTICE);
       return;
     }
-    if (!state.conversation) {
+    if (!state.conversation?.id) {
       await createConversation();
     }
     const model = selectedModel();
@@ -919,7 +942,7 @@ export async function initAssistant(hooks) {
         }
         hooks.closeModal?.();
         if (state.conversation?.id === id) {
-          await createConversation();
+          startDraftConversation();
         }
         await loadHistory(true);
         hooks.toast?.("会话已删除", "ok");
@@ -927,7 +950,7 @@ export async function initAssistant(hooks) {
     });
   }
 
-  /** 清空全部历史会话，并新建空会话继续使用。 */
+  /** 清空全部历史会话，并进入本地草稿继续使用。 */
   function clearConversations() {
     hooks.confirm?.({
       title: "清空历史会话",
@@ -942,7 +965,7 @@ export async function initAssistant(hooks) {
           state.historyItems = [];
           state.historyTotal = 0;
           console.info("[sqlens] 已清空 AI 会话", removed);
-          await createConversation();
+          startDraftConversation();
           await loadHistory(true);
           hooks.closeModal?.();
           hooks.toast?.(`已清空 ${removed} 个会话`, "ok");
@@ -1042,12 +1065,9 @@ export async function initAssistant(hooks) {
     });
     els.newButton.addEventListener("click", () => {
       if (state.sending) { stopGeneration(); }
-      void createConversation().then(() => {
-        toggleHistory(false);
-        hooks.toast?.("已新建会话", "ok");
-      }).catch(error => {
-        hooks.toast?.(error?.message || String(error), "err");
-      });
+      startDraftConversation();
+      toggleHistory(false);
+      hooks.toast?.("已新建会话", "ok");
     });
     els.model.addEventListener("change", () => {
       if (state.conversation) {
