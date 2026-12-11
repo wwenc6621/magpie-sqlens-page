@@ -211,6 +211,8 @@ const state = {
     loading: new Set(),
     page: new Map(),
     loaded: false,
+    // 当前打开的键条目视图，保存后据此刷新；为空表示普通表或查询结果。
+    current: null,
   },
   filter: "",
   query: {
@@ -349,6 +351,40 @@ function treeComment(comment, limit = 8) {
   const text = String(comment ?? "").replace(/\s+/g, " ").trim();
   if (!text || text.toUpperCase() === "VIEW") { return ""; }
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+/**
+ * 组装表行悬浮提示，覆盖表名、注释、对象类型与总记录数。
+ *
+ * 记录数来自各驱动在 listTables 时返回的统计值（通常为估算值），
+ * 未取到时省略该项；对象类型仅在与普通表不同时展示（如视图）。
+ */
+function tableTooltip(schema, table) {
+  const lines = [`表名：${schema ? `${schema}.` : ""}${table.name}`];
+  const comment = String(table.comment ?? "").replace(/\s+/g, " ").trim();
+  if (comment && comment.toUpperCase() !== "VIEW") { lines.push(`注释：${comment}`); }
+  const type = String(table.type || "table");
+  const typeName = { view: "视图", materializedView: "物化视图", foreignTable: "外部表" }[type];
+  if (typeName) { lines.push(`类型：${typeName}`); }
+  const rowCount = Number(table.rowCount);
+  if (Number.isFinite(rowCount) && rowCount >= 0) { lines.push(`总记录数：${rowCount.toLocaleString()}（估算）`); }
+  return lines.join("\n");
+}
+
+/**
+ * 组装字段行悬浮提示，覆盖字段名、类型、注释及主键、非空属性。
+ *
+ * 类型优先使用规范化类型，缺失时回退到数据库原始类型文本。
+ */
+function columnTooltip(column) {
+  const lines = [`字段：${column.name}`];
+  const type = String(column.type || column.rawType || "").trim();
+  if (type) { lines.push(`类型：${type}`); }
+  const comment = String(column.comment ?? "").replace(/\s+/g, " ").trim();
+  if (comment) { lines.push(`注释：${comment}`); }
+  if (column.isPrimaryKey) { lines.push("主键"); }
+  if (column.nullable === false) { lines.push("非空"); }
+  return lines.join("\n");
 }
 
 /**
@@ -768,12 +804,13 @@ function renderSchemaSection(conn) {
           const columns = state.columns.get(key) || [];
           const columnLoading = state.tableLoading.has(key);
           const tableComment = treeComment(table.comment);
+          const tooltip = tableTooltip(name, table);
           rows.push(`
-            <div class="tree-row table-row grouped ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="select-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
+            <div class="tree-row table-row grouped ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name ? "on" : ""}" data-action="select-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(tooltip)}">
               <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
               ${icon(group.icon)}
-              <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
-              ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
+              <span class="tree-name selectable" title="${esc(tooltip)}">${esc(table.name)}</span>
+              ${tableComment ? `<span class="tree-desc" title="${esc(tooltip)}">${esc(tableComment)}</span>` : ""}
               <span class="tree-actions">
                 <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
                 <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="预览 100 行">${icon("play", true)}</button>
@@ -788,11 +825,12 @@ function renderSchemaSection(conn) {
           for (const column of columns) {
             const type = column.type || column.rawType || "";
             const comment = treeComment(column.comment);
+            const tooltip = columnTooltip(column);
             rows.push(`
-              <div class="tree-row column-row grouped" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
+              <div class="tree-row column-row grouped" data-schema="${esc(name)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(tooltip)}">
                 ${icon("column")}
-                <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
-                ${comment ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment)}</span>` : ""}
+                <span class="tree-name selectable" title="${esc(tooltip)}">${esc(column.name)}</span>
+                ${comment ? `<span class="tree-desc" title="${esc(tooltip)}">${esc(comment)}</span>` : ""}
                 ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
                 <span class="col-type">${esc(String(type).slice(0, 28))}</span>
               </div>`);
@@ -848,7 +886,7 @@ function renderRedisSection(conn) {
     }
     for (const item of keys) {
       rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === item.key && state.selectedTable?.schema === name ? "on" : ""}" data-action="redis-key" data-group="${esc(name)}" data-key="${esc(item.key)}" data-type="${esc(item.type || "")}" tabindex="0" role="button" title="${esc(item.key)}">
+        <div class="tree-row table-row ${state.redis.current?.key === item.key && state.redis.current?.group === name ? "on" : ""}" data-action="redis-key" data-group="${esc(name)}" data-key="${esc(item.key)}" data-type="${esc(item.type || "")}" tabindex="0" role="button" title="${esc(item.key)}">
           ${icon("key")}
           <span class="tree-name">${esc(item.key)}</span>
           <span class="tree-meta">${esc(item.type || "")}</span>
@@ -1857,6 +1895,7 @@ async function loadColumns(schema, table) {
 async function toggleTable(schema, table) {
   const key = `${schema}\u0000${table}`;
   state.selectedTable = { schema, table };
+  state.redis.current = null;
   if (state.tableExpanded.has(key)) {
     state.tableExpanded.delete(key);
     renderRail();
@@ -1880,6 +1919,7 @@ async function toggleTable(schema, table) {
 function selectTable(schema, table) {
   console.log(`[sqlens] 选中表 ${schema}.${table}`);
   state.selectedTable = { schema, table };
+  state.redis.current = null;
   renderRail();
   updateContext();
 }
@@ -3226,6 +3266,7 @@ function resetRedisState() {
   state.redis.loading.clear();
   state.redis.page.clear();
   state.redis.loaded = false;
+  state.redis.current = null;
 }
 
 /** 加载 Redis 键类型分组。 */
@@ -3307,9 +3348,24 @@ async function openRedisKey(group, key, type) {
   if (!conn) { return; }
   const query = new URLSearchParams({ key, type: type || "string", page: "0" });
   const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
-  state.selectedTable = { schema: group, table: key };
+  state.redis.current = { group, key, type: type || "string" };
+  // 编码后的表名同时携带类型与键名，网格保存时驱动可无歧义地还原目标。
+  state.selectedTable = { schema: group, table: redisKeyTable(type || "string", key) };
   showResult(data.result, `KEY ${key} (${type || "string"})`);
   renderRail();
+}
+
+/**
+ * 把 Redis 类型与键名编码为网格可识别的表名。
+ *
+ * 与 daemon 端 encodeRedisKeyTable 保持一致，使用 base64url 避免键名中的
+ * 任意字符与分隔符冲突。
+ */
+function redisKeyTable(type, key) {
+  const bytes = new TextEncoder().encode(`${type}\u0000${key}`);
+  let binary = "";
+  for (const byte of bytes) { binary += String.fromCharCode(byte); }
+  return "rk:" + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /* ── 草稿 ─────────────────────────────────────────────────── */
@@ -3598,6 +3654,8 @@ async function runQuery(sqlOverride, options = {}) {
   state.query.error = "";
   state.query.result = null;
   state.query.sql = sql;
+  // 执行新查询后，结果区不再对应左栏的 Redis 键条目。
+  state.redis.current = null;
   state.query.resultIndex = 0;
   state.query.useReact = false;
   state.query.reactInstanceId = "";
@@ -4408,7 +4466,12 @@ async function saveGridChanges() {
     state.resultView.editingCell = null;
     state.resultView.quickRow = null;
     toast(`已保存 ${fmtNumber(applied)} 处变更`, "ok");
-    if (sql) {
+    if (state.redis.current) {
+      // Redis 键条目与键列表都直接回读，不能用 showResult 时的标题当命令执行。
+      const { group, key, type } = state.redis.current;
+      await openRedisKey(group, key, type);
+      await loadRedisKeys(group, 0).catch(() => {});
+    } else if (sql) {
       await runQuery(sql, { keepEditor: true });
     } else {
       renderResult();
@@ -5522,6 +5585,7 @@ async function previewTable(schema, table) {
     || Number(dom.limitSelect.value)
     || 10;
   state.selectedTable = { schema, table };
+  state.redis.current = null;
   state.query.error = "";
   state.query.sql = "";
   state.query.resultIndex = 0;

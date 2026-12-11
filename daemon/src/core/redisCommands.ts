@@ -36,6 +36,20 @@ export const REDIS_DANGER = new Set<string>([
   'FLUSHALL', 'FLUSHDB', 'SHUTDOWN', 'CONFIG', 'DEBUG', 'KEYS', 'MIGRATE',
   'SLAVEOF', 'REPLICAOF', 'MONITOR', 'SUBSCRIBE', 'PUBLISH', 'MODULE',
   'SWAPDB', 'FAILOVER', 'RESET',
+  // Scripts can execute arbitrary commands and bypass the per-command checks.
+  'EVAL', 'EVALSHA', 'EVAL_RO', 'EVALSHA_RO', 'SCRIPT', 'FUNCTION',
+  'FCALL', 'FCALL_RO',
+]);
+
+/**
+ * Commands whose string reply is a RESP status message ("OK", "QUEUED")
+ * rather than a data value. ioredis exposes both as JS strings, so the
+ * driver needs this list to keep GET/TYPE/XADD results out of messages.
+ */
+export const REDIS_STATUS_REPLY = new Set<string>([
+  'SET', 'SETEX', 'PSETEX', 'MSET', 'MSETNX', 'RENAME', 'RESTORE',
+  'LSET', 'LTRIM', 'HMSET', 'AUTH', 'SELECT', 'QUIT', 'WATCH', 'UNWATCH',
+  'MULTI', 'DISCARD', 'SAVE', 'BGSAVE', 'BGREWRITEAOF', 'XGROUP', 'PING',
 ]);
 
 /** Classify a single Redis command line by its leading token. */
