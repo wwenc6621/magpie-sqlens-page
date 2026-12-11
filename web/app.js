@@ -31533,7 +31533,11 @@ ${text2}</tr>
         rename.dataset.id = item.id;
         rename.dataset.title = item.title || "\u65B0\u4F1A\u8BDD";
         rename.title = "\u91CD\u547D\u540D";
-        rename.textContent = "\u6539";
+        rename.setAttribute("aria-label", "\u91CD\u547D\u540D\u4F1A\u8BDD");
+        rename.innerHTML = `
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 16h3.2L16 7.2 12.8 4 4 12.8V16Z"/><path d="M11.3 5.5l3.2 3.2"/>
+        </svg>`;
         const remove2 = document.createElement("button");
         remove2.type = "button";
         remove2.className = "ibtn sm danger";
@@ -31541,7 +31545,11 @@ ${text2}</tr>
         remove2.dataset.id = item.id;
         remove2.dataset.title = item.title || "\u65B0\u4F1A\u8BDD";
         remove2.title = "\u5220\u9664";
-        remove2.textContent = "\u5220";
+        remove2.setAttribute("aria-label", "\u5220\u9664\u4F1A\u8BDD");
+        remove2.innerHTML = `
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h12"/><path d="M8 6V4.5h4V6"/><path d="M5.5 6l.7 9h7.6l.7-9"/><path d="M8.5 9v3.5M11.5 9v3.5"/>
+        </svg>`;
         actions.appendChild(rename);
         actions.appendChild(remove2);
         node.appendChild(actions);
