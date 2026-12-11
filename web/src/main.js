@@ -7,6 +7,7 @@
 
 import { api, onUnauthorized, setToken, stream, UnauthorizedError } from "./api.js";
 import { applyTheme, listenTheme, readInitialTheme } from "./theme.js";
+import { localeFromHash, setLocale, t } from "./locale.js";
 import { createEditor } from "./editor.js";
 import {
   clearResults as clearReactResults,
@@ -1036,11 +1037,11 @@ function editorSyntaxBadge(conn) {
   }
   const mediaBase = (typeof window !== "undefined" && window.__MEDIA_BASE__) || "assets/icons";
   if (!hasSyntaxHelp) {
-    return `<span class="syntax-badge disabled" title="暂无官方语法样例">
+  return `<span class="syntax-badge disabled" title="${esc(t("暂无官方语法样例"))}">
       <img src="${esc(`${mediaBase}/db-${type}-grey.svg`)}" alt="" aria-hidden="true">
     </span>`;
   }
-  return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="查看官方语法样例" aria-label="查看官方语法样例">
+  return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="${esc(t("查看官方语法样例"))}" aria-label="${esc(t("查看官方语法样例"))}">
     <img src="${esc(`${mediaBase}/db-${type}.svg`)}" alt="" aria-hidden="true">
   </button>`;
 }
@@ -1055,22 +1056,23 @@ function openSyntaxHelp(button) {
   const guide = NATIVE_SYNTAX_EXAMPLES[type];
   if (!guide) { return; }
   closeSyntaxHelp();
-  console.info(`[sqlens] 打开${guide.label}语法样例`);
+  const label = t(guide.label);
+  console.info("[sqlens] open native syntax help", type);
   const element = document.createElement("div");
   element.className = "syntax-help";
   element.setAttribute("role", "menu");
   element.innerHTML = `
     <div class="syntax-help-head">
-      <b>${esc(guide.label)}</b>
-      <button class="ibtn" type="button" data-syntax-close title="关闭">${icon("close")}</button>
+      <b>${esc(label)}</b>
+      <button class="ibtn" type="button" data-syntax-close title="${esc(t("关闭"))}">${icon("close")}</button>
     </div>
-    <p class="syntax-help-note">${esc(guide.note)}</p>
+    <p class="syntax-help-note">${esc(t(guide.note))}</p>
     <div class="syntax-help-list">
       ${guide.examples.map((example, index) => `
         <div class="syntax-example">
           <div class="syntax-example-head">
-            <span>${esc(example.title)}</span>
-            <button class="btn ghost sm" type="button" data-syntax-insert="${index}">插入</button>
+            <span>${esc(t(example.title))}</span>
+            <button class="btn ghost sm" type="button" data-syntax-insert="${index}">${esc(t("插入"))}</button>
           </div>
           <pre class="syntax-code">${esc(example.command)}</pre>
         </div>
@@ -3674,7 +3676,7 @@ function renderEditorTabs() {
   const host = dom.editorTabs;
   if (!host) { return; }
   if (!state.editorTabs.length) {
-    host.innerHTML = '<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="新建查询">+</button>';
+    host.innerHTML = `<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="${esc(t("新建查询"))}">+</button>`;
     return;
   }
   host.innerHTML = state.editorTabs.map(tab => {
@@ -3684,7 +3686,7 @@ function renderEditorTabs() {
       <button class="editor-tab-label" type="button" role="tab" aria-selected="${active}" data-action="editor-tab" data-tab="${esc(tab.id)}" title="${esc(title)}">${esc(title)}</button>
       <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="关闭页签" aria-label="关闭页签">×</button>
     </div>`;
-  }).join("") + '<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="新建查询">+</button>';
+  }).join("") + `<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="${esc(t("新建查询"))}">+</button>`;
   host.querySelector(".editor-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -5032,8 +5034,8 @@ function renderResult() {
     dom.legacyConsole.innerHTML = `
       <div class="result-empty">
         ${icon("empty")}
-        <b>${state.query.running ? "正在执行查询" : "还没有结果"}</b>
-        <span>${state.query.running ? "可以点击编辑器右上角的取消按钮。" : "在编辑器中按 ⌘↵ 或 ⌘R 运行 SQL。"}</span>
+        <b>${esc(t(state.query.running ? "正在执行查询" : "还没有结果"))}</b>
+        <span>${esc(t(state.query.running ? "可以点击编辑器右上角的取消按钮。" : "在编辑器中按 ⌘↵ 或 ⌘R 运行 SQL。"))}</span>
       </div>`;
     return;
   }
@@ -7222,7 +7224,7 @@ function initEditor() {
     parent: dom.editorHost,
     initial: active?.sql || "SELECT 1;",
     onChange: () => scheduleDraftSave(),
-    onCursor: (line, column) => { dom.cursorPos.textContent = `行 ${line}，列 ${column}`; },
+    onCursor: (line, column) => { dom.cursorPos.textContent = `${t("行")} ${line}，${t("列")} ${column}`; },
     onRun: runSelectionOrStatement,
     onRunAll: () => { void runQuery(editor.getValue()); },
     completion: provideSqlCompletions,
@@ -7282,9 +7284,10 @@ function wireRunShortcuts() {
 /** 初始化页面。 */
 async function boot() {
   const initial = readInitialTheme();
+  setLocale(initial.lang || localeFromHash());
   if (!initial.token) {
-    toast("缺少页面令牌，请从 magpie 侧栏重新打开", "err");
-    setStatus("err", "未授权");
+    toast(t("缺少页面令牌，请从 magpie 侧栏重新打开"), "err");
+    setStatus("err", t("未授权"));
     return;
   }
   setToken(initial.token);
@@ -7297,6 +7300,7 @@ async function boot() {
   }
   listenTheme(theme => {
     applyTheme({ dark: theme.dark, tokens: theme.tokens });
+    if (theme.lang) { setLocale(theme.lang); }
   });
 
   // 页面外壳由 index.html 内联渲染，编辑器容器在脚本执行时已经存在；

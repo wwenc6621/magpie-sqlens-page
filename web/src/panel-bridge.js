@@ -7,6 +7,7 @@
  */
 
 import { api, stream } from "./api.js";
+import { getLocale, localeFromHash, setLocale } from "./locale.js";
 
 const DEFAULT_PAGE_SIZE = 1000;
 /** 图表最多渲染的行数，与 React 图表组件的上限保持一致。 */
@@ -51,7 +52,7 @@ function pageParams() {
 
 /** 当前页面语言，供面板本地化与标题使用。 */
 function currentLocale() {
-  return (pageParams().get("lang") || "zh").toLowerCase().startsWith("zh") ? "zh" : "en";
+  return getLocale();
 }
 
 /** 生成稳定且可读的结果页签标题。 */
@@ -1567,6 +1568,7 @@ async function post(message) {
  * 页签仍可完全复用旧渲染逻辑。
  */
 function install() {
+  setLocale(localeFromHash());
   window.__SQLENS_PANEL__ = {
     postMessage: message => { void post(message); },
     post: message => { void post(message); },

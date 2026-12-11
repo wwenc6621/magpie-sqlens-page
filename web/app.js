@@ -249,6 +249,155 @@
     }
   }
 
+  // web/src/locale.js
+  var SUPPORTED_LOCALES = Object.freeze(["en", "zh"]);
+  var DEFAULT_LOCALE = "en";
+  var currentLocale = DEFAULT_LOCALE;
+  function normalizeLocale(raw) {
+    const text = String(raw || "").trim().toLowerCase().replace(/_/g, "-");
+    if (!text) {
+      return DEFAULT_LOCALE;
+    }
+    if (SUPPORTED_LOCALES.includes(text)) {
+      return text;
+    }
+    const base2 = text.split("-")[0];
+    return SUPPORTED_LOCALES.includes(base2) ? base2 : DEFAULT_LOCALE;
+  }
+  function localeFromHash() {
+    return normalizeLocale(new URLSearchParams(location.hash.replace(/^#/, "")).get("lang"));
+  }
+  function getLocale() {
+    return currentLocale;
+  }
+  function setLocale(locale2) {
+    const next = normalizeLocale(locale2);
+    if (next !== currentLocale) {
+      console.info("[sqlens] locale changed", currentLocale, next);
+    }
+    currentLocale = next;
+    document.documentElement.lang = next;
+    return next;
+  }
+  function t(key) {
+    return translations[currentLocale]?.[key] ?? key;
+  }
+  var translations = {
+    en: {
+      "\u8FDE\u63A5": "Connections",
+      "\u6536\u85CF SQL": "Saved SQL",
+      "\u7F16\u8F91\u5668": "Editor",
+      "\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5": "No connections to import",
+      "\u542B\u5BC6\u7801": "Contains password",
+      "JSON \u89C6\u56FE\u6309\u5F53\u524D\u9875\u5C55\u793A": "JSON view shows the current page",
+      "\u65B0\u5EFA\u67E5\u8BE2": "New query",
+      "\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93": "Select and connect a database first",
+      "\u8BF7\u5148\u9009\u62E9\u8FDE\u63A5": "Select a connection first",
+      "\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00": "Missing page token. Reopen the page from the Magpie sidebar.",
+      "\u672A\u6388\u6743": "Unauthorized",
+      "\u52A0\u8F7D\u4E2D": "Loading",
+      "\u52A0\u8F7D\u4E2D\u2026": "Loading\u2026",
+      "\u8FDE\u63A5\u6210\u529F": "Connected",
+      "\u8FDE\u63A5\u5931\u8D25": "Connection failed",
+      "\u8FDE\u63A5\u4E2D": "Connecting",
+      "\u8FDE\u63A5\u5DF2\u66F4\u65B0": "Connection updated",
+      "\u8FDE\u63A5\u5DF2\u5220\u9664": "Connection deleted",
+      "\u8FDE\u63A5\u5DF2\u5237\u65B0": "Connection refreshed",
+      "\u8FDE\u63A5\u5DF2\u65B0\u589E": "Connection added",
+      "\u67E5\u8BE2\u5931\u8D25": "Query failed",
+      "\u67E5\u8BE2\u5B8C\u6210": "Query completed",
+      "\u67E5\u8BE2\u6267\u884C\u4E2D": "Executing query",
+      "\u8FD8\u6CA1\u6709\u7ED3\u679C": "No results yet",
+      "\u7ED3\u679C": "Results",
+      "\u5386\u53F2": "History",
+      "\u65E5\u5FD7": "Logs",
+      "\u7B5B\u9009\u7ED3\u679C": "Filter results",
+      "\u8868\u683C\u89C6\u56FE": "Table view",
+      "JSON \u89C6\u56FE": "JSON view",
+      "\u6E05\u7A7A\u7ED3\u679C": "Clear results",
+      "\u6E05\u7A7A\u65E5\u5FD7": "Clear logs",
+      "\u6E05\u7A7A\u6267\u884C\u5386\u53F2": "Clear execution history",
+      "\u5173\u95ED": "Close",
+      "\u786E\u5B9A": "OK",
+      "\u53D6\u6D88": "Cancel",
+      "\u4FDD\u5B58": "Save",
+      "\u5220\u9664": "Delete",
+      "\u590D\u5236": "Copy",
+      "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650": "Copy failed. Check clipboard permissions.",
+      "\u5BFC\u51FA": "Export",
+      "\u5BFC\u5165": "Import",
+      "\u540D\u79F0": "Name",
+      "\u7C7B\u578B": "Type",
+      "\u4E3B\u673A": "Host",
+      "\u7AEF\u53E3": "Port",
+      "\u7528\u6237\u540D": "Username",
+      "\u5BC6\u7801": "Password",
+      "\u9ED8\u8BA4\u6570\u636E\u5E93": "Default database",
+      "\u6D4B\u8BD5\u8FDE\u63A5": "Test connection",
+      "\u65B0\u5EFA\u8FDE\u63A5": "New connection",
+      "\u7F16\u8F91\u8FDE\u63A5": "Edit connection",
+      "\u5220\u9664\u8FDE\u63A5": "Delete connection",
+      "\u65AD\u5F00\u8FDE\u63A5": "Disconnect",
+      "\u6253\u5F00": "Open",
+      "\u6253\u5F00\u8868": "Open table",
+      "\u6253\u5F00\u952E\u503C": "Open key",
+      "\u67E5\u770B\u7ED3\u6784": "View structure",
+      "\u67E5\u770B DDL": "View DDL",
+      "\u67E5\u770B\u7D22\u5F15": "View indexes",
+      "\u67E5\u770B ER \u56FE": "View ER diagram",
+      "\u590D\u5236 SQL": "Copy SQL",
+      "\u590D\u5236\u8868\u540D": "Copy table name",
+      "\u590D\u5236\u5217\u540D": "Copy column name",
+      "\u751F\u6210\u6D4B\u8BD5\u6570\u636E": "Generate test data",
+      "\u5BFC\u51FA\u6570\u636E": "Export data",
+      "\u5BFC\u5165\u6570\u636E": "Import data",
+      "\u91CD\u547D\u540D": "Rename",
+      "\u590D\u5236\u8868": "Duplicate table",
+      "\u6E05\u7A7A\u8868": "Truncate table",
+      "\u5220\u9664\u8868": "Drop table",
+      "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E": "Close Other Tabs",
+      "\u5173\u95ED\u6240\u6709\u6807\u7B7E": "Close All Tabs",
+      "\u5173\u95ED\u9875\u7B7E": "Close Tab",
+      "\u5173\u95ED\u5176\u4ED6\u9875\u7B7E": "Close Other Tabs",
+      "\u5173\u95ED\u6240\u6709\u9875\u7B7E": "Close All Tabs",
+      "\u884C": "Ln",
+      "\u5217": "Col",
+      "\u6682\u65E0\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B": "No official syntax examples",
+      "\u6B63\u5728\u6267\u884C\u67E5\u8BE2": "Executing query",
+      "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002": "Use the Cancel button at the top right of the editor.",
+      "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u6216 \u2318R \u8FD0\u884C SQL\u3002": "Press \u2318\u21B5 or \u2318R in the editor to run SQL.",
+      "\u4F1A\u8BDD\u5DF2\u5931\u6548": "Session expired",
+      "Redis \u547D\u4EE4\u884C": "Redis CLI",
+      "\u4E0E redis-cli \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with redis-cli, one command per line. Click an example to insert it into the editor.",
+      "\u8FDE\u901A\u6027": "Connectivity",
+      "\u6D4F\u89C8\u5B57\u7B26\u4E32\u952E": "Browse string keys",
+      "\u8BFB\u53D6\u5B57\u7B26\u4E32": "Read string",
+      "\u8BFB\u53D6\u54C8\u5E0C": "Read hash",
+      "\u8BFB\u53D6\u5217\u8868": "Read list",
+      "\u8BFB\u53D6\u96C6\u5408": "Read set",
+      "\u8BFB\u53D6\u6709\u5E8F\u96C6\u5408": "Read sorted set",
+      "\u67E5\u770B\u6D41\u4FE1\u606F": "View stream information",
+      "\u67E5\u770B\u952E\u7C7B\u578B\u4E0E TTL": "View key type and TTL",
+      "\u63D2\u5165": "Insert",
+      "\u5199\u5165\u5B57\u7B26\u4E32": "Write string",
+      "\u8FFD\u52A0\u5B57\u7B26\u4E32": "Append string",
+      "\u5199\u5165\u54C8\u5E0C\u5B57\u6BB5": "Write hash field",
+      "\u5199\u5165\u5217\u8868": "Write list",
+      "\u52A0\u5165\u96C6\u5408": "Add to set",
+      "\u52A0\u5165\u6709\u5E8F\u96C6\u5408": "Add to sorted set",
+      "\u5220\u9664\u952E": "Delete key",
+      "\u8BBE\u7F6E\u8FC7\u671F\u65F6\u95F4": "Set expiration",
+      "Elasticsearch Console": "Elasticsearch Console",
+      "\u4E0E Kibana Console \u4E00\u81F4\uFF0C\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with Kibana Console. Click an example to insert it into the editor.",
+      "\u96C6\u7FA4\u5065\u5EB7\u68C0\u67E5": "Cluster health",
+      "\u67E5\u770B\u6620\u5C04": "View mappings",
+      "\u641C\u7D22\u6587\u6863": "Search documents",
+      "\u5199\u5165\u6587\u6863": "Index document",
+      "\u6279\u91CF\u5199\u5165\u6587\u6863": "Bulk index documents"
+    },
+    zh: {}
+  };
+
   // node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
   var rangeTo = [];
@@ -5210,7 +5359,7 @@
       return this.range.to <= state2.doc.length ? this : new _ScrollTarget(EditorSelection.cursor(state2.doc.length), this.y, this.x, this.yMargin, this.xMargin, this.isSnapshot);
     }
   };
-  var scrollIntoView = /* @__PURE__ */ StateEffect.define({ map: (t2, ch) => t2.map(ch) });
+  var scrollIntoView = /* @__PURE__ */ StateEffect.define({ map: (t3, ch) => t3.map(ch) });
   var setEditContextFormatting = /* @__PURE__ */ StateEffect.define();
   function logException(state2, exception, context) {
     let handler = state2.facet(exceptionSink);
@@ -5651,9 +5800,9 @@
       return null;
     }
     get root() {
-      for (let t2 = this; t2; t2 = t2.parent)
-        if (t2 instanceof DocTile)
-          return t2;
+      for (let t3 = this; t3; t3 = t3.parent)
+        if (t3 instanceof DocTile)
+          return t3;
       return null;
     }
     static get(dom2) {
@@ -6320,7 +6469,7 @@
         if (wrap.from < this.pos && last2 instanceof BlockWrapperTile && last2.wrapper.eq(wrap.wrapper)) {
           parent = last2;
         } else {
-          let tile = BlockWrapperTile.of(wrap.wrapper, (_a2 = this.cache.find(BlockWrapperTile, (t2) => t2.wrapper.eq(wrap.wrapper))) === null || _a2 === void 0 ? void 0 : _a2.dom);
+          let tile = BlockWrapperTile.of(wrap.wrapper, (_a2 = this.cache.find(BlockWrapperTile, (t3) => t3.wrapper.eq(wrap.wrapper))) === null || _a2 === void 0 ? void 0 : _a2.dom);
           parent.append(tile);
           parent = tile;
         }
@@ -13400,18 +13549,18 @@
       this.createTooltipView = createTooltipView;
       this.removeTooltipView = removeTooltipView;
       this.input = view.state.facet(facet);
-      this.tooltips = this.input.filter((t2) => t2);
+      this.tooltips = this.input.filter((t3) => t3);
       let prev = null;
-      this.tooltipViews = this.tooltips.map((t2) => prev = createTooltipView(t2, prev));
+      this.tooltipViews = this.tooltips.map((t3) => prev = createTooltipView(t3, prev));
     }
     update(update, above) {
       var _a2;
       let input = update.state.facet(this.facet);
       let tooltips = input.filter((x) => x);
       if (input === this.input) {
-        for (let t2 of this.tooltipViews)
-          if (t2.update)
-            t2.update(update);
+        for (let t3 of this.tooltipViews)
+          if (t3.update)
+            t3.update(update);
         return false;
       }
       let tooltipViews = [], newAbove = above ? [] : null;
@@ -13436,10 +13585,10 @@
             tooltipView.update(update);
         }
       }
-      for (let t2 of this.tooltipViews)
-        if (tooltipViews.indexOf(t2) < 0) {
-          this.removeTooltipView(t2);
-          (_a2 = t2.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(t2);
+      for (let t3 of this.tooltipViews)
+        if (tooltipViews.indexOf(t3) < 0) {
+          this.removeTooltipView(t3);
+          (_a2 = t3.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(t3);
         }
       if (above) {
         newAbove.forEach((val, i) => above[i] = val);
@@ -13492,12 +13641,12 @@
       this.createContainer();
       this.measureReq = { read: this.readMeasure.bind(this), write: this.writeMeasure.bind(this), key: this };
       this.resizeObserver = typeof ResizeObserver == "function" ? new ResizeObserver(() => this.measureSoon()) : null;
-      this.manager = new TooltipViewManager(view, showTooltip, (t2, p) => this.createTooltip(t2, p), (t2) => {
+      this.manager = new TooltipViewManager(view, showTooltip, (t3, p) => this.createTooltip(t3, p), (t3) => {
         if (this.resizeObserver)
-          this.resizeObserver.unobserve(t2.dom);
-        t2.dom.remove();
+          this.resizeObserver.unobserve(t3.dom);
+        t3.dom.remove();
       });
-      this.above = this.manager.tooltips.map((t2) => !!t2.above);
+      this.above = this.manager.tooltips.map((t3) => !!t3.above);
       this.intersectionObserver = typeof IntersectionObserver == "function" ? new IntersectionObserver((entries) => {
         if (Date.now() > this.lastTransaction - 50 && entries.length > 0 && entries[entries.length - 1].intersectionRatio < 1)
           this.measureSoon();
@@ -13540,8 +13689,8 @@
       let newConfig = update.state.facet(tooltipConfig);
       if (newConfig.position != this.position && !this.madeAbsolute) {
         this.position = newConfig.position;
-        for (let t2 of this.manager.tooltipViews)
-          t2.dom.style.position = this.position;
+        for (let t3 of this.manager.tooltipViews)
+          t3.dom.style.position = this.position;
         shouldMeasure = true;
       }
       if (newConfig.parent != this.parent) {
@@ -13549,8 +13698,8 @@
           this.container.remove();
         this.parent = newConfig.parent;
         this.createContainer();
-        for (let t2 of this.manager.tooltipViews)
-          this.container.appendChild(t2.dom);
+        for (let t3 of this.manager.tooltipViews)
+          this.container.appendChild(t3.dom);
         shouldMeasure = true;
       } else if (this.parent && this.view.themeClasses != this.classes) {
         this.classes = this.container.className = this.view.themeClasses;
@@ -13619,9 +13768,9 @@
       return {
         visible: clipMargins(this.view.scrollDOM.getBoundingClientRect(), getCoveredMargins(this.view)),
         parent: this.parent ? this.container.getBoundingClientRect() : this.view.dom.getBoundingClientRect(),
-        pos: this.manager.tooltips.map((t2, i) => {
+        pos: this.manager.tooltips.map((t3, i) => {
           let tv = this.manager.tooltipViews[i];
-          return tv.getCoords ? tv.getCoords(t2.pos) : this.view.coordsAtPos(t2.pos);
+          return tv.getCoords ? tv.getCoords(t3.pos) : this.view.coordsAtPos(t3.pos);
         }),
         size: this.manager.tooltipViews.map(({ dom: dom2 }) => dom2.getBoundingClientRect()),
         space: this.view.state.facet(tooltipConfig).tooltipSpace(this.view),
@@ -13636,8 +13785,8 @@
       if (measured.makeAbsolute) {
         this.madeAbsolute = true;
         this.position = "absolute";
-        for (let t2 of this.manager.tooltipViews)
-          t2.dom.style.position = "absolute";
+        for (let t3 of this.manager.tooltipViews)
+          t3.dom.style.position = "absolute";
       }
       let { visible, space, scaleX, scaleY } = measured;
       let others = [];
@@ -13796,7 +13945,7 @@
       this.mounted = false;
       this.dom = document.createElement("div");
       this.dom.classList.add("cm-tooltip-hover");
-      this.manager = new TooltipViewManager(view, showHoverTooltip, (t2, p) => this.createHostedView(t2, p), (t2) => t2.dom.remove());
+      this.manager = new TooltipViewManager(view, showHoverTooltip, (t3, p) => this.createHostedView(t3, p), (t3) => t3.dom.remove());
     }
     createHostedView(tooltip, prev) {
       let hostedView = tooltip.create(this.view);
@@ -13824,8 +13973,8 @@
     }
     destroy() {
       var _a2;
-      for (let t2 of this.manager.tooltipViews)
-        (_a2 = t2.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(t2);
+      for (let t3 of this.manager.tooltipViews)
+        (_a2 = t3.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(t3);
     }
     passProp(name2) {
       let value = void 0;
@@ -13858,14 +14007,14 @@
     if (tooltips.length === 0)
       return null;
     return {
-      pos: Math.min(...tooltips.map((t2) => t2.pos)),
-      end: Math.max(...tooltips.map((t2) => {
+      pos: Math.min(...tooltips.map((t3) => t3.pos)),
+      end: Math.max(...tooltips.map((t3) => {
         var _a2;
-        return (_a2 = t2.end) !== null && _a2 !== void 0 ? _a2 : t2.pos;
+        return (_a2 = t3.end) !== null && _a2 !== void 0 ? _a2 : t3.pos;
       })),
       create: HoverTooltipHost.create,
       above: tooltips[0].above,
-      arrow: tooltips.some((t2) => t2.arrow)
+      arrow: tooltips.some((t3) => t3.arrow)
     };
   });
   var hoverPlugin = /* @__PURE__ */ Facet.define();
@@ -13955,7 +14104,7 @@
     }
     get tooltip() {
       let plugin = this.view.plugin(tooltipPlugin);
-      let index = plugin ? plugin.manager.tooltips.findIndex((t2) => t2.create == HoverTooltipHost.create) : -1;
+      let index = plugin ? plugin.manager.tooltips.findIndex((t3) => t3.create == HoverTooltipHost.create) : -1;
       return index > -1 ? plugin.manager.tooltipViews[index] : null;
     }
     mousemove(event) {
@@ -16515,8 +16664,8 @@
       let tag = new _Tag(name2, [], null, []);
       tag.set.push(tag);
       if (parent)
-        for (let t2 of parent.set)
-          tag.set.push(t2);
+        for (let t3 of parent.set)
+          tag.set.push(t3);
       return tag;
     }
     /**
@@ -16550,7 +16699,7 @@
     static get(base2, mods) {
       if (!mods.length)
         return base2;
-      let exists = mods[0].instances.find((t2) => t2.base == base2 && sameArray2(mods, t2.modified));
+      let exists = mods[0].instances.find((t3) => t3.base == base2 && sameArray2(mods, t3.modified));
       if (exists)
         return exists;
       let set = [], tag = new Tag(base2.name, set, base2, mods);
@@ -16791,21 +16940,21 @@
       rule = rule.next;
     return rule || null;
   }
-  var t = Tag.define;
-  var comment = t();
-  var name = t();
-  var typeName = t(name);
-  var propertyName = t(name);
-  var literal = t();
-  var string = t(literal);
-  var number = t(literal);
-  var content = t();
-  var heading = t(content);
-  var keyword = t();
-  var operator = t();
-  var punctuation = t();
-  var bracket = t(punctuation);
-  var meta = t();
+  var t2 = Tag.define;
+  var comment = t2();
+  var name = t2();
+  var typeName = t2(name);
+  var propertyName = t2(name);
+  var literal = t2();
+  var string = t2(literal);
+  var number = t2(literal);
+  var content = t2();
+  var heading = t2(content);
+  var keyword = t2();
+  var operator = t2();
+  var punctuation = t2();
+  var bracket = t2(punctuation);
+  var meta = t2();
   var tags = {
     /**
     A comment.
@@ -16814,15 +16963,15 @@
     /**
     A line [comment](#highlight.tags.comment).
     */
-    lineComment: t(comment),
+    lineComment: t2(comment),
     /**
     A block [comment](#highlight.tags.comment).
     */
-    blockComment: t(comment),
+    blockComment: t2(comment),
     /**
     A documentation [comment](#highlight.tags.comment).
     */
-    docComment: t(comment),
+    docComment: t2(comment),
     /**
     Any kind of identifier.
     */
@@ -16830,7 +16979,7 @@
     /**
     The [name](#highlight.tags.name) of a variable.
     */
-    variableName: t(name),
+    variableName: t2(name),
     /**
     A type [name](#highlight.tags.name).
     */
@@ -16838,7 +16987,7 @@
     /**
     A tag name (subtag of [`typeName`](#highlight.tags.typeName)).
     */
-    tagName: t(typeName),
+    tagName: t2(typeName),
     /**
     A property or field [name](#highlight.tags.name).
     */
@@ -16846,23 +16995,23 @@
     /**
     An attribute name (subtag of [`propertyName`](#highlight.tags.propertyName)).
     */
-    attributeName: t(propertyName),
+    attributeName: t2(propertyName),
     /**
     The [name](#highlight.tags.name) of a class.
     */
-    className: t(name),
+    className: t2(name),
     /**
     A label [name](#highlight.tags.name).
     */
-    labelName: t(name),
+    labelName: t2(name),
     /**
     A namespace [name](#highlight.tags.name).
     */
-    namespace: t(name),
+    namespace: t2(name),
     /**
     The [name](#highlight.tags.name) of a macro.
     */
-    macroName: t(name),
+    macroName: t2(name),
     /**
     A literal value.
     */
@@ -16874,15 +17023,15 @@
     /**
     A documentation [string](#highlight.tags.string).
     */
-    docString: t(string),
+    docString: t2(string),
     /**
     A character literal (subtag of [string](#highlight.tags.string)).
     */
-    character: t(string),
+    character: t2(string),
     /**
     An attribute value (subtag of [string](#highlight.tags.string)).
     */
-    attributeValue: t(string),
+    attributeValue: t2(string),
     /**
     A number [literal](#highlight.tags.literal).
     */
@@ -16890,32 +17039,32 @@
     /**
     An integer [number](#highlight.tags.number) literal.
     */
-    integer: t(number),
+    integer: t2(number),
     /**
     A floating-point [number](#highlight.tags.number) literal.
     */
-    float: t(number),
+    float: t2(number),
     /**
     A boolean [literal](#highlight.tags.literal).
     */
-    bool: t(literal),
+    bool: t2(literal),
     /**
     Regular expression [literal](#highlight.tags.literal).
     */
-    regexp: t(literal),
+    regexp: t2(literal),
     /**
     An escape [literal](#highlight.tags.literal), for example a
     backslash escape in a string.
     */
-    escape: t(literal),
+    escape: t2(literal),
     /**
     A color [literal](#highlight.tags.literal).
     */
-    color: t(literal),
+    color: t2(literal),
     /**
     A URL [literal](#highlight.tags.literal).
     */
-    url: t(literal),
+    url: t2(literal),
     /**
     A language keyword.
     */
@@ -16924,40 +17073,40 @@
     The [keyword](#highlight.tags.keyword) for the self or this
     object.
     */
-    self: t(keyword),
+    self: t2(keyword),
     /**
     The [keyword](#highlight.tags.keyword) for null.
     */
-    null: t(keyword),
+    null: t2(keyword),
     /**
     A [keyword](#highlight.tags.keyword) denoting some atomic value.
     */
-    atom: t(keyword),
+    atom: t2(keyword),
     /**
     A [keyword](#highlight.tags.keyword) that represents a unit.
     */
-    unit: t(keyword),
+    unit: t2(keyword),
     /**
     A modifier [keyword](#highlight.tags.keyword).
     */
-    modifier: t(keyword),
+    modifier: t2(keyword),
     /**
     A [keyword](#highlight.tags.keyword) that acts as an operator.
     */
-    operatorKeyword: t(keyword),
+    operatorKeyword: t2(keyword),
     /**
     A control-flow related [keyword](#highlight.tags.keyword).
     */
-    controlKeyword: t(keyword),
+    controlKeyword: t2(keyword),
     /**
     A [keyword](#highlight.tags.keyword) that defines something.
     */
-    definitionKeyword: t(keyword),
+    definitionKeyword: t2(keyword),
     /**
     A [keyword](#highlight.tags.keyword) related to defining or
     interfacing with modules.
     */
-    moduleKeyword: t(keyword),
+    moduleKeyword: t2(keyword),
     /**
     An operator.
     */
@@ -16965,39 +17114,39 @@
     /**
     An [operator](#highlight.tags.operator) that dereferences something.
     */
-    derefOperator: t(operator),
+    derefOperator: t2(operator),
     /**
     Arithmetic-related [operator](#highlight.tags.operator).
     */
-    arithmeticOperator: t(operator),
+    arithmeticOperator: t2(operator),
     /**
     Logical [operator](#highlight.tags.operator).
     */
-    logicOperator: t(operator),
+    logicOperator: t2(operator),
     /**
     Bit [operator](#highlight.tags.operator).
     */
-    bitwiseOperator: t(operator),
+    bitwiseOperator: t2(operator),
     /**
     Comparison [operator](#highlight.tags.operator).
     */
-    compareOperator: t(operator),
+    compareOperator: t2(operator),
     /**
     [Operator](#highlight.tags.operator) that updates its operand.
     */
-    updateOperator: t(operator),
+    updateOperator: t2(operator),
     /**
     [Operator](#highlight.tags.operator) that defines something.
     */
-    definitionOperator: t(operator),
+    definitionOperator: t2(operator),
     /**
     Type-related [operator](#highlight.tags.operator).
     */
-    typeOperator: t(operator),
+    typeOperator: t2(operator),
     /**
     Control-flow [operator](#highlight.tags.operator).
     */
-    controlOperator: t(operator),
+    controlOperator: t2(operator),
     /**
     Program or markup punctuation.
     */
@@ -17006,7 +17155,7 @@
     [Punctuation](#highlight.tags.punctuation) that separates
     things.
     */
-    separator: t(punctuation),
+    separator: t2(punctuation),
     /**
     Bracket-style [punctuation](#highlight.tags.punctuation).
     */
@@ -17015,22 +17164,22 @@
     Angle [brackets](#highlight.tags.bracket) (usually `<` and `>`
     tokens).
     */
-    angleBracket: t(bracket),
+    angleBracket: t2(bracket),
     /**
     Square [brackets](#highlight.tags.bracket) (usually `[` and `]`
     tokens).
     */
-    squareBracket: t(bracket),
+    squareBracket: t2(bracket),
     /**
     Parentheses (usually `(` and `)` tokens). Subtag of
     [bracket](#highlight.tags.bracket).
     */
-    paren: t(bracket),
+    paren: t2(bracket),
     /**
     Braces (usually `{` and `}` tokens). Subtag of
     [bracket](#highlight.tags.bracket).
     */
-    brace: t(bracket),
+    brace: t2(bracket),
     /**
     Content, for example plain text in XML or markup documents.
     */
@@ -17042,77 +17191,77 @@
     /**
     A level 1 [heading](#highlight.tags.heading).
     */
-    heading1: t(heading),
+    heading1: t2(heading),
     /**
     A level 2 [heading](#highlight.tags.heading).
     */
-    heading2: t(heading),
+    heading2: t2(heading),
     /**
     A level 3 [heading](#highlight.tags.heading).
     */
-    heading3: t(heading),
+    heading3: t2(heading),
     /**
     A level 4 [heading](#highlight.tags.heading).
     */
-    heading4: t(heading),
+    heading4: t2(heading),
     /**
     A level 5 [heading](#highlight.tags.heading).
     */
-    heading5: t(heading),
+    heading5: t2(heading),
     /**
     A level 6 [heading](#highlight.tags.heading).
     */
-    heading6: t(heading),
+    heading6: t2(heading),
     /**
     A prose [content](#highlight.tags.content) separator (such as a horizontal rule).
     */
-    contentSeparator: t(content),
+    contentSeparator: t2(content),
     /**
     [Content](#highlight.tags.content) that represents a list.
     */
-    list: t(content),
+    list: t2(content),
     /**
     [Content](#highlight.tags.content) that represents a quote.
     */
-    quote: t(content),
+    quote: t2(content),
     /**
     [Content](#highlight.tags.content) that is emphasized.
     */
-    emphasis: t(content),
+    emphasis: t2(content),
     /**
     [Content](#highlight.tags.content) that is styled strong.
     */
-    strong: t(content),
+    strong: t2(content),
     /**
     [Content](#highlight.tags.content) that is part of a link.
     */
-    link: t(content),
+    link: t2(content),
     /**
     [Content](#highlight.tags.content) that is styled as code or
     monospace.
     */
-    monospace: t(content),
+    monospace: t2(content),
     /**
     [Content](#highlight.tags.content) that has a strike-through
     style.
     */
-    strikethrough: t(content),
+    strikethrough: t2(content),
     /**
     Inserted text in a change-tracking format.
     */
-    inserted: t(),
+    inserted: t2(),
     /**
     Deleted text.
     */
-    deleted: t(),
+    deleted: t2(),
     /**
     Changed text.
     */
-    changed: t(),
+    changed: t2(),
     /**
     An invalid or unsyntactic element.
     */
-    invalid: t(),
+    invalid: t2(),
     /**
     Metadata or meta-instruction.
     */
@@ -17121,17 +17270,17 @@
     [Metadata](#highlight.tags.meta) that applies to the entire
     document.
     */
-    documentMeta: t(meta),
+    documentMeta: t2(meta),
     /**
     [Metadata](#highlight.tags.meta) that annotates or adds
     attributes to a given syntactic element.
     */
-    annotation: t(meta),
+    annotation: t2(meta),
     /**
     Processing instruction or preprocessor directive. Subtag of
     [meta](#highlight.tags.meta).
     */
-    processingInstruction: t(meta),
+    processingInstruction: t2(meta),
     /**
     [Modifier](#highlight.Tag^defineModifier) that indicates that a
     given element is being defined. Expected to be used with the
@@ -18754,7 +18903,7 @@
     }
     if (!tags$1.length)
       return 0;
-    let name2 = tagStr.replace(/ /g, "_"), key = name2 + " " + tags$1.map((t2) => t2.id);
+    let name2 = tagStr.replace(/ /g, "_"), key = name2 + " " + tags$1.map((t3) => t3.id);
     let known = byTag[key];
     if (known)
       return known.id;
@@ -19066,11 +19215,11 @@
   }
   function isAdjacent(a, b) {
     let ranges = [], isAdjacent2 = false;
-    a.iterChangedRanges((f, t2) => ranges.push(f, t2));
-    b.iterChangedRanges((_f, _t, f, t2) => {
+    a.iterChangedRanges((f, t3) => ranges.push(f, t3));
+    b.iterChangedRanges((_f, _t, f, t3) => {
       for (let i = 0; i < ranges.length; ) {
         let from = ranges[i++], to = ranges[i++];
-        if (t2 >= from && f <= to)
+        if (t3 >= from && f <= to)
           isAdjacent2 = true;
       }
     });
@@ -22794,7 +22943,7 @@
           markerFilter: combineFilter,
           tooltipFilter: combineFilter,
           needsRefresh: (a, b) => !a ? b : !b ? a : (u) => a(u) || b(u),
-          hideOn: (a, b) => !a ? b : !b ? a : (t2, x, y) => a(t2, x, y) || b(t2, x, y),
+          hideOn: (a, b) => !a ? b : !b ? a : (t3, x, y) => a(t3, x, y) || b(t3, x, y),
           autoPanel: (a, b) => a || b
         })
       };
@@ -24846,9 +24995,9 @@
         copy.top = info;
       }
       if (config2.tokenizers)
-        copy.tokenizers = this.tokenizers.map((t2) => {
-          let found = config2.tokenizers.find((r) => r.from == t2);
-          return found ? found.to : t2;
+        copy.tokenizers = this.tokenizers.map((t3) => {
+          let found = config2.tokenizers.find((r) => r.from == t3);
+          return found ? found.to : t3;
         });
       if (config2.specializers) {
         copy.specializers = this.specializers.slice();
@@ -26248,13 +26397,10 @@ ${match.trim().toUpperCase()} `);
   var activityAutoOpened = false;
   var activityBaselineId = "";
   function locale() {
-    return currentLocale();
+    return currentLocale2();
   }
-  function pageParams() {
-    return new URLSearchParams(location.hash.replace(/^#/, ""));
-  }
-  function currentLocale() {
-    return (pageParams().get("lang") || "zh").toLowerCase().startsWith("zh") ? "zh" : "en";
+  function currentLocale2() {
+    return getLocale();
   }
   function titleFor(message, context) {
     if (message.tabTitle) {
@@ -26263,7 +26409,7 @@ ${match.trim().toUpperCase()} `);
     if (context?.tableName) {
       return context.schemaName ? `${context.schemaName}.${context.tableName}` : context.tableName;
     }
-    return currentLocale() === "zh" ? "\u67E5\u8BE2\u7ED3\u679C" : "Query Result";
+    return currentLocale2() === "zh" ? "\u67E5\u8BE2\u7ED3\u679C" : "Query Result";
   }
   function sqlTitle(sql2) {
     const line = String(sql2 || "").split("\n").map((item) => item.replace(/--[^\n]*/, "").trim()).find((item) => item.length > 0);
@@ -27505,6 +27651,7 @@ ${match.trim().toUpperCase()} `);
     }
   }
   function install() {
+    setLocale(localeFromHash());
     window.__SQLENS_PANEL__ = {
       postMessage: (message) => {
         void post(message);
@@ -28357,11 +28504,11 @@ ${match.trim().toUpperCase()} `);
     }
     const mediaBase = typeof window !== "undefined" && window.__MEDIA_BASE__ || "assets/icons";
     if (!hasSyntaxHelp) {
-      return `<span class="syntax-badge disabled" title="\u6682\u65E0\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B">
+      return `<span class="syntax-badge disabled" title="${esc(t("\u6682\u65E0\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B"))}">
       <img src="${esc(`${mediaBase}/db-${type}-grey.svg`)}" alt="" aria-hidden="true">
     </span>`;
     }
-    return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B" aria-label="\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B">
+    return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="${esc(t("\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B"))}" aria-label="${esc(t("\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B"))}">
     <img src="${esc(`${mediaBase}/db-${type}.svg`)}" alt="" aria-hidden="true">
   </button>`;
   }
@@ -28372,22 +28519,23 @@ ${match.trim().toUpperCase()} `);
       return;
     }
     closeSyntaxHelp();
-    console.info(`[sqlens] \u6253\u5F00${guide.label}\u8BED\u6CD5\u6837\u4F8B`);
+    const label = t(guide.label);
+    console.info("[sqlens] open native syntax help", type);
     const element = document.createElement("div");
     element.className = "syntax-help";
     element.setAttribute("role", "menu");
     element.innerHTML = `
     <div class="syntax-help-head">
-      <b>${esc(guide.label)}</b>
-      <button class="ibtn" type="button" data-syntax-close title="\u5173\u95ED">${icon("close")}</button>
+      <b>${esc(label)}</b>
+      <button class="ibtn" type="button" data-syntax-close title="${esc(t("\u5173\u95ED"))}">${icon("close")}</button>
     </div>
-    <p class="syntax-help-note">${esc(guide.note)}</p>
+    <p class="syntax-help-note">${esc(t(guide.note))}</p>
     <div class="syntax-help-list">
       ${guide.examples.map((example, index) => `
         <div class="syntax-example">
           <div class="syntax-example-head">
-            <span>${esc(example.title)}</span>
-            <button class="btn ghost sm" type="button" data-syntax-insert="${index}">\u63D2\u5165</button>
+            <span>${esc(t(example.title))}</span>
+            <button class="btn ghost sm" type="button" data-syntax-insert="${index}">${esc(t("\u63D2\u5165"))}</button>
           </div>
           <pre class="syntax-code">${esc(example.command)}</pre>
         </div>
@@ -30929,7 +31077,7 @@ ${match.trim().toUpperCase()} `);
       return;
     }
     if (!state.editorTabs.length) {
-      host.innerHTML = '<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="\u65B0\u5EFA\u67E5\u8BE2">+</button>';
+      host.innerHTML = `<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="${esc(t("\u65B0\u5EFA\u67E5\u8BE2"))}">+</button>`;
       return;
     }
     host.innerHTML = state.editorTabs.map((tab) => {
@@ -30939,7 +31087,7 @@ ${match.trim().toUpperCase()} `);
       <button class="editor-tab-label" type="button" role="tab" aria-selected="${active}" data-action="editor-tab" data-tab="${esc(tab.id)}" title="${esc(title)}">${esc(title)}</button>
       <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="\u5173\u95ED\u9875\u7B7E" aria-label="\u5173\u95ED\u9875\u7B7E">\xD7</button>
     </div>`;
-    }).join("") + '<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="\u65B0\u5EFA\u67E5\u8BE2">+</button>';
+    }).join("") + `<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="${esc(t("\u65B0\u5EFA\u67E5\u8BE2"))}">+</button>`;
     host.querySelector(".editor-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function persistEditorTabs() {
@@ -32197,8 +32345,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       dom.legacyConsole.innerHTML = `
       <div class="result-empty">
         ${icon("empty")}
-        <b>${state.query.running ? "\u6B63\u5728\u6267\u884C\u67E5\u8BE2" : "\u8FD8\u6CA1\u6709\u7ED3\u679C"}</b>
-        <span>${state.query.running ? "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002" : "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u6216 \u2318R \u8FD0\u884C SQL\u3002"}</span>
+        <b>${esc(t(state.query.running ? "\u6B63\u5728\u6267\u884C\u67E5\u8BE2" : "\u8FD8\u6CA1\u6709\u7ED3\u679C"))}</b>
+        <span>${esc(t(state.query.running ? "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002" : "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u6216 \u2318R \u8FD0\u884C SQL\u3002"))}</span>
       </div>`;
       return;
     }
@@ -34328,7 +34476,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       initial: active?.sql || "SELECT 1;",
       onChange: () => scheduleDraftSave(),
       onCursor: (line, column) => {
-        dom.cursorPos.textContent = `\u884C ${line}\uFF0C\u5217 ${column}`;
+        dom.cursorPos.textContent = `${t("\u884C")} ${line}\uFF0C${t("\u5217")} ${column}`;
       },
       onRun: runSelectionOrStatement,
       onRunAll: () => {
@@ -34376,9 +34524,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   }
   async function boot() {
     const initial = readInitialTheme();
+    setLocale(initial.lang || localeFromHash());
     if (!initial.token) {
-      toast("\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00", "err");
-      setStatus("err", "\u672A\u6388\u6743");
+      toast(t("\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00"), "err");
+      setStatus("err", t("\u672A\u6388\u6743"));
       return;
     }
     setToken(initial.token);
@@ -34389,6 +34538,9 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     listenTheme((theme2) => {
       applyTheme({ dark: theme2.dark, tokens: theme2.tokens });
+      if (theme2.lang) {
+        setLocale(theme2.lang);
+      }
     });
     await waitForWorkbench();
     initEditor();

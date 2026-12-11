@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -156,7 +156,9 @@
     <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
   </div>
   <script>
-    window.__LOCALE__ = (new URLSearchParams(location.hash.replace(/^#/, '')).get('lang') || 'zh');
+    var requestedLocale = (new URLSearchParams(location.hash.replace(/^#/, '')).get('lang') || 'en').toLowerCase();
+    window.__LOCALE__ = requestedLocale === 'zh' || requestedLocale.startsWith('zh-') ? 'zh' : 'en';
+    document.documentElement.lang = window.__LOCALE__;
     window.__MEDIA_BASE__ = 'assets/icons';
     window.__PANEL_TYPE__ = 'dataGrid';
   </script>
