@@ -11,7 +11,7 @@ function mainSource() {
 test("Redis 语法样例使用原生命令", () => {
   const source = mainSource();
   assert.match(source, /NATIVE_SYNTAX_EXAMPLES/);
-  for (const command of ["PING", "SCAN 0 MATCH", "HGETALL", "LRANGE", "SMEMBERS", "ZRANGE", "XINFO STREAM"]) {
+  for (const command of ["PING", "SET user:1001", "HSET user:1001", "RPUSH", "SADD", "ZADD", "XADD", "EXPIRE", "SCAN 0 MATCH", "HGETALL", "LRANGE", "SMEMBERS", "ZRANGE", "XINFO STREAM"]) {
     assert.ok(source.includes(command), `缺少 Redis 命令：${command}`);
   }
 });
@@ -19,7 +19,7 @@ test("Redis 语法样例使用原生命令", () => {
 /** Elasticsearch 示例必须保持 Kibana Console 的 METHOD /path 与 JSON 格式。 */
 test("Elasticsearch 语法样例使用 Console 请求格式", () => {
   const source = mainSource();
-  for (const request of ["GET /_cat/indices?v", "GET /my-index/_search", "POST /my-index/_search", "GET /my-index/_mapping", "GET /my-index/_count"]) {
+  for (const request of ["GET /_cat/indices?v", "PUT /my-index", "PUT /my-index/_doc/1001", "POST /_bulk", "GET /my-index/_search", "POST /my-index/_search", "GET /my-index/_mapping", "GET /my-index/_count"]) {
     assert.ok(source.includes(request), `缺少 ES 请求：${request}`);
   }
   assert.ok(!/SELECT .* FROM .*elasticsearch/i.test(source));

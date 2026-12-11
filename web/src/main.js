@@ -91,6 +91,13 @@ const NATIVE_SYNTAX_EXAMPLES = {
     note: "与 redis-cli 一致，每行一条命令。点击示例插入编辑器。",
     examples: [
       { title: "连通性", command: "PING" },
+      { title: "写入字符串", command: "SET user:1001 alice" },
+      { title: "写入哈希字段", command: "HSET user:1001 name alice age 24" },
+      { title: "写入列表", command: "RPUSH queue:tasks \"task-1\" \"task-2\"" },
+      { title: "写入集合", command: "SADD user:1001:tags vip" },
+      { title: "写入有序集合", command: "ZADD leaderboard 100 user:1001" },
+      { title: "写入流", command: "XADD orders * product A amount 100" },
+      { title: "设置过期时间", command: "EXPIRE user:1001 3600" },
       { title: "浏览字符串键", command: "SCAN 0 MATCH user:* COUNT 100" },
       { title: "读取字符串", command: "GET user:1001" },
       { title: "读取哈希", command: "HGETALL user:1001" },
@@ -106,6 +113,9 @@ const NATIVE_SYNTAX_EXAMPLES = {
     note: "与 Kibana Dev Tools 一致，第一行为 METHOD /path，空行后为 JSON 请求体。",
     examples: [
       { title: "查看索引", command: "GET /_cat/indices?v" },
+      { title: "创建索引", command: "PUT /my-index" },
+      { title: "写入文档", command: "PUT /my-index/_doc/1001\n{\n  \"name\": \"alice\",\n  \"age\": 24\n}" },
+      { title: "批量写入文档", command: "POST /_bulk\n{\"index\":{\"_index\":\"my-index\",\"_id\":\"1001\"}}\n{\"name\":\"alice\",\"age\":24}" },
       { title: "搜索文档", command: "GET /my-index/_search\n{\n  \"query\": {\n    \"match_all\": {}\n  },\n  \"size\": 10\n}" },
       { title: "条件搜索", command: "POST /my-index/_search\n{\n  \"query\": {\n    \"bool\": {\n      \"must\": [\n        { \"match\": { \"name\": \"alice\" } }\n      ]\n    }\n  }\n}" },
       { title: "查看 Mapping", command: "GET /my-index/_mapping" },

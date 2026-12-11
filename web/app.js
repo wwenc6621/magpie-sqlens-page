@@ -27607,6 +27607,13 @@ ${match.trim().toUpperCase()} `);
       note: "\u4E0E redis-cli \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
       examples: [
         { title: "\u8FDE\u901A\u6027", command: "PING" },
+        { title: "\u5199\u5165\u5B57\u7B26\u4E32", command: "SET user:1001 alice" },
+        { title: "\u5199\u5165\u54C8\u5E0C\u5B57\u6BB5", command: "HSET user:1001 name alice age 24" },
+        { title: "\u5199\u5165\u5217\u8868", command: 'RPUSH queue:tasks "task-1" "task-2"' },
+        { title: "\u5199\u5165\u96C6\u5408", command: "SADD user:1001:tags vip" },
+        { title: "\u5199\u5165\u6709\u5E8F\u96C6\u5408", command: "ZADD leaderboard 100 user:1001" },
+        { title: "\u5199\u5165\u6D41", command: "XADD orders * product A amount 100" },
+        { title: "\u8BBE\u7F6E\u8FC7\u671F\u65F6\u95F4", command: "EXPIRE user:1001 3600" },
         { title: "\u6D4F\u89C8\u5B57\u7B26\u4E32\u952E", command: "SCAN 0 MATCH user:* COUNT 100" },
         { title: "\u8BFB\u53D6\u5B57\u7B26\u4E32", command: "GET user:1001" },
         { title: "\u8BFB\u53D6\u54C8\u5E0C", command: "HGETALL user:1001" },
@@ -27622,6 +27629,9 @@ ${match.trim().toUpperCase()} `);
       note: "\u4E0E Kibana Dev Tools \u4E00\u81F4\uFF0C\u7B2C\u4E00\u884C\u4E3A METHOD /path\uFF0C\u7A7A\u884C\u540E\u4E3A JSON \u8BF7\u6C42\u4F53\u3002",
       examples: [
         { title: "\u67E5\u770B\u7D22\u5F15", command: "GET /_cat/indices?v" },
+        { title: "\u521B\u5EFA\u7D22\u5F15", command: "PUT /my-index" },
+        { title: "\u5199\u5165\u6587\u6863", command: 'PUT /my-index/_doc/1001\n{\n  "name": "alice",\n  "age": 24\n}' },
+        { title: "\u6279\u91CF\u5199\u5165\u6587\u6863", command: 'POST /_bulk\n{"index":{"_index":"my-index","_id":"1001"}}\n{"name":"alice","age":24}' },
         { title: "\u641C\u7D22\u6587\u6863", command: 'GET /my-index/_search\n{\n  "query": {\n    "match_all": {}\n  },\n  "size": 10\n}' },
         { title: "\u6761\u4EF6\u641C\u7D22", command: 'POST /my-index/_search\n{\n  "query": {\n    "bool": {\n      "must": [\n        { "match": { "name": "alice" } }\n      ]\n    }\n  }\n}' },
         { title: "\u67E5\u770B Mapping", command: "GET /my-index/_mapping" },
