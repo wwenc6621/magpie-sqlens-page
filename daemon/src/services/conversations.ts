@@ -222,6 +222,34 @@ export class ConversationService {
     }
   }
 
+  /**
+   * 清空全部会话。
+   *
+   * 只删除会话目录中符合 id 规则的 JSON 文件，忽略其他文件与损坏项；
+   * 返回实际删除的文件数量。
+   */
+  clear(): number {
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.directory())
+        .filter(name => name.endsWith('.json') && ID_PATTERN.test(name.replace(/\.json$/, '')));
+    } catch (error) {
+      this.logger.logError('[conversations] 读取会话目录失败', error);
+      return 0;
+    }
+    let removed = 0;
+    for (const file of files) {
+      try {
+        unlinkSync(join(this.directory(), file));
+        removed += 1;
+      } catch (error) {
+        this.logger.logInfo(`[conversations] 清空会话时跳过 ${file}`);
+      }
+    }
+    this.logger.logInfo(`[conversations] 清空会话 ${removed} 个`);
+    return removed;
+  }
+
   /** 返回会话目录，首次调用时创建并收紧权限。 */
   private directory(): string {
     if (!existsSync(this.dir)) {

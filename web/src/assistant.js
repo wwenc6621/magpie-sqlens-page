@@ -114,6 +114,7 @@ export async function initAssistant(hooks) {
     historyButton: document.getElementById("btnAssistantHistory"),
     newButton: document.getElementById("btnAssistantNew"),
     toggleButton: document.getElementById("btnAssistantToggle"),
+    historyClear: document.getElementById("btnAssistantHistoryClear"),
     historyClose: document.getElementById("btnAssistantHistoryClose"),
     resizer: document.getElementById("assistantResizer"),
   };
@@ -758,6 +759,8 @@ export async function initAssistant(hooks) {
   /** 渲染历史会话列表。 */
   function renderHistory() {
     els.historyList.innerHTML = "";
+    // 没有会话时禁用清空按钮，避免触发无意义的确认弹窗。
+    if (els.historyClear) { els.historyClear.disabled = !state.historyItems.length; }
     if (!state.historyItems.length) {
       const empty = document.createElement("div");
       empty.className = "assistant-history-empty";
@@ -911,6 +914,34 @@ export async function initAssistant(hooks) {
     });
   }
 
+  /** 清空全部历史会话，并新建空会话继续使用。 */
+  function clearConversations() {
+    hooks.confirm?.({
+      title: "清空历史会话",
+      message: "确定清空全部历史会话？清空后无法恢复。",
+      confirmText: "清空",
+      onConfirm: async () => {
+        // 生成中先中断请求，避免删除后仍有消息写回会话目录。
+        if (state.sending) { stopGeneration(); }
+        try {
+          const data = await api("/assistant/conversations", { method: "DELETE" });
+          const removed = Number(data?.removed) || 0;
+          state.historyItems = [];
+          state.historyTotal = 0;
+          console.info("[sqlens] 已清空 AI 会话", removed);
+          await createConversation();
+          await loadHistory(true);
+          hooks.closeModal?.();
+          hooks.toast?.(`已清空 ${removed} 个会话`, "ok");
+        } catch (error) {
+          console.info("[sqlens] 清空 AI 会话失败", error?.message || error);
+          hooks.closeModal?.();
+          hooks.toast?.(error?.message || String(error), "err");
+        }
+      },
+    });
+  }
+
   /** 处理消息区点击：插入、复制、运行与示例问题。 */
   function onMessagesClick(event) {
     const sample = event.target.closest?.("[data-sample]");
@@ -990,6 +1021,7 @@ export async function initAssistant(hooks) {
       }
     });
     els.historyButton.addEventListener("click", () => { toggleHistory(); });
+    els.historyClear?.addEventListener("click", () => { clearConversations(); });
     els.historyClose.addEventListener("click", () => { toggleHistory(false); });
     els.toggleButton?.addEventListener("click", () => {
       const collapsed = els.row.classList.contains("assistant-collapsed");

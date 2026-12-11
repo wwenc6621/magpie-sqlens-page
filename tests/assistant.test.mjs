@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -154,6 +154,26 @@ test("会话文件支持增删改查", async () => {
     assert.equal(service.get("../escape"), null);
     assert.equal(service.remove(first.id), true);
     assert.equal(service.get(first.id), null);
+  } finally {
+    cleanDir(dir);
+  }
+});
+
+/** 清空会话应删除全部会话文件，并返回实际删除数量。 */
+test("清空会话删除全部记录", async () => {
+  const dir = tempDir();
+  try {
+    const { ConversationService } = await importTs("daemon/src/services/conversations.ts");
+    const service = new ConversationService(dir);
+    service.create({ title: "第一个会话" });
+    service.create({ title: "第二个会话" });
+    const keep = join(dir, "note.txt");
+    writeFileSync(keep, "keep");
+
+    assert.equal(service.clear(), 2);
+    assert.equal(service.list().total, 0);
+    assert.equal(existsSync(keep), true);
+    assert.equal(service.clear(), 0);
   } finally {
     cleanDir(dir);
   }

@@ -154,6 +154,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
+  if (method === 'DELETE' && path === '/assistant/conversations') {
+    // 清空全部会话，返回实际删除数量，便于页面提示。
+    sendJson(res, 200, { ok: true, removed: conversations.clear() });
+    return;
+  }
+
   const conversationMatch = /^\/assistant\/conversations\/([^/]+)$/.exec(path);
   if (conversationMatch) {
     const id = decodeURIComponent(conversationMatch[1]);

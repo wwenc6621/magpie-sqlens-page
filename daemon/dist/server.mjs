@@ -12838,6 +12838,32 @@ var ConversationService = class {
       return false;
     }
   }
+  /**
+   * 清空全部会话。
+   *
+   * 只删除会话目录中符合 id 规则的 JSON 文件，忽略其他文件与损坏项；
+   * 返回实际删除的文件数量。
+   */
+  clear() {
+    let files = [];
+    try {
+      files = readdirSync(this.directory()).filter((name) => name.endsWith(".json") && ID_PATTERN.test(name.replace(/\.json$/, "")));
+    } catch (error) {
+      this.logger.logError("[conversations] \u8BFB\u53D6\u4F1A\u8BDD\u76EE\u5F55\u5931\u8D25", error);
+      return 0;
+    }
+    let removed = 0;
+    for (const file of files) {
+      try {
+        unlinkSync(join11(this.directory(), file));
+        removed += 1;
+      } catch (error) {
+        this.logger.logInfo(`[conversations] \u6E05\u7A7A\u4F1A\u8BDD\u65F6\u8DF3\u8FC7 ${file}`);
+      }
+    }
+    this.logger.logInfo(`[conversations] \u6E05\u7A7A\u4F1A\u8BDD ${removed} \u4E2A`);
+    return removed;
+  }
   /** 返回会话目录，首次调用时创建并收紧权限。 */
   directory() {
     if (!existsSync8(this.dir)) {
@@ -12971,6 +12997,10 @@ async function handle(req, res) {
   if (method === "POST" && path5 === "/assistant/conversations") {
     const body = await readJson(req);
     sendJson(res, 200, { conversation: conversations.create(body) });
+    return;
+  }
+  if (method === "DELETE" && path5 === "/assistant/conversations") {
+    sendJson(res, 200, { ok: true, removed: conversations.clear() });
     return;
   }
   const conversationMatch = /^\/assistant\/conversations\/([^/]+)$/.exec(path5);

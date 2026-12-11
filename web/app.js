@@ -30914,6 +30914,7 @@ ${text2}</tr>
       historyButton: document.getElementById("btnAssistantHistory"),
       newButton: document.getElementById("btnAssistantNew"),
       toggleButton: document.getElementById("btnAssistantToggle"),
+      historyClear: document.getElementById("btnAssistantHistoryClear"),
       historyClose: document.getElementById("btnAssistantHistoryClose"),
       resizer: document.getElementById("assistantResizer")
     };
@@ -31489,6 +31490,9 @@ ${text2}</tr>
     }
     function renderHistory2() {
       els.historyList.innerHTML = "";
+      if (els.historyClear) {
+        els.historyClear.disabled = !state2.historyItems.length;
+      }
       if (!state2.historyItems.length) {
         const empty2 = document.createElement("div");
         empty2.className = "assistant-history-empty";
@@ -31634,6 +31638,33 @@ ${text2}</tr>
         }
       });
     }
+    function clearConversations() {
+      hooks.confirm?.({
+        title: "\u6E05\u7A7A\u5386\u53F2\u4F1A\u8BDD",
+        message: "\u786E\u5B9A\u6E05\u7A7A\u5168\u90E8\u5386\u53F2\u4F1A\u8BDD\uFF1F\u6E05\u7A7A\u540E\u65E0\u6CD5\u6062\u590D\u3002",
+        confirmText: "\u6E05\u7A7A",
+        onConfirm: async () => {
+          if (state2.sending) {
+            stopGeneration();
+          }
+          try {
+            const data = await api("/assistant/conversations", { method: "DELETE" });
+            const removed = Number(data?.removed) || 0;
+            state2.historyItems = [];
+            state2.historyTotal = 0;
+            console.info("[sqlens] \u5DF2\u6E05\u7A7A AI \u4F1A\u8BDD", removed);
+            await createConversation();
+            await loadHistory2(true);
+            hooks.closeModal?.();
+            hooks.toast?.(`\u5DF2\u6E05\u7A7A ${removed} \u4E2A\u4F1A\u8BDD`, "ok");
+          } catch (error) {
+            console.info("[sqlens] \u6E05\u7A7A AI \u4F1A\u8BDD\u5931\u8D25", error?.message || error);
+            hooks.closeModal?.();
+            hooks.toast?.(error?.message || String(error), "err");
+          }
+        }
+      });
+    }
     function onMessagesClick(event) {
       const sample = event.target.closest?.("[data-sample]");
       if (sample) {
@@ -31718,6 +31749,9 @@ ${text2}</tr>
       });
       els.historyButton.addEventListener("click", () => {
         toggleHistory();
+      });
+      els.historyClear?.addEventListener("click", () => {
+        clearConversations();
       });
       els.historyClose.addEventListener("click", () => {
         toggleHistory(false);
