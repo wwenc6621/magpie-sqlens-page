@@ -123,16 +123,22 @@ Sqlens 在 Magpie Agents 页面出现独立条目，可单独启用、选择模�
 
 ### 白名单
 
-自动允许以下工具：
+基础工具始终允许：
 
 `list_connections`、`list_databases`、`list_schemas`、`list_tables`、`search_schema`、`describe_table`、`table_stats`、`explain_query`、`run_query`。
 
-`write_query` 不自动调用；写语句与 DDL 只生成文本，由用户手动执行。
+`write_query` 是否向模型声明由当前 MCP 设置动态决定，不另设 AI 专属权限：
+
+- `readOnly: true`：不声明 `write_query`。模型仍可生成写语句或 DDL 供用户预览，但不能通过工具执行。
+- `readOnly: false` 且 `allowWrite: true`：允许 INSERT/UPDATE/DELETE；UPDATE/DELETE 仍必须带 WHERE。
+- `readOnly: false` 且 `allowDdl: true`：允许 CREATE/ALTER 等 DDL，不要求同时开启 `allowWrite`。
+- 开启写语句或 DDL 任一项时，向模型声明 `write_query`；两项均关闭时不声明。
+- `DROP`、`TRUNCATE` 等危险语句始终拒绝，沿用 `SecurityGuard` 的统一校验。
 
 ### 约束
 
 1. 工具轮次上限 100 次。达到上限后停止调用，提示「已达到工具调用上限」，并输出当前结论。工具标签超过两行时自动折叠，可展开查看全部。
-2. `run_query` 仅用于结果验证，沿用 `daemon/src/services/settings.ts` 的 `readOnly`、`allowWrite`、`allowDdl`、`maxRows`、`timeoutMs`，以及 `mcpAllowedConnections`、`mcpBlockedTables`。命中限制时返回 blocked，由模型改写语句，不绕过。
+2. `run_query` 仅用于结果验证；`write_query` 与 MCP 共用 `daemon/src/services/settings.ts` 的 `readOnly`、`allowWrite`、`allowDdl`、`maxRows`、`timeoutMs`，以及 `mcpAllowedConnections`、`mcpBlockedTables`。`readOnly` 优先，`allowWrite` 与 `allowDdl` 分别控制数据写入和结构变更。命中限制时返回 blocked，由模型改写语句，不绕过。
 3. 回填模型的结果截断为列名、前 20 行与总行数；完整结果写入 AI 活动。
 4. 每次工具调用记录 `AiActivityService`，`client` 标记为 `Sqlens AI`，包含工具名、连接、SQL、行数、耗时、成功状态与拦截原因。
 5. 关键节点打印日志：对话开始、模型选择、工具调用、轮次计数、上游中断、错误。
@@ -190,7 +196,7 @@ Sqlens 在 Magpie Agents 页面出现独立条目，可单独启用、选择模�
 
 - 单插件同时声明 `page` 与 `agent` 尚未实测，回退方案为拆出伴随插件。
 - 页面无地址栏，会话恢复依赖本机 `localStorage` 与本地会话文件，不提供跨窗口独立会话。
-- 模型可能生成写语句或 DDL；产品策略是只生成、不执行，`write_query` 不纳入自动工具白名单。
+- 模型可能生成写语句或 DDL；是否可通过 `write_query` 执行完全跟随 MCP 的三个权限开关，AI 不额外放宽或收紧。
 - 会话仅存本机，跨机器不恢复；不提供复制链接与对外分享。
 - 插件页面嵌在 Magpie 窗口内，没有地址栏；不提供复制链接、分享路由或页面令牌透传。
 - 模型与网关异常时需给出可读错误，不静默降级为全量模型或本地规则生成。

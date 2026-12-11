@@ -78,18 +78,19 @@ export class SecurityGuard {
       return { ok: true, statements };
     }
 
-    // DDL is refused unless auto-approve writes is on.
+    // DDL and DML are independent permissions; each still requires exiting
+    // read-only mode. Danger statements have already been refused above.
     const ddl = classified.find(c => c.category === 'ddl');
     if (ddl && !opts.allowDdl) {
       return { ok: false, reason: ddl.reason ?? 'DDL statements (CREATE/ALTER/DROP/TRUNCATE...) are not allowed via AI tools. Use the Sqlens UI instead.' };
     }
 
     const hasWrite = classified.some(c => c.category === 'write');
+    if (hasWrite && !opts.allowWrite) {
+      return { ok: false, reason: 'Write statements are not allowed (sqlens.mcp.writeMode = "deny").' };
+    }
     if (!hasWrite && !(ddl && opts.allowDdl)) {
       return { ok: false, reason: 'Statement is not allowed.' };
-    }
-    if (!opts.allowWrite) {
-      return { ok: false, reason: 'Write statements are not allowed (sqlens.mcp.writeMode = "deny").' };
     }
 
     // Scope guards: writes must be bounded.

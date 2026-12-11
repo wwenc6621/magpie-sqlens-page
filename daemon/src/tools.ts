@@ -329,7 +329,7 @@ export function toolDefinitions(): ToolDefinition[] {
     },
     {
       name: 'write_query',
-      description: 'Run one write statement. Disabled unless allowWrite is on in the plugin settings; UPDATE/DELETE must have a WHERE clause.',
+      description: 'Run one write statement. Disabled unless writes or DDL are enabled in the plugin settings; UPDATE/DELETE must have a WHERE clause.',
       parameters: {
         type: 'object',
         properties: { connectionId: connectionArg, sql: { type: 'string' } },

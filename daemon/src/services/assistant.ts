@@ -27,8 +27,8 @@ const CONTEXT_CHARS = 4_000;
 /** 从历史会话带入网关的最大消息条数。 */
 const HISTORY_MESSAGES = 20;
 
-/** 对话时可自动调用的工具白名单，写操作不在其中。 */
-const ALLOWED_TOOLS = new Set([
+/** 对话时可自动调用的基础工具白名单；写工具按 MCP 设置动态加入。 */
+const BASE_ALLOWED_TOOLS = new Set([
   'list_connections',
   'list_databases',
   'list_schemas',
@@ -39,6 +39,19 @@ const ALLOWED_TOOLS = new Set([
   'explain_query',
   'run_query',
 ]);
+
+/** 由 MCP 写权限控制的工具名。 */
+const WRITE_TOOL = 'write_query';
+
+/** 当前 MCP 设置映射出的写操作权限。 */
+interface WriteToolPolicy {
+  /** 是否向模型声明 write_query。 */
+  enabled: boolean;
+  /** 是否允许 INSERT/UPDATE/DELETE。 */
+  canWrite: boolean;
+  /** 是否允许 CREATE/ALTER 等 DDL。 */
+  canDdl: boolean;
+}
 
 /** 页面提交的当前编辑器上下文。 */
 interface AssistantContext {
@@ -187,6 +200,10 @@ export class AssistantService {
     this.logger.logInfo(
       `[assistant] 对话开始：${conversation.id}，模型 ${model}，连接 ${context?.name || context?.connectionId || '无'}`,
     );
+    const writePolicy = this.writePolicy();
+    this.logger.logInfo(
+      `[assistant] 写工具${writePolicy.enabled ? '已开放' : '未开放'}，写语句${writePolicy.canWrite ? '允许' : '禁止'}，DDL${writePolicy.canDdl ? '允许' : '禁止'}`,
+    );
 
     const history = conversation.messages
       .filter(item => item.role === 'user' || item.role === 'assistant')
@@ -286,8 +303,9 @@ export class AssistantService {
     signal: AbortSignal,
     onDelta: (delta: string) => void,
   ): Promise<UpstreamResult> {
+    const allowedTools = this.allowedTools();
     const tools = toolDefinitions()
-      .filter(item => ALLOWED_TOOLS.has(item.name))
+      .filter(item => allowedTools.has(item.name))
       .map(item => ({
         type: 'function',
         function: {
@@ -421,7 +439,8 @@ export class AssistantService {
       return JSON.stringify({ error: 'Tool arguments must be a JSON object' });
     }
     const summary = summarizeToolArgs(name, args);
-    if (!ALLOWED_TOOLS.has(name)) {
+    if (!this.allowedTools().has(name)) {
+      this.logger.logInfo(`[assistant] 工具被 MCP 权限拦截：${name}`);
       send({ type: 'tool', name, status: 'error', summary, message: '工具不在允许范围内' });
       return JSON.stringify({ error: `Tool ${name} is not allowed` });
     }
@@ -506,12 +525,13 @@ export class AssistantService {
   private systemPrompt(context?: AssistantContext): string {
     const type = String(context?.type || '').toLowerCase();
     const format = this.outputFormat(type);
+    const writePolicy = this.writePolicy();
     const selection = String(context?.selection || '').trim().slice(0, CONTEXT_CHARS);
     const sql = String(context?.sql || '').trim().slice(0, CONTEXT_CHARS);
     const lines = [
       '你是 Sqlens 的数据库助手，帮助用户编写可在当前编辑器中执行的查询语句。',
       '涉及表名、字段名或数据规模时，先调用工具确认，不要猜测；工具结果只包含前 20 行。',
-      '只生成只读操作；不要调用 write_query，也不要建议在未确认的情况下执行写操作或 DDL。',
+      this.writePrompt(writePolicy),
       '需要验证语句时可以使用 run_query，但应使用 LIMIT 控制返回行数。',
       `单次回答最多执行 ${MAX_TOOL_ROUNDS} 轮工具调用。`,
       '生成结果必须放在带语言标记的代码块中，代码块内只放可直接执行的语句。',
@@ -537,6 +557,46 @@ export class AssistantService {
       lines.push('```');
     }
     return lines.join('\n');
+  }
+
+  /**
+   * 按当前 MCP 设置计算写工具权限。
+   *
+   * 权限语义与 SecurityGuard 保持一致：只读模式优先；allowWrite 控制
+   * INSERT/UPDATE/DELETE；allowDdl 独立控制 CREATE/ALTER。
+   */
+  private writePolicy(): WriteToolPolicy {
+    const settings = this.tools.settings.get();
+    const writable = !settings.readOnly;
+    const canWrite = writable && Boolean(settings.allowWrite);
+    const canDdl = writable && Boolean(settings.allowDdl);
+    return {
+      enabled: canWrite || canDdl,
+      canWrite,
+      canDdl,
+    };
+  }
+
+  /** 返回当前对话可用的工具名集合，写工具跟随 MCP 设置实时变化。 */
+  private allowedTools(): Set<string> {
+    const allowed = new Set(BASE_ALLOWED_TOOLS);
+    if (this.writePolicy().enabled) {
+      allowed.add(WRITE_TOOL);
+    }
+    return allowed;
+  }
+
+  /** 生成与当前 MCP 权限一致的系统提示，避免模型调用必然被拒绝的工具。 */
+  private writePrompt(policy: WriteToolPolicy): string {
+    if (policy.canDdl) {
+      return policy.canWrite
+        ? '当前 MCP 已允许写语句与 DDL。用户明确要求修改数据或结构时，可以调用 write_query 执行；DROP、TRUNCATE 等危险语句仍被禁止。'
+        : '当前 MCP 已允许 DDL，但未允许写数据。用户明确要求修改表结构时可以调用 write_query 执行 CREATE/ALTER；INSERT/UPDATE/DELETE 仍被禁止，DROP、TRUNCATE 等危险语句也始终拒绝。';
+    }
+    if (policy.canWrite) {
+      return '当前 MCP 已允许 INSERT/UPDATE/DELETE。用户明确要求修改数据时，可以调用 write_query 执行；DDL、DROP、TRUNCATE 仍被禁止。';
+    }
+    return '当前 MCP 为只读配置。可以生成写语句或 DDL 供用户预览，但不要调用 write_query；需要执行时由用户在 MCP 配置中开放写权限。';
   }
 
   /** 按驱动类型返回输出格式约束。 */

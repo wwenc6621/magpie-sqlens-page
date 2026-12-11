@@ -116,9 +116,9 @@ npm run dev
 
 ## 安全默认值
 
-- `readOnly: true`：AI 工具默认只执行查询。
-- `allowWrite: false`：写语句默认关闭。
-- `allowDdl: false`：建表、改表等 DDL 默认关闭。
+- `readOnly: true`：MCP 与 AI 助手默认只执行查询。
+- `allowWrite: false`：MCP 与 AI 助手的写语句默认关闭。
+- `allowDdl: false`：MCP 与 AI 助手的建表、改表等 DDL 默认关闭；该开关独立于写语句。
 - `safeMode: true`：页面执行写语句或结构变更前要求二次确认。
 - `UPDATE` / `DELETE` 必须带 `WHERE`。
 - `DROP`、`TRUNCATE`、`INTO OUTFILE`、`LOAD_FILE` 等危险语句始终拒绝。
@@ -131,9 +131,9 @@ npm run dev
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `readOnly` | `true` | AI 工具只执行查询 |
-| `allowWrite` | `false` | 允许 AI 执行写语句 |
-| `allowDdl` | `false` | 允许 AI 执行 DDL |
+| `readOnly` | `true` | MCP 与 AI 助手只执行查询 |
+| `allowWrite` | `false` | 允许 MCP 与 AI 助手执行写语句 |
+| `allowDdl` | `false` | 允许 MCP 与 AI 助手执行 DDL，独立于写语句开关 |
 | `safeMode` | `true` | 页面写操作与结构变更前二次确认 |
 | `autoSaveQueries` | `false` | 运行前自动收藏 SQL，相同内容不重复保存 |
 | `autoUppercaseKeywords` | `false` | 输入过程中自动大写 SQL 关键字 |

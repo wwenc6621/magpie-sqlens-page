@@ -63,13 +63,13 @@ test("危险语句无条件拒绝", async () => {
   }
 });
 
-/** DDL 仅在 allowDdl 开启时放行。 */
+/** DDL 由 allowDdl 独立控制，不要求同时开启 allowWrite。 */
 test("DDL 受 allowDdl 控制", async () => {
   const guard = await createGuard();
   const denied = guard.validate("create table t (id int)", { readOnly: false, allowWrite: true, allowDdl: false });
   assert.equal(denied.ok, false);
 
-  const allowed = guard.validate("create table t (id int)", { readOnly: false, allowWrite: true, allowDdl: true });
+  const allowed = guard.validate("create table t (id int)", { readOnly: false, allowWrite: false, allowDdl: true });
   assert.equal(allowed.ok, true);
 });
 
