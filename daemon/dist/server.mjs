@@ -4504,7 +4504,40 @@ var REDIS_DANGER = /* @__PURE__ */ new Set([
   "MODULE",
   "SWAPDB",
   "FAILOVER",
-  "RESET"
+  "RESET",
+  // Scripts can execute arbitrary commands and bypass the per-command checks.
+  "EVAL",
+  "EVALSHA",
+  "EVAL_RO",
+  "EVALSHA_RO",
+  "SCRIPT",
+  "FUNCTION",
+  "FCALL",
+  "FCALL_RO"
+]);
+var REDIS_STATUS_REPLY = /* @__PURE__ */ new Set([
+  "SET",
+  "SETEX",
+  "PSETEX",
+  "MSET",
+  "MSETNX",
+  "RENAME",
+  "RESTORE",
+  "LSET",
+  "LTRIM",
+  "HMSET",
+  "AUTH",
+  "SELECT",
+  "QUIT",
+  "WATCH",
+  "UNWATCH",
+  "MULTI",
+  "DISCARD",
+  "SAVE",
+  "BGSAVE",
+  "BGREWRITEAOF",
+  "XGROUP",
+  "PING"
 ]);
 function classifyRedisCommand(line) {
   const trimmed = line.trim();
@@ -4528,6 +4561,7 @@ function splitRedisCommands(text) {
 }
 
 // daemon/src/core/drivers/redisTableEncoding.ts
+var REDIS_GROUPS = ["Strings", "Hashes", "Lists", "Sets", "ZSets", "Streams", "Other"];
 var GROUP_TO_TYPE = {
   Strings: "string",
   Hashes: "hash",
@@ -4537,6 +4571,9 @@ var GROUP_TO_TYPE = {
   Streams: "stream",
   Other: "other"
 };
+function isRedisGroup(name) {
+  return REDIS_GROUPS.includes(name);
+}
 function redisTypeFromGroup(group) {
   return GROUP_TO_TYPE[group];
 }
@@ -4873,10 +4910,9 @@ var RedisDriver = class extends BaseDriver {
     if (type === "string") {
       const raw = await this.client.get(key);
       const preview = raw == null ? "" : this.truncate(String(raw));
-      const size = raw == null ? 0 : Buffer.byteLength(raw);
       return {
         hasMore: false,
-        result: { columns, rows: raw == null ? [] : [[key, preview, ttl, size]], affectedRows: 0, executionTime: 0, truncated: !!raw && raw.length > this.previewBytes(), messages: [] }
+        result: { columns, rows: raw == null ? [] : [[key, preview, ttl]], affectedRows: 0, executionTime: 0, truncated: !!raw && raw.length > this.previewBytes(), messages: [] }
       };
     }
     if (type === "hash") {
@@ -4912,74 +4948,380 @@ var RedisDriver = class extends BaseDriver {
       const entries = await this.client.xrange(key, "-", "+", "COUNT", count);
       const rows = entries.slice(0, count).map((e) => {
         const fields = this.streamFields(e);
-        return [e.id, JSON.stringify(fields), ttl];
+        return [e?.[0] ?? "", JSON.stringify(fields), ttl];
       });
       return { hasMore: entries.length > pageSize, result: { columns, rows, affectedRows: 0, executionTime: 0, truncated: false, messages: [] } };
     }
     return { hasMore: false, result: { columns, rows: [], affectedRows: 0, executionTime: 0, truncated: false, messages: [] } };
   }
-  /** Translate grid edits into Redis commands. Mirrors the SQL saveChanges flow. */
-  async applyRedisEdits(table, changedRows, columns) {
+  /**
+   * 应用网格行编辑。
+   *
+   * Redis 没有 SQL DML，键列表视图只支持删除与 TTL 调整；单键条目视图
+   * 按数据类型翻译为 HSET/HDEL、LSET/LREM、SADD/SREM、ZADD/ZREM、
+   * XADD/XDEL 等命令。返回实际产生命令的行数。
+   */
+  async applyRowEdits(table, rows, columns, _pkColumns, schema) {
     this.ensureConnected();
+    const target = this.resolveEditTarget(table, schema);
+    if (target.kind === "entries" && target.type === "other") {
+      target.type = String(await this.client.type(target.key));
+    }
+    const plan = this.planRedisEdits(target, rows, columns);
+    for (const command of plan.commands) {
+      await this.client.call(command[0], ...command.slice(1));
+    }
+    Logger.getInstance().logInfo(
+      `[redis] grid edits applied: target=${target.kind === "keys" ? "key-list" : `${target.type}:${target.key}`} rows=${plan.applied} commands=${plan.commands.length}`
+    );
+    return plan.applied;
+  }
+  /**
+   * 生成 Redis 行编辑的命令预览文本。
+   *
+   * 与 applyRowEdits 共用同一套命令规划逻辑，避免预览与实际执行不一致。
+   */
+  previewRowEdits(table, rows, columns, _pkColumns, schema) {
+    const target = this.resolveEditTarget(table, schema);
+    const plan = this.planRedisEdits(target, rows, columns);
+    if (!plan.commands.length) {
+      return { text: "", count: 0 };
+    }
+    const lines = plan.commands.map((command) => command.map((arg) => /[\s"']/.test(arg) || arg === "" ? JSON.stringify(arg) : arg).join(" "));
+    return { text: `-- Redis edits: ${plan.applied} change(s)
+
+${lines.join("\n")}
+`, count: plan.applied };
+  }
+  /**
+   * 解析网格编辑目标。
+   *
+   * 支持三种来源：rk: 编码表名、前端键条目视图的 schema=分组/table=键名、
+   * 以及键列表视图的 table=分组名。schema 与 table 同时为分组名时按
+   * 键列表处理，保证左栏分组网格仍可删除键和调整 TTL。
+   */
+  resolveEditTarget(table, schema) {
     const decoded = decodeRedisKeyTable(table);
-    if (!decoded) {
-      const keyIdx = columns.indexOf("key");
-      const ttlIdx = columns.indexOf("ttl");
-      for (const row of changedRows) {
-        const k = row.original?.[keyIdx] ?? row.data?.[keyIdx];
-        if (!k) {
+    if (decoded) {
+      return { kind: "entries", type: decoded.type, key: decoded.key };
+    }
+    if (schema && isRedisGroup(schema) && !isRedisGroup(table)) {
+      return { kind: "entries", type: redisTypeFromGroup(schema) ?? "string", key: table };
+    }
+    if (isRedisGroup(table)) {
+      return { kind: "keys" };
+    }
+    const type = schema && isRedisGroup(schema) ? redisTypeFromGroup(schema) ?? "string" : "string";
+    return { kind: "entries", type, key: table };
+  }
+  /**
+   * 把行变更规划为 Redis 命令序列。
+   *
+   * 规划阶段不访问服务端，便于预览与执行复用；列表删除使用唯一占位值
+   * 配合 LSET + LREM 精确删除指定索引，避免 LREM 按值误删重复元素。
+   */
+  planRedisEdits(target, rows, columns) {
+    const commands = [];
+    let applied = 0;
+    const indexOf = (name) => columns.indexOf(name);
+    const ttlIdx = indexOf("ttl");
+    const changed = (row, idx) => idx >= 0 && (row.changedCols ?? []).includes(idx);
+    if (target.kind === "keys") {
+      const keyIdx = Math.max(0, indexOf("key"));
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        const key2 = row.status === "deleted" ? row.original?.[keyIdx] ?? row.data?.[keyIdx] : row.data?.[keyIdx] ?? row.original?.[keyIdx];
+        if (key2 == null || key2 === "") {
           continue;
         }
         if (row.status === "deleted") {
-          await this.client.unlink(k);
-        } else if (row.status === "modified" && ttlIdx >= 0 && (row.changedCols ?? []).includes(ttlIdx)) {
-          const newTtl = Number(row.data[ttlIdx]);
-          if (newTtl === -1 || newTtl <= 0) {
-            await this.client.persist(k);
-          } else {
-            await this.client.expire(k, newTtl);
+          commands.push(["UNLINK", String(key2)]);
+          applied++;
+        } else if (row.status === "modified" && changed(row, ttlIdx)) {
+          const ttlCommands2 = this.ttlCommands(String(key2), row.data?.[ttlIdx]);
+          if (ttlCommands2.length) {
+            commands.push(...ttlCommands2);
+            applied++;
           }
         }
       }
-      return;
+      return { commands, applied };
     }
-    const { type, key } = decoded;
-    const pkCol = this.entryPkColumn(type);
-    const pkIdx = columns.indexOf(pkCol);
-    const valueIdx = columns.indexOf("value");
-    const scoreIdx = columns.indexOf("score");
-    for (const row of changedRows) {
-      const pkVal = row.data?.[pkIdx] ?? row.original?.[pkIdx];
-      if (pkVal == null) {
+    const { type, key } = target;
+    const valueIdx = indexOf("value");
+    const ttlCommands = (ttlValue) => this.ttlCommands(key, ttlValue);
+    const appendTtlIfChanged = (row) => {
+      if (changed(row, ttlIdx)) {
+        commands.push(...ttlCommands(row.data?.[ttlIdx]));
+      }
+    };
+    if (type === "string") {
+      const keyIdx = indexOf("key");
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        const rowKey = String(row.data?.[keyIdx] ?? row.original?.[keyIdx] ?? key);
+        if (row.status === "deleted") {
+          commands.push(["UNLINK", rowKey]);
+          applied++;
+          continue;
+        }
+        if (row.status === "added") {
+          commands.push(["SET", rowKey, String(row.data?.[valueIdx] ?? "")]);
+          const ttl = Number(row.data?.[ttlIdx]);
+          if (Number.isFinite(ttl) && ttl > 0) {
+            commands.push(...ttlCommands(ttl));
+          }
+          applied++;
+          continue;
+        }
+        if (row.status === "modified" && !(row.changedCols ?? []).length) {
+          continue;
+        }
+        const before = commands.length;
+        if (changed(row, valueIdx)) {
+          commands.push(["SET", rowKey, String(row.data?.[valueIdx] ?? ""), "KEEPTTL"]);
+        }
+        if (changed(row, ttlIdx)) {
+          commands.push(...ttlCommands(row.data?.[ttlIdx]));
+        }
+        if (commands.length > before) {
+          applied++;
+        }
+      }
+      return { commands, applied };
+    }
+    if (type === "hash") {
+      const fieldIdx = indexOf("field");
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        const oldField = row.original?.[fieldIdx];
+        const field = row.data?.[fieldIdx] ?? oldField;
+        if (field == null || field === "") {
+          continue;
+        }
+        if (row.status === "modified" && !(row.changedCols ?? []).length) {
+          continue;
+        }
+        if (row.status === "deleted") {
+          if (oldField != null) {
+            commands.push(["HDEL", key, String(oldField)]);
+            applied++;
+          }
+          continue;
+        }
+        commands.push(["HSET", key, String(field), String(row.data?.[valueIdx] ?? "")]);
+        if (oldField != null && String(oldField) !== String(field)) {
+          commands.push(["HDEL", key, String(oldField)]);
+        }
+        appendTtlIfChanged(row);
+        applied++;
+      }
+      return { commands, applied };
+    }
+    if (type === "list") {
+      const indexIdx = indexOf("index");
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        const oldIndex = Number(row.original?.[indexIdx]);
+        if (row.status === "deleted") {
+          if (!Number.isInteger(oldIndex) || oldIndex < 0) {
+            continue;
+          }
+          const sentinel = `__sqlens_deleted_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+          commands.push(["LSET", key, String(oldIndex), sentinel]);
+          commands.push(["LREM", key, "1", sentinel]);
+          applied++;
+          continue;
+        }
+        if (row.status === "added") {
+          const value = String(row.data?.[valueIdx] ?? "");
+          const rawAt = row.data?.[indexIdx];
+          const at = rawAt === null || rawAt === void 0 || rawAt === "" ? NaN : Number(rawAt);
+          if (Number.isInteger(at) && at >= 0) {
+            commands.push(["LINSERT", key, "BEFORE", String(at), value]);
+          } else {
+            commands.push(["RPUSH", key, value]);
+          }
+          appendTtlIfChanged(row);
+          applied++;
+          continue;
+        }
+        if (!Number.isInteger(oldIndex) || oldIndex < 0) {
+          continue;
+        }
+        if (changed(row, valueIdx)) {
+          commands.push(["LSET", key, String(oldIndex), String(row.data?.[valueIdx] ?? "")]);
+          applied++;
+        }
+        appendTtlIfChanged(row);
+      }
+      return { commands, applied };
+    }
+    if (type === "set") {
+      const memberIdx = indexOf("member");
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        const oldMember = row.original?.[memberIdx];
+        const member = row.data?.[memberIdx] ?? oldMember;
+        if (member == null || member === "") {
+          continue;
+        }
+        if (row.status === "modified" && !(row.changedCols ?? []).length) {
+          continue;
+        }
+        if (row.status === "deleted") {
+          if (oldMember != null) {
+            commands.push(["SREM", key, String(oldMember)]);
+            applied++;
+          }
+          continue;
+        }
+        commands.push(["SADD", key, String(member)]);
+        if (oldMember != null && String(oldMember) !== String(member)) {
+          commands.push(["SREM", key, String(oldMember)]);
+        }
+        appendTtlIfChanged(row);
+        applied++;
+      }
+      return { commands, applied };
+    }
+    if (type === "zset") {
+      const memberIdx = indexOf("member");
+      const scoreIdx = indexOf("score");
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        const oldMember = row.original?.[memberIdx];
+        const member = row.data?.[memberIdx] ?? oldMember;
+        if (member == null || member === "") {
+          continue;
+        }
+        if (row.status === "modified" && !(row.changedCols ?? []).length) {
+          continue;
+        }
+        if (row.status === "deleted") {
+          if (oldMember != null) {
+            commands.push(["ZREM", key, String(oldMember)]);
+            applied++;
+          }
+          continue;
+        }
+        const score = Number(row.data?.[scoreIdx]);
+        if (!Number.isFinite(score)) {
+          continue;
+        }
+        commands.push(["ZADD", key, String(score), String(member)]);
+        if (oldMember != null && String(oldMember) !== String(member)) {
+          commands.push(["ZREM", key, String(oldMember)]);
+        }
+        appendTtlIfChanged(row);
+        applied++;
+      }
+      return { commands, applied };
+    }
+    if (type === "stream") {
+      const idIdx = indexOf("id");
+      const fieldsIdx = indexOf("fields");
+      for (const row of rows) {
+        if (row.status === "unchanged") {
+          continue;
+        }
+        if (row.status === "deleted") {
+          const id = row.original?.[idIdx];
+          if (id != null && id !== "") {
+            commands.push(["XDEL", key, String(id)]);
+            applied++;
+          }
+          continue;
+        }
+        if (row.status === "added") {
+          const fields = this.parseStreamFields(row.data?.[fieldsIdx]);
+          if (!fields) {
+            continue;
+          }
+          const id = String(row.data?.[idIdx] ?? "*") || "*";
+          commands.push(["XADD", key, id, ...this.flattenFields(fields)]);
+          appendTtlIfChanged(row);
+          applied++;
+          continue;
+        }
+        if (row.status === "modified" && !(row.changedCols ?? []).length) {
+          continue;
+        }
+        const before = commands.length;
+        appendTtlIfChanged(row);
+        if (commands.length > before) {
+          applied++;
+        }
+      }
+      return { commands, applied };
+    }
+    for (const row of rows) {
+      if (row.status === "unchanged") {
         continue;
       }
       if (row.status === "deleted") {
-        const orig = row.original?.[pkIdx];
-        if (type === "hash") {
-          await this.client.hdel(key, orig);
-        } else if (type === "list") {
-          await this.client.lrem(key, 1, row.original?.[valueIdx] ?? orig);
-        } else if (type === "set") {
-          await this.client.srem(key, orig);
-        } else if (type === "zset") {
-          await this.client.zrem(key, orig);
-        } else if (type === "string") {
-          await this.client.unlink(key);
+        commands.push(["UNLINK", key]);
+        applied++;
+      } else if (row.status === "modified" && changed(row, ttlIdx)) {
+        if (row.status === "modified" && !(row.changedCols ?? []).length) {
+          continue;
         }
-        continue;
-      }
-      if (type === "hash") {
-        await this.client.hset(key, pkVal, String(row.data?.[valueIdx] ?? ""));
-      } else if (type === "list") {
-        await this.client.lset(key, Number(pkVal), String(row.data?.[valueIdx] ?? ""));
-      } else if (type === "set") {
-        await this.client.sadd(key, pkVal);
-      } else if (type === "zset") {
-        await this.client.zadd(key, Number(row.data?.[scoreIdx] ?? 0), pkVal);
-      } else if (type === "string") {
-        await this.client.set(key, String(row.data?.[valueIdx] ?? ""), "KEEPTTL");
+        const before = commands.length;
+        commands.push(...ttlCommands(row.data?.[ttlIdx]));
+        if (commands.length > before) {
+          applied++;
+        }
       }
     }
+    return { commands, applied };
+  }
+  /** 把 TTL 单元格转换为 PERSIST/EXPIRE 命令；非数字值忽略。 */
+  ttlCommands(key, ttlValue) {
+    const ttl = Number(ttlValue);
+    if (!Number.isFinite(ttl)) {
+      return [];
+    }
+    if (ttl <= 0) {
+      return [["PERSIST", key]];
+    }
+    return [["EXPIRE", key, String(Math.floor(ttl))]];
+  }
+  /** 解析流条目的 fields JSON，失败时返回 null。 */
+  parseStreamFields(raw) {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const out = {};
+      for (const [k, v] of Object.entries(raw)) {
+        out[k] = String(v);
+      }
+      return out;
+    }
+    if (typeof raw === "string" && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const out = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            out[k] = String(v);
+          }
+          return out;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
   /** Export all keys (matching filter) as a plain JSON object for dump. */
   async exportKeys(filter, scanCount = 500) {
@@ -5145,16 +5487,24 @@ var RedisDriver = class extends BaseDriver {
     const upper = cmd.toUpperCase();
     const category = classifyRedisCommand(cmd);
     if (category === "danger") {
+      Logger.getInstance().logInfo(`[redis] blocked dangerous command: ${upper}`);
       throw new Error(`Command ${cmd} is blocked for safety.`);
     }
     const blocked = this.blockedCommands();
     if (blocked.has(upper)) {
+      Logger.getInstance().logInfo(`[redis] blocked command by setting: ${upper}`);
       throw new Error(`Command ${cmd} is blocked by sqlens.redis.blockedCommands.`);
     }
     const args = tokens.slice(1);
     const raw = await this.client.call(upper, ...args);
     return this.formatReply(upper, args, raw);
   }
+  /**
+   * Convert a raw ioredis reply into the tabular QueryResult shape.
+   *
+   * Status replies stay in messages; bulk strings and arrays become rows so
+   * GET/TYPE/XADD/SCAN and similar commands remain visible in the grid.
+   */
   formatReply(cmd, args, raw) {
     const empty = (msg) => ({
       columns: [],
@@ -5168,18 +5518,20 @@ var RedisDriver = class extends BaseDriver {
       return empty("(nil)");
     }
     if (typeof raw === "string") {
-      const numeric = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
-      if (!isNaN(numeric)) {
-        return {
-          columns: [{ ...this.header("value", "integer" /* Integer */) }],
-          rows: [[numeric]],
-          affectedRows: 0,
-          executionTime: 0,
-          truncated: false,
-          messages: []
-        };
+      if (cmd === "INFO") {
+        return this.formatInfoReply(raw);
       }
-      return empty(raw);
+      if (this.isStatusReply(cmd, args)) {
+        return empty(raw);
+      }
+      return {
+        columns: [this.header("value", "string" /* String */)],
+        rows: [[raw]],
+        affectedRows: 0,
+        executionTime: 0,
+        truncated: false,
+        messages: []
+      };
     }
     if (typeof raw === "number" || typeof raw === "boolean") {
       return {
@@ -5202,6 +5554,23 @@ var RedisDriver = class extends BaseDriver {
       };
     }
     if (Array.isArray(raw)) {
+      if (cmd === "SCAN" || cmd === "HSCAN" || cmd === "SSCAN" || cmd === "ZSCAN") {
+        return this.formatScanReply(cmd, raw);
+      }
+      if (cmd === "XINFO" && args.length > 0) {
+        return this.formatXInfoReply(args[0].toUpperCase(), raw);
+      }
+      if (cmd === "XRANGE" || cmd === "XREVRANGE") {
+        const rows2 = raw.map((e) => [e?.[0] ?? "", JSON.stringify(this.streamFields(e))]);
+        return {
+          columns: [this.header("id", "string" /* String */), this.header("fields", "string" /* String */)],
+          rows: rows2,
+          affectedRows: 0,
+          executionTime: 0,
+          truncated: false,
+          messages: []
+        };
+      }
       if (cmd === "HGETALL") {
         const rows2 = [];
         for (let i = 0; i + 1 < raw.length; i += 2) {
@@ -5216,7 +5585,22 @@ var RedisDriver = class extends BaseDriver {
           messages: []
         };
       }
-      if (cmd === "ZRANGE" && args.includes("WITHSCORES")) {
+      const withScores = args.some((a) => a.toUpperCase() === "WITHSCORES");
+      if ((cmd === "ZRANGE" || cmd === "ZREVRANGE" || cmd === "ZRANGEBYSCORE" || cmd === "ZREVRANGEBYSCORE") && withScores) {
+        const rows2 = [];
+        for (let i = 0; i + 1 < raw.length; i += 2) {
+          rows2.push([raw[i], this.decode(raw[i + 1])]);
+        }
+        return {
+          columns: [this.header("member", "string" /* String */), this.header("score", "float" /* Float */)],
+          rows: rows2,
+          affectedRows: 0,
+          executionTime: 0,
+          truncated: false,
+          messages: []
+        };
+      }
+      if (cmd === "ZPOPMIN" || cmd === "ZPOPMAX") {
         const rows2 = [];
         for (let i = 0; i + 1 < raw.length; i += 2) {
           rows2.push([raw[i], this.decode(raw[i + 1])]);
@@ -5254,9 +5638,162 @@ var RedisDriver = class extends BaseDriver {
     }
     return empty(String(raw));
   }
+  /**
+   * Decide whether a string reply is a RESP status message rather than data.
+   *
+   * ioredis returns both status and bulk strings as JS strings, so the
+   * command name is the only reliable signal.
+   */
+  isStatusReply(cmd, args) {
+    if (cmd === "SET" && args.some((a) => a.toUpperCase() === "GET")) {
+      return false;
+    }
+    if (cmd === "CLIENT") {
+      const sub = (args[0] ?? "").toUpperCase();
+      return !["LIST", "GETNAME", "ID", "INFO", "TRACKINGINFO"].includes(sub);
+    }
+    return REDIS_STATUS_REPLY.has(cmd);
+  }
+  /**
+   * Parse INFO text into field/value rows, skipping section headers.
+   */
+  formatInfoReply(text) {
+    const rows = [];
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) {
+        continue;
+      }
+      const idx = trimmed.indexOf(":");
+      if (idx <= 0) {
+        continue;
+      }
+      rows.push([trimmed.slice(0, idx), trimmed.slice(idx + 1)]);
+    }
+    return {
+      columns: [this.header("field", "string" /* String */), this.header("value", "string" /* String */)],
+      rows,
+      affectedRows: 0,
+      executionTime: 0,
+      truncated: false,
+      messages: []
+    };
+  }
+  /**
+   * Format SCAN-family replies as cursor plus one row per returned entry.
+   */
+  formatScanReply(cmd, raw) {
+    const cursor = String(raw[0] ?? "0");
+    const payload = Array.isArray(raw[1]) ? raw[1] : [];
+    if (cmd === "SCAN") {
+      const rows2 = payload.length ? payload.map((k) => [cursor, this.decode(k)]) : [[cursor, null]];
+      return {
+        columns: [this.header("cursor", "string" /* String */), this.header("key", "string" /* String */)],
+        rows: rows2,
+        affectedRows: 0,
+        executionTime: 0,
+        truncated: false,
+        messages: []
+      };
+    }
+    if (cmd === "SSCAN") {
+      const rows2 = payload.length ? payload.map((v) => [cursor, this.decode(v)]) : [[cursor, null]];
+      return {
+        columns: [this.header("cursor", "string" /* String */), this.header("member", "string" /* String */)],
+        rows: rows2,
+        affectedRows: 0,
+        executionTime: 0,
+        truncated: false,
+        messages: []
+      };
+    }
+    if (cmd === "HSCAN") {
+      const rows2 = [];
+      for (let i = 0; i + 1 < payload.length; i += 2) {
+        rows2.push([cursor, this.decode(payload[i]), this.decode(payload[i + 1])]);
+      }
+      return {
+        columns: [this.header("cursor", "string" /* String */), this.header("field", "string" /* String */), this.header("value", "string" /* String */)],
+        rows: rows2.length ? rows2 : [[cursor, null, null]],
+        affectedRows: 0,
+        executionTime: 0,
+        truncated: false,
+        messages: []
+      };
+    }
+    const rows = [];
+    for (let i = 0; i + 1 < payload.length; i += 2) {
+      rows.push([cursor, this.decode(payload[i]), this.decode(payload[i + 1])]);
+    }
+    return {
+      columns: [this.header("cursor", "string" /* String */), this.header("member", "string" /* String */), this.header("score", "float" /* Float */)],
+      rows: rows.length ? rows : [[cursor, null, null]],
+      affectedRows: 0,
+      executionTime: 0,
+      truncated: false,
+      messages: []
+    };
+  }
+  /**
+   * Format XINFO replies: STREAM is a flat pair list, while GROUPS and
+   * CONSUMERS return one flat pair list per entry.
+   */
+  formatXInfoReply(sub, raw) {
+    if (sub === "GROUPS" || sub === "CONSUMERS") {
+      const rows2 = [];
+      raw.forEach((entry, index) => {
+        const pairs = Array.isArray(entry) ? this.pairsFromFlat(entry) : [];
+        const name = pairs.find(([k]) => k === "name")?.[1] ?? String(index + 1);
+        for (const [k, v] of pairs) {
+          rows2.push([name, k, v]);
+        }
+      });
+      return {
+        columns: [this.header("name", "string" /* String */), this.header("field", "string" /* String */), this.header("value", "string" /* String */)],
+        rows: rows2,
+        affectedRows: 0,
+        executionTime: 0,
+        truncated: false,
+        messages: []
+      };
+    }
+    const rows = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      rows.push([String(raw[i]), this.formatXInfoValue(raw[i + 1])]);
+    }
+    return {
+      columns: [this.header("field", "string" /* String */), this.header("value", "string" /* String */)],
+      rows,
+      affectedRows: 0,
+      executionTime: 0,
+      truncated: false,
+      messages: []
+    };
+  }
+  /**
+   * Render a nested XINFO value (first-entry/last-entry) as readable JSON.
+   */
+  formatXInfoValue(v) {
+    if (Array.isArray(v)) {
+      const id = String(v[0] ?? "");
+      const fields = this.streamFields([id, v.slice(1)]);
+      return JSON.stringify({ id, fields });
+    }
+    if (v !== null && typeof v === "object") {
+      return JSON.stringify(v);
+    }
+    return String(v);
+  }
   decode(v) {
     if (Buffer.isBuffer(v)) {
       return v.toString("utf8");
+    }
+    if (Array.isArray(v) || v !== null && typeof v === "object") {
+      try {
+        return JSON.stringify(v, (_k, val) => Buffer.isBuffer(val) ? val.toString("utf8") : val);
+      } catch {
+        return String(v);
+      }
     }
     return v;
   }
@@ -5378,12 +5915,19 @@ var RedisDriver = class extends BaseDriver {
     const [h, p] = s.split(":");
     return { host: h, port: p ? parseInt(p, 10) || 6379 : 6379 };
   }
+  /**
+   * 解析数据库标识为 Redis 库索引。
+   *
+   * 页面数据库列表使用 db0、db1 这样的名称，连接配置也可能直接填写数字，
+   * 两种形式都转换为索引；无法识别时回退到 db0。
+   */
   parseDbIndex(database) {
-    const n = parseInt(database ?? "0", 10);
-    if (isNaN(n) || n < 0) {
+    const matched = /^(?:db)?(\d+)$/i.exec(String(database ?? "").trim());
+    if (!matched) {
       return 0;
     }
-    return n;
+    const n = parseInt(matched[1], 10);
+    return Number.isNaN(n) || n < 0 ? 0 : n;
   }
   blockedCommands() {
     const list = vscode_Setting("redis.blockedCommands", []);
@@ -5427,7 +5971,7 @@ var RedisDriver = class extends BaseDriver {
       cur += ch;
       hasToken = true;
     }
-    if (hasToken && cur.length > 0) {
+    if (hasToken) {
       tokens.push(cur);
     }
     return tokens;
@@ -7884,6 +8428,19 @@ ${body}` : body;
    */
   preview(request) {
     const { driver, target, columns, rows } = this.prepare(request);
+    const rowPreviewer = driver;
+    if (typeof rowPreviewer.previewRowEdits === "function") {
+      const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
+      const preview = rowPreviewer.previewRowEdits(
+        target.tableName,
+        rows,
+        columns.map((column) => column.name),
+        pkColumns,
+        target.schemaName
+      );
+      this.logger.logInfo(`[grid] preview via driver: ${driver.driverType} ${preview.count} change(s)`);
+      return { sql: preview.text, count: preview.count };
+    }
     const statements = this.buildStatements(driver, target, columns, rows);
     const sql = statements.length ? `-- Preview: ${statements.length} changes
 

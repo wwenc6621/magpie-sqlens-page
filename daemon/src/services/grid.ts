@@ -372,6 +372,28 @@ export class GridService {
    */
   preview(request: GridEditRequest): { sql: string; count: number } {
     const { driver, target, columns, rows } = this.prepare(request);
+    // 非 SQL 驱动（Redis 等）用自身语法生成预览，避免把键名拼成 UPDATE。
+    const rowPreviewer = driver as DatabaseDriver & {
+      previewRowEdits?: (
+        table: string,
+        changes: RowEdit[],
+        columns: string[],
+        pkColumns: string[],
+        schema?: string,
+      ) => { text: string; count: number };
+    };
+    if (typeof rowPreviewer.previewRowEdits === 'function') {
+      const pkColumns = columns.filter(column => column.isPrimaryKey).map(column => column.name);
+      const preview = rowPreviewer.previewRowEdits(
+        target.tableName as string,
+        rows as RowEdit[],
+        columns.map(column => column.name),
+        pkColumns,
+        target.schemaName,
+      );
+      this.logger.logInfo(`[grid] preview via driver: ${driver.driverType} ${preview.count} change(s)`);
+      return { sql: preview.text, count: preview.count };
+    }
     const statements = this.buildStatements(driver, target, columns, rows);
     const sql = statements.length
       ? `-- Preview: ${statements.length} changes\n\n${statements.join('\n\n')}\n`
