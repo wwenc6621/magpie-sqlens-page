@@ -265,6 +265,29 @@ export class RedisDriver extends BaseDriver {
 
   // ── Redis grid data APIs (SchemaTree + DataGrid) ──
 
+  /**
+   * 为通用数据网格生成 Redis 原生读取命令。
+   *
+   * 单键视图使用官方读取命令，键列表分组使用 SCAN；该命令只供
+   * /grid/page 调用，不生成 SQL，也不改变驱动自身的数据读取实现。
+   */
+  pageQuery(table: string, limit: number, _schema?: string, offset = 0): string {
+    const decoded = decodeRedisKeyTable(table);
+    const count = Math.max(1, limit);
+    if (decoded) {
+      const { type, key } = decoded;
+      if (type === 'string') { return `GET ${key}`; }
+      if (type === 'hash') { return `HSCAN ${key} 0 COUNT ${count}`; }
+      if (type === 'list') { return `LRANGE ${key} ${offset} ${offset + count - 1}`; }
+      if (type === 'set') { return `SMEMBERS ${key}`; }
+      if (type === 'zset') { return `ZRANGE ${key} ${offset} ${offset + count - 1} WITHSCORES`; }
+      if (type === 'stream') { return `XRANGE ${key} - + COUNT ${count}`; }
+      return `TYPE ${key}`;
+    }
+    if (isRedisGroup(table)) { return `SCAN ${offset} COUNT ${count}`; }
+    return `GET ${table}`;
+  }
+
   /** Columns for the key-list grid (group view). */
   getKeyListColumns(): { columns: ColumnHeader[]; primaryKey: string } {
     const columns: ColumnHeader[] = [

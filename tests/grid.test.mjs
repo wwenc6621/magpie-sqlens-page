@@ -40,8 +40,9 @@ function createDriver(driverType = "postgres") {
  */
 async function createGrid(driver) {
   const { GridService } = await importTs("daemon/src/services/grid.ts");
+  const { SettingsService } = await importTs("daemon/src/services/settings.ts");
   const connections = { getDriver: () => ({ id: "c1", config: {}, driver }) };
-  return new GridService(connections);
+  return new GridService(connections, new SettingsService("/nonexistent/sqlens-settings.json"));
 }
 
 const columns = [
@@ -139,4 +140,26 @@ test("复杂查询拒绝编辑", async () => {
     columns,
     rows: [{ status: "deleted", data: [], original: [1, "x"], changedCols: [] }],
   }), /简单单表查询/);
+});
+
+/** Redis 原生网格分页不得生成 SQL。 */
+test("Redis 网格分页使用原生读取接口", async () => {
+  const { driver, executed } = createDriver("redis");
+  driver.getKeyList = async () => ({
+    hasMore: false,
+    result: { columns: [{ name: "key" }], rows: [["k1"]], affectedRows: 0, executionTime: 0, truncated: false, messages: [] },
+  });
+  driver.getEntryList = async () => ({
+    hasMore: false,
+    result: { columns: [{ name: "value" }], rows: [["v1"]], affectedRows: 0, executionTime: 0, truncated: false, messages: [] },
+  });
+  const grid = await createGrid(driver);
+  const groupPage = await grid.page({ table: "Strings", page: 0, pageSize: 10 });
+  assert.equal(groupPage.result.rows[0][0], "k1");
+  assert.match(groupPage.querySql, /SCAN/);
+  const encoded = "rk:" + Buffer.from("string\u0000k1").toString("base64url");
+  const entryPage = await grid.page({ table: encoded, page: 0, pageSize: 10 });
+  assert.equal(entryPage.result.rows[0][0], "v1");
+  assert.match(entryPage.querySql, /STRING k1/);
+  assert.equal(executed.length, 0);
 });

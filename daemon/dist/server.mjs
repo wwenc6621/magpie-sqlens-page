@@ -4792,6 +4792,42 @@ var RedisDriver = class extends BaseDriver {
     return "";
   }
   // ── Redis grid data APIs (SchemaTree + DataGrid) ──
+  /**
+   * 为通用数据网格生成 Redis 原生读取命令。
+   *
+   * 单键视图使用官方读取命令，键列表分组使用 SCAN；该命令只供
+   * /grid/page 调用，不生成 SQL，也不改变驱动自身的数据读取实现。
+   */
+  pageQuery(table, limit, _schema, offset = 0) {
+    const decoded = decodeRedisKeyTable(table);
+    const count = Math.max(1, limit);
+    if (decoded) {
+      const { type, key } = decoded;
+      if (type === "string") {
+        return `GET ${key}`;
+      }
+      if (type === "hash") {
+        return `HSCAN ${key} 0 COUNT ${count}`;
+      }
+      if (type === "list") {
+        return `LRANGE ${key} ${offset} ${offset + count - 1}`;
+      }
+      if (type === "set") {
+        return `SMEMBERS ${key}`;
+      }
+      if (type === "zset") {
+        return `ZRANGE ${key} ${offset} ${offset + count - 1} WITHSCORES`;
+      }
+      if (type === "stream") {
+        return `XRANGE ${key} - + COUNT ${count}`;
+      }
+      return `TYPE ${key}`;
+    }
+    if (isRedisGroup(table)) {
+      return `SCAN ${offset} COUNT ${count}`;
+    }
+    return `GET ${table}`;
+  }
   /** Columns for the key-list grid (group view). */
   getKeyListColumns() {
     const columns = [
@@ -8295,6 +8331,9 @@ var GridService = class {
    * limit + 1 判断是否还有下一页。
    */
   async page(request) {
+    if (this.isRedisGridRequest(request)) {
+      return this.redisPage(request);
+    }
     const { driver, table, schema, columns } = this.prepareQuery(request);
     const pageSize = this.pageSize(request.pageSize);
     const page = Math.max(0, Math.floor(Number(request.page) || 0));
@@ -8412,6 +8451,43 @@ ${body}` : body;
     }
     const configured = Number(this.settings.get().defaultRowsPerPage);
     return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1e3;
+  }
+  /**
+   * 判断网格请求是否对应 Redis 的原生数据视图。
+   *
+   * Redis 的键分组与编码键名不是 SQL 表，交给通用分页会生成 SELECT，
+   * 因此这里单独识别，后续按驱动提供的原生读取接口分页。
+   */
+  isRedisGridRequest(request) {
+    const { driver } = this.connections.getDriver(request.connectionId);
+    if (driver.driverType !== "redis") {
+      return false;
+    }
+    return Boolean(
+      request.table && isRedisGroup(request.table) || request.table && decodeRedisKeyTable(request.table)
+    );
+  }
+  /**
+   * 读取 Redis 原生网格的一页数据。
+   *
+   * 键分组走 SCAN，单键条目走 GET/HSCAN/LRANGE 等官方命令，
+   * 保持与左栏键浏览、编辑器命令执行同一套结果结构。
+   */
+  async redisPage(request) {
+    const { driver } = this.connections.getDriver(request.connectionId);
+    const redis = driver;
+    if (typeof redis.getKeyList !== "function" || typeof redis.getEntryList !== "function") {
+      throw new Error("\u5F53\u524D Redis \u9A71\u52A8\u4E0D\u652F\u6301\u539F\u751F\u7F51\u683C\u5206\u9875");
+    }
+    const pageSize = this.pageSize(request.pageSize);
+    const page = Math.max(0, Math.floor(Number(request.page) || 0));
+    const table = String(request.table ?? "");
+    const decoded = decodeRedisKeyTable(table);
+    const data = decoded ? await redis.getEntryList(decoded.type, decoded.key, page, pageSize) : await redis.getKeyList(table, page, pageSize, request.whereFilter || void 0);
+    const result = serializeQueryResult(data.result);
+    const command = decoded ? `${decoded.type.toUpperCase()} ${decoded.key}` : `SCAN ${page} MATCH ${request.whereFilter || "*"}`;
+    this.logger.logInfo(`[grid] page via redis driver: ${this.displayName(table, request.schema)} page=${page}`);
+    return { page, hasMore: data.hasMore, pageSize, querySql: command, result };
   }
   /** 生成带 schema 的转义表名。 */
   qualified(driver, table, schema) {

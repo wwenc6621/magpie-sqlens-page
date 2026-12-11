@@ -60,3 +60,15 @@ test("Redis 与 Elasticsearch 默认语句使用原生命令", () => {
   assert.match(source, /if \(type === "elasticsearch"\) \{ return "GET \/_cat\/indices\?v"; \}/);
   assert.match(source, /function isDefaultStatement/);
 });
+
+/** Redis 两种入口必须共享原生网格上下文，保存后不得回退到 SQL 分页。 */
+test("Redis 编辑保存走原生网格回读", () => {
+  const main = mainSource();
+  const bridge = readFileSync(new URL("../web/src/panel-bridge.js", import.meta.url), "utf8");
+  const grid = readFileSync(new URL("../daemon/src/services/grid.ts", import.meta.url), "utf8");
+  assert.match(main, /function redisGridTargetFromCommand/);
+  assert.match(main, /driverType: conn\.type/);
+  assert.match(bridge, /String\(context\.driverType \|\| ""\)\.toLowerCase\(\) === "redis"/);
+  assert.match(grid, /isRedisGridRequest/);
+  assert.match(grid, /redisPage/);
+});

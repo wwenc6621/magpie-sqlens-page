@@ -212,6 +212,7 @@ function showQueryResult(payload) {
   const instanceId = payload.instanceId;
   const context = remember(instanceId, {
     connectionId: payload.connectionId,
+    driverType: payload.driverType || contextOf(instanceId).driverType,
     tableName: payload.tableName,
     schemaName: payload.schemaName,
     tabTitle: payload.tabTitle,
@@ -1280,7 +1281,12 @@ async function saveChanges(message) {
         rows: message.data?.rows || [],
       },
     });
-    if (context.tableName) {
+    if (String(context.driverType || "").toLowerCase() === "redis" && context.tableName) {
+      // Redis 的网格目标是键分组或编码键名，不能用通用 SELECT 分页回读。
+      // 直接重新读取当前页，避免依赖 React 是否把 reload 消息回发到桥接层。
+      await fetchPage({ instanceId, data: { page: 0 } });
+      console.info("[panel-bridge] redis grid saved, reloading native rows", instanceId, context.tableName);
+    } else if (context.tableName) {
       await fetchPage({ instanceId, data: { page: 0 } });
     } else if (context.querySql) {
       const response = await api("/query", {

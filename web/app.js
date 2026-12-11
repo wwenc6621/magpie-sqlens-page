@@ -26368,6 +26368,7 @@ ${match.trim().toUpperCase()} `);
     const instanceId = payload.instanceId;
     const context = remember(instanceId, {
       connectionId: payload.connectionId,
+      driverType: payload.driverType || contextOf(instanceId).driverType,
       tableName: payload.tableName,
       schemaName: payload.schemaName,
       tabTitle: payload.tabTitle,
@@ -27239,7 +27240,10 @@ ${match.trim().toUpperCase()} `);
           rows: message.data?.rows || []
         }
       });
-      if (context.tableName) {
+      if (String(context.driverType || "").toLowerCase() === "redis" && context.tableName) {
+        await fetchPage({ instanceId, data: { page: 0 } });
+        console.info("[panel-bridge] redis grid saved, reloading native rows", instanceId, context.tableName);
+      } else if (context.tableName) {
         await fetchPage({ instanceId, data: { page: 0 } });
       } else if (context.querySql) {
         const response = await api("/query", {
@@ -30803,6 +30807,7 @@ ${match.trim().toUpperCase()} `);
     showQueryResult({
       instanceId: state.query.reactInstanceId,
       connectionId: conn.id,
+      driverType: conn.type,
       tableName: table,
       schemaName: group,
       tabKind: "dataGrid",
@@ -30825,6 +30830,38 @@ ${match.trim().toUpperCase()} `);
       binary += String.fromCharCode(byte);
     }
     return "rk:" + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function redisGridTargetFromCommand(sql2) {
+    const line = String(sql2 || "").split(/\r?\n/).map((item) => item.replace(/--.*$/, "").trim()).find(Boolean) || "";
+    const match = line.match(/^([A-Za-z]+)\s+(\S+)/);
+    if (!match) {
+      return null;
+    }
+    const command2 = match[1].toUpperCase();
+    const key = match[2];
+    if (["GET", "SET", "TYPE", "TTL", "EXPIRE", "PERSIST", "DEL", "UNLINK"].includes(command2)) {
+      return { type: "string", key };
+    }
+    if (["HGET", "HGETALL", "HSET", "HDEL", "HSCAN", "HMGET"].includes(command2)) {
+      return { type: "hash", key };
+    }
+    if (["LRANGE", "LLEN", "LPUSH", "RPUSH", "LSET", "LREM"].includes(command2)) {
+      return { type: "list", key };
+    }
+    if (["SMEMBERS", "SISMEMBER", "SADD", "SREM", "SCARD"].includes(command2)) {
+      return { type: "set", key };
+    }
+    if (["ZRANGE", "ZSCORE", "ZADD", "ZREM", "ZCARD"].includes(command2)) {
+      return { type: "zset", key };
+    }
+    if (command2 === "XINFO") {
+      const streamMatch = line.match(/^XINFO\s+STREAM\s+(\S+)/i);
+      return streamMatch ? { type: "stream", key: streamMatch[1] } : null;
+    }
+    if (["XRANGE", "XADD", "XDEL", "XLEN"].includes(command2)) {
+      return { type: "stream", key };
+    }
+    return null;
   }
   function loadDraft() {
     try {
@@ -31118,9 +31155,13 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         state.query.useReact = true;
         state.query.reactInstanceId = instanceId;
         state.query.reactKind = "dataGrid";
+        const redisTarget = isRedisConnection(conn) ? redisGridTargetFromCommand(sql2) : null;
         showQueryResult({
           instanceId,
           connectionId: conn.id,
+          driverType: conn.type,
+          tableName: redisTarget?.key ? redisKeyTable(redisTarget.type, redisTarget.key) : redisTarget?.group,
+          schemaName: redisTarget?.type || "",
           tabKind: "dataGrid",
           tabTitle: queryTabTitle(sql2),
           activate: true,

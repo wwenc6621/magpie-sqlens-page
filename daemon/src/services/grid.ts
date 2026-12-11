@@ -4,6 +4,7 @@ import { Logger } from '../core/utils/Logger';
 import type { ConnectionService } from './connections';
 import { serializeQueryResult } from './query';
 import type { SettingsService } from './settings';
+import { decodeRedisKeyTable, isRedisGroup } from '../core/drivers/redisTableEncoding';
 
 /** 前端提交的单行变更。 */
 export interface GridRowChange {
@@ -218,6 +219,9 @@ export class GridService {
     querySql: string;
     result: unknown;
   }> {
+    if (this.isRedisGridRequest(request)) {
+      return this.redisPage(request);
+    }
     const { driver, table, schema, columns } = this.prepareQuery(request);
     const pageSize = this.pageSize(request.pageSize);
     const page = Math.max(0, Math.floor(Number(request.page) || 0));
@@ -351,6 +355,57 @@ export class GridService {
     }
     const configured = Number(this.settings.get().defaultRowsPerPage);
     return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1000;
+  }
+
+  /**
+   * 判断网格请求是否对应 Redis 的原生数据视图。
+   *
+   * Redis 的键分组与编码键名不是 SQL 表，交给通用分页会生成 SELECT，
+   * 因此这里单独识别，后续按驱动提供的原生读取接口分页。
+   */
+  private isRedisGridRequest(request: GridQueryRequest): boolean {
+    const { driver } = this.connections.getDriver(request.connectionId);
+    if (driver.driverType !== 'redis') { return false; }
+    return Boolean(
+      (request.table && isRedisGroup(request.table))
+      || (request.table && decodeRedisKeyTable(request.table)),
+    );
+  }
+
+  /**
+   * 读取 Redis 原生网格的一页数据。
+   *
+   * 键分组走 SCAN，单键条目走 GET/HSCAN/LRANGE 等官方命令，
+   * 保持与左栏键浏览、编辑器命令执行同一套结果结构。
+   */
+  private async redisPage(request: GridQueryRequest): Promise<{
+    page: number;
+    hasMore: boolean;
+    pageSize: number;
+    querySql: string;
+    result: unknown;
+  }> {
+    const { driver } = this.connections.getDriver(request.connectionId);
+    const redis = driver as DatabaseDriver & {
+      getKeyList?: (group: string, page: number, pageSize: number, filter?: string) => Promise<{ result: QueryResult; hasMore: boolean }>;
+      getEntryList?: (type: string, key: string, page: number, pageSize: number) => Promise<{ result: QueryResult; hasMore: boolean }>;
+    };
+    if (typeof redis.getKeyList !== 'function' || typeof redis.getEntryList !== 'function') {
+      throw new Error('当前 Redis 驱动不支持原生网格分页');
+    }
+    const pageSize = this.pageSize(request.pageSize);
+    const page = Math.max(0, Math.floor(Number(request.page) || 0));
+    const table = String(request.table ?? '');
+    const decoded = decodeRedisKeyTable(table);
+    const data = decoded
+      ? await redis.getEntryList(decoded.type, decoded.key, page, pageSize)
+      : await redis.getKeyList(table, page, pageSize, request.whereFilter || undefined);
+    const result = serializeQueryResult(data.result);
+    const command = decoded
+      ? `${decoded.type.toUpperCase()} ${decoded.key}`
+      : `SCAN ${page} MATCH ${request.whereFilter || '*'}`;
+    this.logger.logInfo(`[grid] page via redis driver: ${this.displayName(table, request.schema)} page=${page}`);
+    return { page, hasMore: data.hasMore, pageSize, querySql: command, result };
   }
 
   /** 生成带 schema 的转义表名。 */

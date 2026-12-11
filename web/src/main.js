@@ -3525,6 +3525,7 @@ async function openRedisKey(group, key, type) {
   showReactQueryResult({
     instanceId: state.query.reactInstanceId,
     connectionId: conn.id,
+    driverType: conn.type,
     tableName: table,
     schemaName: group,
     tabKind: "dataGrid",
@@ -3552,6 +3553,46 @@ function redisKeyTable(type, key) {
   let binary = "";
   for (const byte of bytes) { binary += String.fromCharCode(byte); }
   return "rk:" + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * 把编辑器中的 Redis 原生命令映射为可编辑网格目标。
+ *
+ * 只识别官方读取命令，命令无法明确对应单个键时不提供编辑目标，
+ * 避免把普通查询错误地当成可写表格。
+ */
+function redisGridTargetFromCommand(sql) {
+  const line = String(sql || "")
+    .split(/\r?\n/)
+    .map(item => item.replace(/--.*$/, "").trim())
+    .find(Boolean) || "";
+  const match = line.match(/^([A-Za-z]+)\s+(\S+)/);
+  if (!match) { return null; }
+  const command = match[1].toUpperCase();
+  const key = match[2];
+  if (["GET", "SET", "TYPE", "TTL", "EXPIRE", "PERSIST", "DEL", "UNLINK"].includes(command)) {
+    return { type: "string", key };
+  }
+  if (["HGET", "HGETALL", "HSET", "HDEL", "HSCAN", "HMGET"].includes(command)) {
+    return { type: "hash", key };
+  }
+  if (["LRANGE", "LLEN", "LPUSH", "RPUSH", "LSET", "LREM"].includes(command)) {
+    return { type: "list", key };
+  }
+  if (["SMEMBERS", "SISMEMBER", "SADD", "SREM", "SCARD"].includes(command)) {
+    return { type: "set", key };
+  }
+  if (["ZRANGE", "ZSCORE", "ZADD", "ZREM", "ZCARD"].includes(command)) {
+    return { type: "zset", key };
+  }
+  if (command === "XINFO") {
+    const streamMatch = line.match(/^XINFO\s+STREAM\s+(\S+)/i);
+    return streamMatch ? { type: "stream", key: streamMatch[1] } : null;
+  }
+  if (["XRANGE", "XADD", "XDEL", "XLEN"].includes(command)) {
+    return { type: "stream", key };
+  }
+  return null;
 }
 
 /* ── 草稿 ─────────────────────────────────────────────────── */
@@ -3890,9 +3931,15 @@ async function runQuery(sqlOverride, options = {}) {
       state.query.useReact = true;
       state.query.reactInstanceId = instanceId;
       state.query.reactKind = "dataGrid";
+      // Redis 查询结果同样走可编辑网格：按原生命令映射到键分组或单键目标，
+      // 两种入口因此共用页签标题、工具栏与保存链路。
+      const redisTarget = isRedisConnection(conn) ? redisGridTargetFromCommand(sql) : null;
       showReactQueryResult({
         instanceId,
         connectionId: conn.id,
+        driverType: conn.type,
+        tableName: redisTarget?.key ? redisKeyTable(redisTarget.type, redisTarget.key) : redisTarget?.group,
+        schemaName: redisTarget?.type || "",
         tabKind: "dataGrid",
         tabTitle: queryTabTitle(sql),
         activate: true,
