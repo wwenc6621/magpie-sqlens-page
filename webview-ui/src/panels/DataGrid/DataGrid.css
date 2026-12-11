@@ -789,6 +789,17 @@ th,
 .view-toggle-btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
 .view-toggle-btn.active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 
+.datagrid-log-strip,
+.datagrid-log-strip .log-toggle,
+.datagrid-log-strip .log-time,
+.datagrid-log-strip .log-message,
+.datagrid-log-strip .log-exec-time,
+.datagrid-log-strip .log-query-separator,
+.datagrid-log-strip .log-query-inline {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .datagrid-log-strip {
   display: flex;
   align-items: center;
@@ -811,14 +822,13 @@ th,
 .log-toggle { width: 12px; flex-shrink: 0; color: var(--vscode-descriptionForeground); }
 .log-time { flex-shrink: 0; color: var(--vscode-descriptionForeground); font-family: var(--vscode-editor-font-family, monospace); }
 .log-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Execution-time badge in the bottom log strip: one size down, no bold. */
+/* Execution-time badge in the bottom log strip matches the timestamp size. */
 .log-exec-time {
   display: inline-flex;
   align-items: center;
   flex: none;
   padding: 0 6px;
   border-radius: 8px;
-  font-size: 10px;
   font-weight: 400;
   font-family: var(--vscode-editor-font-family, monospace);
   color: var(--vscode-foreground);
