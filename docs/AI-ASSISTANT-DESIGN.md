@@ -85,10 +85,10 @@ Sqlens 在 Magpie Agents 页面出现独立条目，可单独启用、选择模�
 
 1. `web/index.html` 在编辑器区域外层增加 `.editor-row`，内部三列：`.assistant-pane`、`.assistant-resizer`、`.editor-pane`。
 2. `web/style.css` 增加网格定义，对话栏默认宽度 320px，最小 260px，最大 560px；拖动条宽 4px，悬停高亮。
-3. 折叠状态与宽度写入 `localStorage`，键名 `sqlens.assistant.width` 与 `sqlens.assistant.collapsed`。左侧栏顶部提供 AI 对话图标，点击展开，再次点击折叠；折叠后对话栏宽度为 0，编辑器铺满工作区。
+3. 折叠状态与宽度写入 `localStorage`，键名 `sqlens.assistant.width` 与 `sqlens.assistant.collapsed`。左侧栏顶部按钮组末尾提供 AI 对话图标，点击展开，再次点击折叠；折叠后对话栏宽度为 0，编辑器铺满工作区。
 4. 对话栏、标题行与输入区背景统一取 `var(--card)`，与编辑器保持一致；编辑器整行底部绘制分隔线，对话栏下方不再缺线。
 5. 结果控制台保持整行宽度，不随对话栏缩放；窄屏（宽度小于 1100px）自动折叠对话栏，顶部图标可临时展开。
-6. 现有左栏结构、页签与查询流程不变。
+6. MCP 配置与 AI 活动图标位于结果栏标题行右侧，置于清空按钮左侧；现有左栏结构、页签与查询流程不变。
 
 ## 五、对话与结果生成
 
