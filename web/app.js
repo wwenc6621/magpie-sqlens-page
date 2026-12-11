@@ -357,6 +357,8 @@
       "\u5220\u9664\u8868": "Drop table",
       "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E": "Close Other Tabs",
       "\u5173\u95ED\u6240\u6709\u6807\u7B7E": "Close All Tabs",
+      "\u5173\u95ED\u5176\u4ED6": "Close Others",
+      "\u5173\u95ED\u5168\u90E8": "Close All",
       "\u5173\u95ED\u9875\u7B7E": "Close Tab",
       "\u5173\u95ED\u5176\u4ED6\u9875\u7B7E": "Close Other Tabs",
       "\u5173\u95ED\u6240\u6709\u9875\u7B7E": "Close All Tabs",
@@ -30037,10 +30039,10 @@ ${match.trim().toUpperCase()} `);
         kind: "editor-tab",
         context: { tabId },
         entries: [
-          menuEntry("close-other-editor-tabs", "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E", {
+          menuEntry("close-other-editor-tabs", "\u5173\u95ED\u5176\u4ED6", {
             disabled: state.editorTabs.length <= 1
           }),
-          menuEntry("close-all-editor-tabs", "\u5173\u95ED\u6240\u6709\u6807\u7B7E")
+          menuEntry("close-all-editor-tabs", "\u5173\u95ED\u5168\u90E8")
         ]
       };
     }

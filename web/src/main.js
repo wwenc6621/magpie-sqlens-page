@@ -2568,10 +2568,10 @@ function contextMenuEntries(target) {
       kind: "editor-tab",
       context: { tabId },
       entries: [
-        menuEntry("close-other-editor-tabs", "关闭其他标签", {
+        menuEntry("close-other-editor-tabs", "关闭其他", {
           disabled: state.editorTabs.length <= 1,
         }),
-        menuEntry("close-all-editor-tabs", "关闭所有标签"),
+        menuEntry("close-all-editor-tabs", "关闭全部"),
       ],
     };
   }

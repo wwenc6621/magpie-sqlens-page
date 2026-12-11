@@ -124,6 +124,8 @@ export const translations = {
     "删除表": "Drop table",
     "关闭其他标签": "Close Other Tabs",
     "关闭所有标签": "Close All Tabs",
+    "关闭其他": "Close Others",
+    "关闭全部": "Close All",
     "关闭页签": "Close Tab",
     "关闭其他页签": "Close Other Tabs",
     "关闭所有页签": "Close All Tabs",
