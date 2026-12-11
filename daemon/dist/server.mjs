@@ -12907,6 +12907,40 @@ var ConversationService = class {
     this.logger.logInfo(`[conversations] \u6E05\u7A7A\u4F1A\u8BDD ${removed} \u4E2A`);
     return removed;
   }
+  /**
+   * 清理早期版本自动创建的默认空会话。
+   *
+   * 仅删除标题仍为「新会话」且消息为空的记录，避免历史列表被无意义
+   * 条目占满；用户重命名过的空会话以及已有消息的会话均保留。
+   */
+  removeDefaultEmpty() {
+    let files = [];
+    try {
+      files = readdirSync(this.directory()).filter((name) => name.endsWith(".json") && ID_PATTERN.test(name.replace(/\.json$/, "")));
+    } catch (error) {
+      this.logger.logError("[conversations] \u8BFB\u53D6\u4F1A\u8BDD\u76EE\u5F55\u5931\u8D25", error);
+      return 0;
+    }
+    let removed = 0;
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync8(join11(this.directory(), file), "utf8"));
+        const title = String(parsed.title || "\u65B0\u4F1A\u8BDD").trim();
+        const empty = Array.isArray(parsed.messages) && parsed.messages.length === 0;
+        if (!empty || title !== "\u65B0\u4F1A\u8BDD") {
+          continue;
+        }
+        unlinkSync(join11(this.directory(), file));
+        removed += 1;
+      } catch (error) {
+        this.logger.logInfo(`[conversations] \u6E05\u7406\u9ED8\u8BA4\u7A7A\u4F1A\u8BDD\u65F6\u8DF3\u8FC7 ${file}`);
+      }
+    }
+    if (removed) {
+      this.logger.logInfo(`[conversations] \u6E05\u7406\u9ED8\u8BA4\u7A7A\u4F1A\u8BDD ${removed} \u4E2A`);
+    }
+    return removed;
+  }
   /** 返回会话目录，首次调用时创建并收紧权限。 */
   directory() {
     if (!existsSync8(this.dir)) {
@@ -12975,6 +13009,10 @@ var connectionTransfer = new ConnectionTransferService({
   save: saveSharedConnections
 });
 var logger2 = Logger.getInstance();
+var removedEmptyConversations = conversations.removeDefaultEmpty();
+if (removedEmptyConversations > 0) {
+  logger2.logInfo(`[conversations] \u542F\u52A8\u6E05\u7406\u9ED8\u8BA4\u7A7A\u4F1A\u8BDD ${removedEmptyConversations} \u4E2A`);
+}
 ensurePrivateDir(sqlensConfigDir());
 function clientOf(req) {
   const value = req.headers["x-sqlens-client"];

@@ -160,3 +160,12 @@ test("连接恢复后清除未连接提示", () => {
   assert.match(source, /if \(connected && els\.notice\.textContent === CONNECTION_NOTICE\)/);
   assert.match(source, /showNotice\(CONNECTION_NOTICE\)/);
 });
+
+/** AI 会话必须等到首次发送时才创建，避免持续产生空白会话。 */
+test("AI 空会话延迟到首次发送时创建", () => {
+  const source = assistantSource();
+  assert.match(source, /function startDraftConversation\(\)/);
+  assert.match(source, /writeStorage\(SESSION_KEY, ""\)/);
+  assert.match(source, /if \(!state\.conversation\?\.id\) \{\s*await createConversation\(\)/);
+  assert.match(source, /startDraftConversation\(\);\s*toggleHistory\(false\)/);
+});

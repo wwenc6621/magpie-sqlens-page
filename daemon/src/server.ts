@@ -59,6 +59,12 @@ const connectionTransfer = new ConnectionTransferService({
 });
 const logger = Logger.getInstance();
 
+// 清理旧版本页面初始化时自动落盘的空会话，避免历史列表长期堆积「新会话」。
+const removedEmptyConversations = conversations.removeDefaultEmpty();
+if (removedEmptyConversations > 0) {
+  logger.logInfo(`[conversations] 启动清理默认空会话 ${removedEmptyConversations} 个`);
+}
+
 // daemon 启动时先建好插件配置目录并收紧权限，保证首次配置模型前目录已存在。
 ensurePrivateDir(sqlensConfigDir());
 

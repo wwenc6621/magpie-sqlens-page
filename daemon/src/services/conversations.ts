@@ -250,6 +250,40 @@ export class ConversationService {
     return removed;
   }
 
+  /**
+   * 清理早期版本自动创建的默认空会话。
+   *
+   * 仅删除标题仍为「新会话」且消息为空的记录，避免历史列表被无意义
+   * 条目占满；用户重命名过的空会话以及已有消息的会话均保留。
+   */
+  removeDefaultEmpty(): number {
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.directory())
+        .filter(name => name.endsWith('.json') && ID_PATTERN.test(name.replace(/\.json$/, '')));
+    } catch (error) {
+      this.logger.logError('[conversations] 读取会话目录失败', error);
+      return 0;
+    }
+    let removed = 0;
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(join(this.directory(), file), 'utf8')) as Conversation;
+        const title = String(parsed.title || '新会话').trim();
+        const empty = Array.isArray(parsed.messages) && parsed.messages.length === 0;
+        if (!empty || title !== '新会话') { continue; }
+        unlinkSync(join(this.directory(), file));
+        removed += 1;
+      } catch (error) {
+        this.logger.logInfo(`[conversations] 清理默认空会话时跳过 ${file}`);
+      }
+    }
+    if (removed) {
+      this.logger.logInfo(`[conversations] 清理默认空会话 ${removed} 个`);
+    }
+    return removed;
+  }
+
   /** 返回会话目录，首次调用时创建并收紧权限。 */
   private directory(): string {
     if (!existsSync(this.dir)) {

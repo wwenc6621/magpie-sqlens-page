@@ -179,6 +179,31 @@ test("清空会话删除全部记录", async () => {
   }
 });
 
+/** 启动清理只应删除早期自动生成且未使用的默认空会话。 */
+test("清理默认空会话不影响有效记录", async () => {
+  const dir = tempDir();
+  try {
+    const { ConversationService } = await importTs("daemon/src/services/conversations.ts");
+    const service = new ConversationService(dir);
+    const empty = service.create();
+    service.create({ title: "保留的空会话" });
+    const used = service.create();
+    service.appendMessages(used.id, [{
+      id: "m1",
+      role: "user",
+      content: "保留这条会话",
+      createdAt: Date.now(),
+    }]);
+
+    assert.equal(service.removeDefaultEmpty(), 1);
+    assert.equal(service.get(empty.id), null);
+    assert.equal(service.list().total, 2);
+    assert.equal(service.get(used.id).messages.length, 1);
+  } finally {
+    cleanDir(dir);
+  }
+});
+
 /**
  * 构造只返回一次 SSE 数据的假响应。
  *
