@@ -26080,7 +26080,7 @@
     },
     ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--fg) 4%, transparent)" },
     ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--fg-2)" },
-    ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
+    ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, ::selection": {
       backgroundColor: "color-mix(in srgb, var(--accent) 23%, transparent)"
     },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
