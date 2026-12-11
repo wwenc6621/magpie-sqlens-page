@@ -2,6 +2,11 @@
   // web/src/api.js
   var pageToken = "";
   var unauthorizedHandler = null;
+  var TRANSIENT_RETRY_COUNT = 2;
+  var TRANSIENT_RETRY_DELAYS = [200, 500];
+  function sleep(ms) {
+    return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+  }
   var UnauthorizedError = class extends Error {
     constructor() {
       super("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens");
@@ -53,12 +58,25 @@
       headers["content-type"] = "application/json";
       body = JSON.stringify(options.body);
     }
-    const response = await fetch(`${apiBase()}${path}`, {
-      method,
-      headers,
-      body,
-      signal: options.signal
-    });
+    const canRetry = Boolean(options.retry) || !options.signal && method === "GET";
+    let response;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        response = await fetch(`${apiBase()}${path}`, {
+          method,
+          headers,
+          body,
+          signal: options.signal
+        });
+        break;
+      } catch (error) {
+        if (!canRetry || attempt >= TRANSIENT_RETRY_COUNT || !(error instanceof TypeError)) {
+          throw error;
+        }
+        console.info(`[sqlens] API \u8BF7\u6C42\u77AC\u65F6\u5931\u8D25\u540E\u91CD\u8BD5\uFF1A${path}`);
+        await sleep(TRANSIENT_RETRY_DELAYS[attempt]);
+      }
+    }
     if (response.status === 401) {
       rejectUnauthorized();
     }
@@ -27769,16 +27787,18 @@ ${match.trim().toUpperCase()} `);
   var RAIL_PANE_MIN_HEIGHT = 56;
   var RAIL_PANE_DEFAULT_SIZES = [34, 40, 26];
   function toast(message, kind = "") {
+    dom.toasts.querySelectorAll(".toast:not(.sticky)").forEach((item2) => item2.remove());
     const item = document.createElement("div");
-    item.className = `toast ${kind}`.trim();
+    item.className = "toast";
     item.textContent = message;
     dom.toasts.appendChild(item);
+    console.info(`[sqlens] ${message}`);
     setTimeout(() => item.remove(), 4200);
   }
   function persistentNotice(message, kind = "") {
     dom.toasts.querySelectorAll(".toast.sticky").forEach((item2) => item2.remove());
     const item = document.createElement("div");
-    item.className = `toast sticky ${kind}`.trim();
+    item.className = "toast sticky";
     item.textContent = message;
     dom.toasts.appendChild(item);
   }
@@ -29060,7 +29080,7 @@ ${match.trim().toUpperCase()} `);
     }
     setStatus("run", "\u8FDE\u63A5\u4E2D");
     try {
-      await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST" });
+      await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST", retry: true });
       state.activeId = id;
       await loadConnections();
       await loadDatabaseContext();

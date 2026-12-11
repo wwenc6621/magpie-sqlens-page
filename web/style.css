@@ -1121,8 +1121,6 @@ table.grid {
   box-shadow: var(--shadow);
   animation: toast-in .18s var(--ease);
 }
-.toast.err { background: var(--red); color: #fff; }
-.toast.ok { background: var(--green); color: #fff; }
 /* 会话失效等不可恢复的问题需要常驻提示，不参与自动消失。 */
 .toast.sticky { pointer-events: auto; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(7px); } }
