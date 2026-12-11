@@ -882,15 +882,15 @@ body.col-drag { cursor: col-resize; user-select: none; }
 .syntax-help {
   position: fixed;
   z-index: 95;
-  width: min(420px, calc(100vw - 16px));
-  max-height: min(560px, calc(100vh - 16px));
+  width: min(340px, calc(100vw - 16px));
+  max-height: min(340px, calc(100vh - 16px));
   display: flex;
   flex-direction: column;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
   background: var(--card);
-  box-shadow: var(--shadow);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
 }
 .syntax-help-head {
   display: flex;
@@ -903,7 +903,7 @@ body.col-drag { cursor: col-resize; user-select: none; }
 .syntax-help-head b { font-weight: 600; }
 .syntax-help-head .ibtn { width: 21px; height: 21px; }
 .syntax-help-note {
-  margin: 5px 0 8px;
+  margin: 4px 0 6px;
   color: var(--muted);
   font-size: 10.5px;
   line-height: 1.5;
@@ -911,32 +911,35 @@ body.col-drag { cursor: col-resize; user-select: none; }
 .syntax-help-list {
   flex: 1;
   min-height: 0;
+  max-height: 272px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 .syntax-example {
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border: 0;
+  border-bottom: 1px solid var(--line-2);
+  border-radius: 0;
   overflow: hidden;
 }
+.syntax-example:last-child { border-bottom: 0; }
 .syntax-example-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 7px;
-  background: var(--surface);
+  padding: 5px 2px;
+  background: transparent;
   color: var(--fg-2);
   font-size: 10.5px;
 }
 .syntax-code {
   margin: 0;
-  max-height: 140px;
+  max-height: 84px;
   overflow: auto;
-  padding: 7px 8px;
-  background: var(--card);
+  padding: 0 2px 6px;
+  background: transparent;
   color: var(--fg);
   font: 10.5px/1.55 var(--mono);
   white-space: pre;

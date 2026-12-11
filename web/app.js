@@ -27629,6 +27629,23 @@ ${match.trim().toUpperCase()} `);
       ]
     }
   };
+  function defaultNativeStatement(conn) {
+    const type = normalizeConnectionIconType(conn?.type);
+    if (type === "redis") {
+      return "PING";
+    }
+    if (type === "elasticsearch") {
+      return "GET /_cat/indices?v";
+    }
+    return "SELECT 1;";
+  }
+  function isDefaultStatement(sql2) {
+    const defaults4 = /* @__PURE__ */ new Set(["SELECT 1;", "PING", "GET /_cat/indices?v"]);
+    Object.values(NATIVE_SYNTAX_EXAMPLES).forEach((guide) => {
+      guide.examples.forEach((example) => defaults4.add(example.command));
+    });
+    return defaults4.has(String(sql2 || ""));
+  }
   function normalizeConnectionIconType(type) {
     const value = String(type || "").trim().toLowerCase();
     return {
@@ -28341,7 +28358,7 @@ ${match.trim().toUpperCase()} `);
     console.info(`[sqlens] \u6253\u5F00${guide.label}\u8BED\u6CD5\u6837\u4F8B`);
     const element = document.createElement("div");
     element.className = "syntax-help";
-    element.setAttribute("role", "dialog");
+    element.setAttribute("role", "menu");
     element.innerHTML = `
     <div class="syntax-help-head">
       <b>${esc(guide.label)}</b>
@@ -28363,7 +28380,7 @@ ${match.trim().toUpperCase()} `);
     const rect = element.getBoundingClientRect();
     const source = button.getBoundingClientRect();
     const left = Math.min(source.left, window.innerWidth - rect.width - 8);
-    const bottom = Math.max(8, source.top - rect.height - 8);
+    const bottom = Math.max(8, source.top - Math.min(rect.height, 320) - 8);
     element.style.left = `${Math.max(8, left)}px`;
     element.style.top = `${bottom}px`;
     element.dataset.badgeType = type;
@@ -29149,6 +29166,13 @@ ${match.trim().toUpperCase()} `);
   async function loadDatabaseContext() {
     const conn = activeConnection();
     closeTableMenu();
+    const tab = activeEditorTab();
+    if (tab && editor && isDefaultStatement(tab.sql)) {
+      const statement = defaultNativeStatement(conn);
+      tab.sql = statement;
+      editor.setValue(statement, true);
+      console.info(`[sqlens] \u5DF2\u6309\u8FDE\u63A5\u7C7B\u578B\u66F4\u65B0\u7F16\u8F91\u5668\u9ED8\u8BA4\u8BED\u53E5: ${statement}`);
+    }
     completionTableLoad = null;
     state.tables.clear();
     state.columns.clear();
@@ -30864,11 +30888,12 @@ ${match.trim().toUpperCase()} `);
   }
   function addEditorTab(sql2 = "", title = "") {
     captureActiveTab();
+    const statement = sql2 || defaultNativeStatement(activeConnection());
     const tab = {
       id: nextEditorTabId(),
-      sql: String(sql2 || ""),
+      sql: String(statement || ""),
       title: String(title || ""),
-      titleBase: title ? String(sql2 || "") : void 0
+      titleBase: title ? String(statement || "") : void 0
     };
     state.editorTabs.push(tab);
     state.activeEditorTabId = tab.id;
@@ -30889,10 +30914,10 @@ ${match.trim().toUpperCase()} `);
     }
     state.editorTabs.splice(index, 1);
     if (!state.editorTabs.length) {
-      const tab = { id: nextEditorTabId(), sql: "", title: "" };
+      const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
       state.editorTabs.push(tab);
       state.activeEditorTabId = tab.id;
-      editor.setValue("", true);
+      editor.setValue(tab.sql, true);
     } else if (closingActive) {
       const next = state.editorTabs[Math.min(index, state.editorTabs.length - 1)];
       state.activeEditorTabId = next.id;

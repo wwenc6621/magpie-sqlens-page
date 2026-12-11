@@ -115,6 +115,32 @@ const NATIVE_SYNTAX_EXAMPLES = {
 };
 
 /**
+ * 按连接类型返回编辑器默认语句。
+ *
+ * Redis 与 Elasticsearch 继续使用官方原生命令；关系型数据源保持
+ * `SELECT 1;` 作为连通性检查语句。
+ */
+function defaultNativeStatement(conn) {
+  const type = normalizeConnectionIconType(conn?.type);
+  if (type === "redis") { return "PING"; }
+  if (type === "elasticsearch") { return "GET /_cat/indices?v"; }
+  return "SELECT 1;";
+}
+
+/**
+ * 判断编辑器内容是否仍是连接类型对应的默认模板。
+ *
+ * 仅替换未经用户修改的模板；自定义语句永远不参与替换。
+ */
+function isDefaultStatement(sql) {
+  const defaults = new Set(["SELECT 1;", "PING", "GET /_cat/indices?v"]);
+  Object.values(NATIVE_SYNTAX_EXAMPLES).forEach(guide => {
+    guide.examples.forEach(example => defaults.add(example.command));
+  });
+  return defaults.has(String(sql || ""));
+}
+
+/**
  * 归一化连接类型。
  *
  * 导入或手工填写时可能出现 postgres、sqlserver、es 等别名，
@@ -1016,7 +1042,7 @@ function openSyntaxHelp(button) {
   console.info(`[sqlens] 打开${guide.label}语法样例`);
   const element = document.createElement("div");
   element.className = "syntax-help";
-  element.setAttribute("role", "dialog");
+  element.setAttribute("role", "menu");
   element.innerHTML = `
     <div class="syntax-help-head">
       <b>${esc(guide.label)}</b>
@@ -1039,7 +1065,7 @@ function openSyntaxHelp(button) {
   const rect = element.getBoundingClientRect();
   const source = button.getBoundingClientRect();
   const left = Math.min(source.left, window.innerWidth - rect.width - 8);
-  const bottom = Math.max(8, source.top - rect.height - 8);
+  const bottom = Math.max(8, source.top - Math.min(rect.height, 320) - 8);
   element.style.left = `${Math.max(8, left)}px`;
   element.style.top = `${bottom}px`;
   element.dataset.badgeType = type;
@@ -1883,6 +1909,13 @@ async function syncSelectedDatabase(conn) {
 async function loadDatabaseContext() {
   const conn = activeConnection();
   closeTableMenu();
+  const tab = activeEditorTab();
+  if (tab && editor && isDefaultStatement(tab.sql)) {
+    const statement = defaultNativeStatement(conn);
+    tab.sql = statement;
+    editor.setValue(statement, true);
+    console.info(`[sqlens] 已按连接类型更新编辑器默认语句: ${statement}`);
+  }
   // 结构变化后补全缓存必须重建，否则会提示上一个连接的表与字段。
   completionTableLoad = null;
   state.tables.clear();
@@ -3608,11 +3641,12 @@ function selectEditorTab(id) {
  */
 function addEditorTab(sql = "", title = "") {
   captureActiveTab();
+  const statement = sql || defaultNativeStatement(activeConnection());
   const tab = {
     id: nextEditorTabId(),
-    sql: String(sql || ""),
+    sql: String(statement || ""),
     title: String(title || ""),
-    titleBase: title ? String(sql || "") : undefined,
+    titleBase: title ? String(statement || "") : undefined,
   };
   state.editorTabs.push(tab);
   state.activeEditorTabId = tab.id;
@@ -3631,10 +3665,10 @@ function closeEditorTab(id) {
   if (closingActive) { captureActiveTab(); }
   state.editorTabs.splice(index, 1);
   if (!state.editorTabs.length) {
-    const tab = { id: nextEditorTabId(), sql: "", title: "" };
+    const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
     state.editorTabs.push(tab);
     state.activeEditorTabId = tab.id;
-    editor.setValue("", true);
+    editor.setValue(tab.sql, true);
   } else if (closingActive) {
     const next = state.editorTabs[Math.min(index, state.editorTabs.length - 1)];
     state.activeEditorTabId = next.id;

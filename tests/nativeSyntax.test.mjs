@@ -33,3 +33,12 @@ test("编辑器类型标识渲染为语法徽章", () => {
   assert.match(source, /openSyntaxHelp/);
   assert.match(source, /data-syntax-insert/);
 });
+
+/** Redis 与 Elasticsearch 的编辑器默认语句必须使用官方原生入口。 */
+test("Redis 与 Elasticsearch 默认语句使用原生命令", () => {
+  const source = mainSource();
+  assert.match(source, /function defaultNativeStatement/);
+  assert.match(source, /if \(type === "redis"\) \{ return "PING"; \}/);
+  assert.match(source, /if \(type === "elasticsearch"\) \{ return "GET \/_cat\/indices\?v"; \}/);
+  assert.match(source, /function isDefaultStatement/);
+});
