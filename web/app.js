@@ -29611,8 +29611,8 @@ ${text2}</tr>
     let document2 = window2.document;
     const originalDocument = document2;
     const currentScript = originalDocument.currentScript;
-    const HTMLTemplateElement = window2.HTMLTemplateElement, Node = window2.Node, Element = window2.Element, NodeFilter = window2.NodeFilter, DOMParser = window2.DOMParser, MutationObserver2 = window2.MutationObserver, trustedTypes = window2.trustedTypes;
-    const ElementPrototype = Element.prototype;
+    const HTMLTemplateElement = window2.HTMLTemplateElement, Node = window2.Node, Element2 = window2.Element, NodeFilter = window2.NodeFilter, DOMParser = window2.DOMParser, MutationObserver2 = window2.MutationObserver, trustedTypes = window2.trustedTypes;
+    const ElementPrototype = Element2.prototype;
     const remove2 = lookupGetter(ElementPrototype, "remove");
     const removeChild = lookupGetter(ElementPrototype, "removeChild");
     const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
@@ -40241,7 +40241,21 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       }
     }, true);
   }
+  function wireNativeContextMenuGuard() {
+    document.addEventListener("contextmenu", (event) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, [contenteditable="true"], a[href]')) {
+        return;
+      }
+      event.preventDefault();
+      console.debug("[sqlens] \u5DF2\u7981\u7528\u9875\u9762\u539F\u751F\u53F3\u952E\u83DC\u5355");
+    });
+  }
   async function boot() {
+    wireNativeContextMenuGuard();
     const initial = readInitialTheme();
     setLocale(initial.lang || localeFromHash());
     if (!initial.token) {
