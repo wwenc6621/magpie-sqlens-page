@@ -30836,6 +30836,7 @@ ${text2}</tr>
   var NARROW_BREAKPOINT = 1100;
   var HISTORY_PAGE = 50;
   var SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
+  var COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
   function readStorage(key) {
     try {
       return localStorage.getItem(key) || "";
@@ -30904,14 +30905,11 @@ ${text2}</tr>
       input: document.getElementById("assistantInput"),
       compose: document.getElementById("assistantCompose"),
       send: document.getElementById("btnAssistantSend"),
-      stop: document.getElementById("btnAssistantStop"),
       model: document.getElementById("assistantModel"),
-      hint: document.getElementById("assistantHint"),
       historyPanel: document.getElementById("assistantHistoryPanel"),
       historyList: document.getElementById("assistantHistoryList"),
       historyButton: document.getElementById("btnAssistantHistory"),
       newButton: document.getElementById("btnAssistantNew"),
-      collapseButton: document.getElementById("btnAssistantCollapse"),
       toggleButton: document.getElementById("btnAssistantToggle"),
       historyClose: document.getElementById("btnAssistantHistoryClose"),
       resizer: document.getElementById("assistantResizer")
@@ -30987,13 +30985,6 @@ ${text2}</tr>
         ...context.selection ? { selection: String(context.selection) } : {}
       };
     }
-    function updateHint() {
-      const context = currentContext2();
-      const label = context.name || context.connectionId || "\u672A\u9009\u62E9\u8FDE\u63A5";
-      const database = context.database ? ` \xB7 ${context.database}` : "";
-      els.hint.textContent = `${label}${database}`;
-      els.hint.title = context.selection ? "\u53D1\u9001\u65F6\u4F1A\u9644\u5E26\u5F53\u524D\u9009\u533A" : "\u53D1\u9001\u65F6\u4F1A\u9644\u5E26\u5F53\u524D\u8FDE\u63A5\u4E0E\u7F16\u8F91\u5668\u5185\u5BB9";
-    }
     function showNotice(text2) {
       if (!text2) {
         els.notice.hidden = true;
@@ -31032,10 +31023,11 @@ ${text2}</tr>
       return els.model.value || state2.models[0]?.id || "";
     }
     function updateComposer() {
-      const disabled = !state2.enabled || state2.sending;
-      els.send.disabled = disabled;
+      els.send.disabled = !state2.enabled;
+      els.send.textContent = state2.sending ? "\u505C\u6B62" : "\u53D1\u9001";
+      els.send.title = state2.sending ? "\u505C\u6B62\u751F\u6210" : "\u53D1\u9001";
+      els.send.classList.toggle("stop", state2.sending);
       els.input.disabled = !state2.enabled;
-      els.stop.hidden = !state2.sending;
       els.model.disabled = !state2.enabled || !state2.models.length;
       els.newButton.disabled = !state2.enabled || state2.sending;
       els.historyButton.disabled = false;
@@ -31052,7 +31044,7 @@ ${text2}</tr>
       for (const card of root.querySelectorAll(".code-card")) {
         const insert2 = card.querySelector('[data-action="insert-code"]');
         if (insert2) {
-          insert2.innerHTML = `${SPARK_ICON}<span>\u63D2\u5165\u5F53\u524D\u9875\u7B7E</span>`;
+          insert2.innerHTML = `${SPARK_ICON}<span>\u63D2\u5165</span>`;
         }
         const pre = card.querySelector("pre");
         const source = insert2?.dataset.code || pre?.textContent || code || "";
@@ -31068,12 +31060,8 @@ ${text2}</tr>
         if (!head.querySelector('[data-action="copy-code"]')) {
           const copy = codeButton("copy-code", "\u590D\u5236");
           copy.dataset.code = source;
+          copy.innerHTML = `${COPY_ICON}<span>\u590D\u5236</span>`;
           head.appendChild(copy);
-        }
-        if (!head.querySelector('[data-action="new-tab-code"]')) {
-          const tab = codeButton("new-tab-code", "\u65B0\u5EFA\u9875\u7B7E");
-          tab.dataset.code = source;
-          head.appendChild(tab);
         }
       }
     }
@@ -31551,19 +31539,11 @@ ${text2}</tr>
           return;
         }
         hooks.insertCode?.(code);
-        hooks.toast?.("\u5DF2\u63D2\u5165\u5F53\u524D\u9875\u7B7E", "ok");
+        hooks.toast?.("\u5DF2\u63D2\u5165", "ok");
         return;
       }
       if (action === "copy-code") {
         void hooks.copyText?.(code, "\u751F\u6210\u5185\u5BB9");
-        return;
-      }
-      if (action === "new-tab-code") {
-        if (!code.trim()) {
-          return;
-        }
-        hooks.addTab?.(code);
-        hooks.toast?.("\u5DF2\u65B0\u5EFA\u9875\u7B7E", "ok");
         return;
       }
       if (action === "run-code") {
@@ -31593,6 +31573,12 @@ ${text2}</tr>
       }
     }
     function wire() {
+      els.send.addEventListener("click", (event) => {
+        if (state2.sending) {
+          event.preventDefault();
+          stopGeneration();
+        }
+      });
       els.compose.addEventListener("submit", (event) => {
         event.preventDefault();
         void sendMessage();
@@ -31606,9 +31592,6 @@ ${text2}</tr>
       els.input.addEventListener("input", () => {
         els.input.style.height = "auto";
         els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
-      });
-      els.stop.addEventListener("click", () => {
-        stopGeneration();
       });
       els.messages.addEventListener("click", onMessagesClick);
       els.historyList.addEventListener("click", onHistoryClick);
@@ -31625,9 +31608,6 @@ ${text2}</tr>
       });
       els.historyClose.addEventListener("click", () => {
         toggleHistory(false);
-      });
-      els.collapseButton.addEventListener("click", () => {
-        setCollapsed(true);
       });
       els.toggleButton?.addEventListener("click", () => {
         const collapsed = els.row.classList.contains("assistant-collapsed");
@@ -31682,11 +31662,9 @@ ${text2}</tr>
       window.addEventListener("resize", () => {
         applyLayout();
       });
-      window.addEventListener("sqlens:connection-changed", updateHint);
     }
     applyLayout();
     wire();
-    updateHint();
     updateComposer();
     renderMessages();
     try {
@@ -40108,9 +40086,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         } else {
           addEditorTab(code, "AI \u751F\u6210");
         }
-      },
-      addTab: (code) => {
-        addEditorTab(code, "AI \u751F\u6210");
       },
       runCode: (code) => {
         void runQuery(code, { keepEditor: true });

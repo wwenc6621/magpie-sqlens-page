@@ -19,6 +19,7 @@ const NARROW_BREAKPOINT = 1100;
 const HISTORY_PAGE = 50;
 
 const SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
+const COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
 
 /** 读取本地存储中的字符串。 */
 function readStorage(key) {
@@ -87,7 +88,7 @@ function normalizeTools(tools) {
  * 初始化对话栏。
  *
  * 主页面在编辑器初始化后调用，并通过 hooks 提供当前连接上下文、
- * 插入编辑器、新建页签、剪贴板与弹窗能力，避免对话模块反向依赖
+ * 插入编辑器、剪贴板与弹窗能力，避免对话模块反向依赖
  * main.js 的内部状态。
  */
 export async function initAssistant(hooks) {
@@ -104,14 +105,11 @@ export async function initAssistant(hooks) {
     input: document.getElementById("assistantInput"),
     compose: document.getElementById("assistantCompose"),
     send: document.getElementById("btnAssistantSend"),
-    stop: document.getElementById("btnAssistantStop"),
     model: document.getElementById("assistantModel"),
-    hint: document.getElementById("assistantHint"),
     historyPanel: document.getElementById("assistantHistoryPanel"),
     historyList: document.getElementById("assistantHistoryList"),
     historyButton: document.getElementById("btnAssistantHistory"),
     newButton: document.getElementById("btnAssistantNew"),
-    collapseButton: document.getElementById("btnAssistantCollapse"),
     toggleButton: document.getElementById("btnAssistantToggle"),
     historyClose: document.getElementById("btnAssistantHistoryClose"),
     resizer: document.getElementById("assistantResizer"),
@@ -193,17 +191,6 @@ export async function initAssistant(hooks) {
     };
   }
 
-  /** 更新底部上下文提示。 */
-  function updateHint() {
-    const context = currentContext();
-    const label = context.name || context.connectionId || "未选择连接";
-    const database = context.database ? ` · ${context.database}` : "";
-    els.hint.textContent = `${label}${database}`;
-    els.hint.title = context.selection
-      ? "发送时会附带当前选区"
-      : "发送时会附带当前连接与编辑器内容";
-  }
-
   /** 显示对话栏提示条。 */
   function showNotice(text) {
     if (!text) {
@@ -249,10 +236,12 @@ export async function initAssistant(hooks) {
 
   /** 更新发送按钮与输入框状态。 */
   function updateComposer() {
-    const disabled = !state.enabled || state.sending;
-    els.send.disabled = disabled;
+    // 发送与停止共用同一按钮：生成中保持可点击，文案切换为「停止」。
+    els.send.disabled = !state.enabled;
+    els.send.textContent = state.sending ? "停止" : "发送";
+    els.send.title = state.sending ? "停止生成" : "发送";
+    els.send.classList.toggle("stop", state.sending);
     els.input.disabled = !state.enabled;
-    els.stop.hidden = !state.sending;
     els.model.disabled = !state.enabled || !state.models.length;
     els.newButton.disabled = !state.enabled || state.sending;
     els.historyButton.disabled = false;
@@ -272,13 +261,13 @@ export async function initAssistant(hooks) {
    * 补齐代码卡片操作。
    *
    * markdown 模块已生成「插入编辑器」与「运行」按钮，这里统一改为
-   * 「插入当前页签」，并补充复制与新建页签，交互仍由容器委托处理。
+   * 「插入」，并补充带图标的复制按钮，交互仍由容器委托处理。
    */
   function enhanceCodeCards(root, code) {
     for (const card of root.querySelectorAll(".code-card")) {
       const insert = card.querySelector('[data-action="insert-code"]');
       if (insert) {
-        insert.innerHTML = `${SPARK_ICON}<span>插入当前页签</span>`;
+        insert.innerHTML = `${SPARK_ICON}<span>插入</span>`;
       }
       const pre = card.querySelector("pre");
       const source = insert?.dataset.code || pre?.textContent || code || "";
@@ -292,12 +281,8 @@ export async function initAssistant(hooks) {
       if (!head.querySelector('[data-action="copy-code"]')) {
         const copy = codeButton("copy-code", "复制");
         copy.dataset.code = source;
+        copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
         head.appendChild(copy);
-      }
-      if (!head.querySelector('[data-action="new-tab-code"]')) {
-        const tab = codeButton("new-tab-code", "新建页签");
-        tab.dataset.code = source;
-        head.appendChild(tab);
       }
     }
   }
@@ -777,7 +762,7 @@ export async function initAssistant(hooks) {
     });
   }
 
-  /** 处理消息区点击：插入、复制、新建页签、运行与示例问题。 */
+  /** 处理消息区点击：插入、复制、运行与示例问题。 */
   function onMessagesClick(event) {
     const sample = event.target.closest?.("[data-sample]");
     if (sample) {
@@ -792,17 +777,11 @@ export async function initAssistant(hooks) {
     if (action === "insert-code") {
       if (!code.trim()) { return; }
       hooks.insertCode?.(code);
-      hooks.toast?.("已插入当前页签", "ok");
+      hooks.toast?.("已插入", "ok");
       return;
     }
     if (action === "copy-code") {
       void hooks.copyText?.(code, "生成内容");
-      return;
-    }
-    if (action === "new-tab-code") {
-      if (!code.trim()) { return; }
-      hooks.addTab?.(code);
-      hooks.toast?.("已新建页签", "ok");
       return;
     }
     if (action === "run-code") {
@@ -832,6 +811,13 @@ export async function initAssistant(hooks) {
 
   /** 绑定对话栏交互。 */
   function wire() {
+    // 生成过程中按钮切换为「停止」；阻止默认提交并中断当前请求。
+    els.send.addEventListener("click", event => {
+      if (state.sending) {
+        event.preventDefault();
+        stopGeneration();
+      }
+    });
     els.compose.addEventListener("submit", event => {
       event.preventDefault();
       void sendMessage();
@@ -846,7 +832,6 @@ export async function initAssistant(hooks) {
       els.input.style.height = "auto";
       els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
     });
-    els.stop.addEventListener("click", () => { stopGeneration(); });
     els.messages.addEventListener("click", onMessagesClick);
     els.historyList.addEventListener("click", onHistoryClick);
     els.historyList.addEventListener("scroll", () => {
@@ -857,7 +842,6 @@ export async function initAssistant(hooks) {
     });
     els.historyButton.addEventListener("click", () => { toggleHistory(); });
     els.historyClose.addEventListener("click", () => { toggleHistory(false); });
-    els.collapseButton.addEventListener("click", () => { setCollapsed(true); });
     els.toggleButton?.addEventListener("click", () => {
       const collapsed = els.row.classList.contains("assistant-collapsed");
       setCollapsed(!collapsed);
@@ -910,13 +894,11 @@ export async function initAssistant(hooks) {
       }
     });
     window.addEventListener("resize", () => { applyLayout(); });
-    window.addEventListener("sqlens:connection-changed", updateHint);
   }
 
   // 初始化时先应用本地布局，避免页面出现明显的宽度跳变。
   applyLayout();
   wire();
-  updateHint();
   updateComposer();
   renderMessages();
 

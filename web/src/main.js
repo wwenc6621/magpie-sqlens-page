@@ -7556,7 +7556,6 @@ async function boot() {
         addEditorTab(code, "AI 生成");
       }
     },
-    addTab: code => { addEditorTab(code, "AI 生成"); },
     runCode: code => { void runQuery(code, { keepEditor: true }); },
     copyText: writeClipboard,
     toast,

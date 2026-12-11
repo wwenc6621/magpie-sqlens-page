@@ -102,7 +102,6 @@
                 AI 助手
               </span>
               <span class="pane-spacer"></span>
-              <select class="assistant-model" id="assistantModel" title="选择模型" aria-label="选择模型"></select>
               <button class="ibtn sm" id="btnAssistantHistory" type="button" title="历史会话" aria-label="历史会话">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4 10a6 6 0 1 0 1.8-4.3"/><path d="M4 4.5V9h4.5"/><path d="M10 7v3.4l2.4 1.5"/>
@@ -113,19 +112,14 @@
                   <path d="M10 4.5v11M4.5 10h11"/>
                 </svg>
               </button>
-              <button class="ibtn sm" id="btnAssistantCollapse" type="button" title="折叠对话栏" aria-label="折叠对话栏">
-                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 5l-5 5 5 5"/>
-                </svg>
-              </button>
             </header>
             <div class="assistant-notice" id="assistantNotice" hidden></div>
             <div class="assistant-messages" id="assistantMessages" aria-live="polite"></div>
             <form class="assistant-compose" id="assistantCompose">
               <textarea id="assistantInput" rows="2" placeholder="描述要生成的查询，Enter 发送，Shift+Enter 换行" spellcheck="false"></textarea>
               <div class="assistant-compose-foot">
-                <span class="assistant-hint" id="assistantHint"></span>
-                <button class="btn ghost sm" id="btnAssistantStop" type="button" hidden>停止</button>
+                <select class="assistant-model" id="assistantModel" title="选择模型" aria-label="选择模型"></select>
+                <span class="pane-spacer"></span>
                 <button class="btn primary sm" id="btnAssistantSend" type="submit">发送</button>
               </div>
             </form>

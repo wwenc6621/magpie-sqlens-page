@@ -782,6 +782,8 @@ body.col-drag { cursor: col-resize; user-select: none; }
   display: grid;
   grid-template-columns: var(--assistant-w) 4px minmax(0, 1fr);
   background: var(--card);
+  /* 底边横跨对话栏、分隔条与编辑器，避免对话栏下方缺少分隔线。 */
+  border-bottom: 1px solid var(--line);
 }
 .editor-row.assistant-collapsed {
   grid-template-columns: 0 0 minmax(0, 1fr);
@@ -797,7 +799,6 @@ body.col-drag { cursor: col-resize; user-select: none; }
 /* 结果区页签可能很宽，网格项默认 min-width:auto 会把整列撑宽，
    这里显式允许收缩，让页签条在自己的区域内横向滚动。 */
 .editor-pane, .console-pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--card); }
-.editor-pane { border-bottom: 1px solid var(--line); }
 
 /* ── AI 对话栏 ────────────────────────────────────────────── */
 
@@ -823,7 +824,9 @@ body.col-drag { cursor: col-resize; user-select: none; }
 .assistant-head .pane-title svg { color: var(--accent); }
 .assistant-model {
   min-width: 0;
-  max-width: 118px;
+  width: 150px;
+  max-width: 100%;
+  flex: 0 1 150px;
   height: 24px;
   padding: 0 2px;
   border: 1px solid var(--line);
@@ -1104,14 +1107,10 @@ body.col-drag { cursor: col-resize; user-select: none; }
   align-items: center;
   gap: 6px;
 }
-.assistant-hint {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--faint);
-  font: 9.5px/1 var(--mono);
+/* 生成中「发送」按钮切换为「停止」，使用次级底色与主操作区分。 */
+.assistant-compose-foot .btn.stop {
+  background: var(--surface-2);
+  color: var(--fg);
 }
 
 .assistant-history {
