@@ -27683,7 +27683,9 @@ ${match.trim().toUpperCase()} `);
       expanded: /* @__PURE__ */ new Set(),
       loading: /* @__PURE__ */ new Set(),
       page: /* @__PURE__ */ new Map(),
-      loaded: false
+      loaded: false,
+      // 当前打开的键条目视图，保存后据此刷新；为空表示普通表或查询结果。
+      current: null
     },
     filter: "",
     query: {
@@ -27794,6 +27796,41 @@ ${match.trim().toUpperCase()} `);
       return "";
     }
     return text.length > limit ? `${text.slice(0, limit)}\u2026` : text;
+  }
+  function tableTooltip(schema, table) {
+    const lines = [`\u8868\u540D\uFF1A${schema ? `${schema}.` : ""}${table.name}`];
+    const comment2 = String(table.comment ?? "").replace(/\s+/g, " ").trim();
+    if (comment2 && comment2.toUpperCase() !== "VIEW") {
+      lines.push(`\u6CE8\u91CA\uFF1A${comment2}`);
+    }
+    const type = String(table.type || "table");
+    const typeName2 = { view: "\u89C6\u56FE", materializedView: "\u7269\u5316\u89C6\u56FE", foreignTable: "\u5916\u90E8\u8868" }[type];
+    if (typeName2) {
+      lines.push(`\u7C7B\u578B\uFF1A${typeName2}`);
+    }
+    const rowCount = Number(table.rowCount);
+    if (Number.isFinite(rowCount) && rowCount >= 0) {
+      lines.push(`\u603B\u8BB0\u5F55\u6570\uFF1A${rowCount.toLocaleString()}\uFF08\u4F30\u7B97\uFF09`);
+    }
+    return lines.join("\n");
+  }
+  function columnTooltip(column) {
+    const lines = [`\u5B57\u6BB5\uFF1A${column.name}`];
+    const type = String(column.type || column.rawType || "").trim();
+    if (type) {
+      lines.push(`\u7C7B\u578B\uFF1A${type}`);
+    }
+    const comment2 = String(column.comment ?? "").replace(/\s+/g, " ").trim();
+    if (comment2) {
+      lines.push(`\u6CE8\u91CA\uFF1A${comment2}`);
+    }
+    if (column.isPrimaryKey) {
+      lines.push("\u4E3B\u952E");
+    }
+    if (column.nullable === false) {
+      lines.push("\u975E\u7A7A");
+    }
+    return lines.join("\n");
   }
   function tableGroups(tables) {
     const groups = [
@@ -28110,12 +28147,13 @@ ${match.trim().toUpperCase()} `);
             const columns = state.columns.get(key) || [];
             const columnLoading = state.tableLoading.has(key);
             const tableComment = treeComment(table.comment);
+            const tooltip = tableTooltip(name2, table);
             rows.push(`
-            <div class="tree-row table-row grouped ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="select-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(table.comment || table.name)}">
+            <div class="tree-row table-row grouped ${state.selectedTable?.table === table.name && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="select-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" tabindex="0" role="button" title="${esc(tooltip)}">
               <span class="tree-caret ${open ? "open" : ""}">${icon("chevronRight")}</span>
               ${icon(group.icon)}
-              <span class="tree-name selectable" title="${esc(table.name)}">${esc(table.name)}</span>
-              ${tableComment ? `<span class="tree-desc" title="${esc(table.comment)}">${esc(tableComment)}</span>` : ""}
+              <span class="tree-name selectable" title="${esc(tooltip)}">${esc(table.name)}</span>
+              ${tableComment ? `<span class="tree-desc" title="${esc(tooltip)}">${esc(tableComment)}</span>` : ""}
               <span class="tree-actions">
                 <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u63D2\u5165\u8868\u540D">${icon("insert")}</button>
                 <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u9884\u89C8 100 \u884C">${icon("play", true)}</button>
@@ -28132,11 +28170,12 @@ ${match.trim().toUpperCase()} `);
             for (const column of columns) {
               const type = column.type || column.rawType || "";
               const comment2 = treeComment(column.comment);
+              const tooltip2 = columnTooltip(column);
               rows.push(`
-              <div class="tree-row column-row grouped" data-schema="${esc(name2)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(column.comment || column.name)}">
+              <div class="tree-row column-row grouped" data-schema="${esc(name2)}" data-table="${esc(table.name)}" data-column="${esc(column.name)}" title="${esc(tooltip2)}">
                 ${icon("column")}
-                <span class="tree-name selectable" title="${esc(column.name)}">${esc(column.name)}</span>
-                ${comment2 ? `<span class="tree-desc" title="${esc(column.comment)}">${esc(comment2)}</span>` : ""}
+                <span class="tree-name selectable" title="${esc(tooltip2)}">${esc(column.name)}</span>
+                ${comment2 ? `<span class="tree-desc" title="${esc(tooltip2)}">${esc(comment2)}</span>` : ""}
                 ${column.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
                 <span class="col-type">${esc(String(type).slice(0, 28))}</span>
               </div>`);
@@ -28184,7 +28223,7 @@ ${match.trim().toUpperCase()} `);
       }
       for (const item of keys2) {
         rows.push(`
-        <div class="tree-row table-row ${state.selectedTable?.table === item.key && state.selectedTable?.schema === name2 ? "on" : ""}" data-action="redis-key" data-group="${esc(name2)}" data-key="${esc(item.key)}" data-type="${esc(item.type || "")}" tabindex="0" role="button" title="${esc(item.key)}">
+        <div class="tree-row table-row ${state.redis.current?.key === item.key && state.redis.current?.group === name2 ? "on" : ""}" data-action="redis-key" data-group="${esc(name2)}" data-key="${esc(item.key)}" data-type="${esc(item.type || "")}" tabindex="0" role="button" title="${esc(item.key)}">
           ${icon("key")}
           <span class="tree-name">${esc(item.key)}</span>
           <span class="tree-meta">${esc(item.type || "")}</span>
@@ -29102,6 +29141,7 @@ ${match.trim().toUpperCase()} `);
   async function toggleTable(schema, table) {
     const key = `${schema}\0${table}`;
     state.selectedTable = { schema, table };
+    state.redis.current = null;
     if (state.tableExpanded.has(key)) {
       state.tableExpanded.delete(key);
       renderRail();
@@ -29118,6 +29158,7 @@ ${match.trim().toUpperCase()} `);
   function selectTable(schema, table) {
     console.log(`[sqlens] \u9009\u4E2D\u8868 ${schema}.${table}`);
     state.selectedTable = { schema, table };
+    state.redis.current = null;
     renderRail();
     updateContext();
   }
@@ -30520,6 +30561,7 @@ ${match.trim().toUpperCase()} `);
     state.redis.loading.clear();
     state.redis.page.clear();
     state.redis.loaded = false;
+    state.redis.current = null;
   }
   async function loadRedisGroups() {
     const conn = activeConnection();
@@ -30593,9 +30635,18 @@ ${match.trim().toUpperCase()} `);
     }
     const query = new URLSearchParams({ key, type: type || "string", page: "0" });
     const data = await api(`/connections/${encodeURIComponent(conn.id)}/keys?${query}`);
-    state.selectedTable = { schema: group, table: key };
+    state.redis.current = { group, key, type: type || "string" };
+    state.selectedTable = { schema: group, table: redisKeyTable(type || "string", key) };
     showResult(data.result, `KEY ${key} (${type || "string"})`);
     renderRail();
+  }
+  function redisKeyTable(type, key) {
+    const bytes = new TextEncoder().encode(`${type}\0${key}`);
+    let binary = "";
+    for (const byte of bytes) {
+      binary += String.fromCharCode(byte);
+    }
+    return "rk:" + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
   function loadDraft() {
     try {
@@ -30843,6 +30894,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     state.query.error = "";
     state.query.result = null;
     state.query.sql = sql2;
+    state.redis.current = null;
     state.query.resultIndex = 0;
     state.query.useReact = false;
     state.query.reactInstanceId = "";
@@ -31655,7 +31707,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       state.resultView.editingCell = null;
       state.resultView.quickRow = null;
       toast(`\u5DF2\u4FDD\u5B58 ${fmtNumber(applied)} \u5904\u53D8\u66F4`, "ok");
-      if (sql2) {
+      if (state.redis.current) {
+        const { group, key, type } = state.redis.current;
+        await openRedisKey(group, key, type);
+        await loadRedisKeys(group, 0).catch(() => {
+        });
+      } else if (sql2) {
         await runQuery(sql2, { keepEditor: true });
       } else {
         renderResult();
@@ -32643,6 +32700,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     const pageSize = Number(state.settings?.defaultRowsPerPage) || Number(dom.limitSelect.value) || 10;
     state.selectedTable = { schema, table };
+    state.redis.current = null;
     state.query.error = "";
     state.query.sql = "";
     state.query.resultIndex = 0;
