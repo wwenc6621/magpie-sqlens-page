@@ -442,6 +442,14 @@ svg { display: block; }
 .rail-actions .ibtn svg { stroke-width: 1.8; }
 .sec-actions .ibtn:hover,
 .rail-actions .ibtn:hover { color: var(--fg); }
+/*
+ * AI 对话开关处于打开状态时使用强调色常驻显示，便于在左侧栏顶部
+ * 快速判断对话栏当前是否可见。
+ */
+.rail-actions .ibtn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .sec-body {
   flex: 1;
   min-height: 0;
@@ -776,11 +784,15 @@ body.col-drag { cursor: col-resize; user-select: none; }
   background: var(--card);
 }
 .editor-row.assistant-collapsed {
-  grid-template-columns: 36px 0 minmax(0, 1fr);
+  grid-template-columns: 0 0 minmax(0, 1fr);
 }
-.editor-row.assistant-collapsed .assistant-inner,
+.editor-row.assistant-collapsed .assistant-pane,
 .editor-row.assistant-collapsed .assistant-resizer {
-  display: none;
+  /* 保留网格项占位，避免后续列被前移到 0 宽轨道；隐藏内容同时移出焦点顺序。 */
+  visibility: hidden;
+}
+.editor-row.assistant-collapsed .assistant-pane {
+  border-right: 0;
 }
 /* 结果区页签可能很宽，网格项默认 min-width:auto 会把整列撑宽，
    这里显式允许收缩，让页签条在自己的区域内横向滚动。 */
@@ -794,11 +806,11 @@ body.col-drag { cursor: col-resize; user-select: none; }
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--rail-bg);
+  background: var(--card);
   border-right: 1px solid var(--line);
 }
 .assistant-pane .pane-head {
-  background: var(--rail-bg);
+  background: var(--card);
   padding: 0 6px 0 10px;
 }
 .assistant-inner {
@@ -824,35 +836,10 @@ body.col-drag { cursor: col-resize; user-select: none; }
 }
 .assistant-model:disabled { opacity: .6; cursor: default; }
 
-.assistant-collapsed {
-  height: 100%;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 8px;
-}
-.assistant-collapsed[hidden] { display: none; }
-.assistant-expand {
-  width: 26px;
-  height: 58px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border-radius: var(--r-s);
-  color: var(--accent);
-  font-size: 10px;
-  letter-spacing: .04em;
-  transition: background .12s var(--ease);
-}
-.assistant-expand:hover { background: var(--surface-2); }
-.assistant-expand svg { width: 15px; height: 15px; }
-
 .assistant-resizer {
   position: relative;
   cursor: col-resize;
-  background: var(--rail-bg);
+  background: var(--card);
   z-index: 3;
 }
 .assistant-resizer:after { content: ""; position: absolute; inset: 0; }
@@ -1096,7 +1083,7 @@ body.col-drag { cursor: col-resize; user-select: none; }
   gap: 5px;
   padding: 8px 10px 9px;
   border-top: 1px solid var(--line);
-  background: var(--rail-bg);
+  background: var(--card);
 }
 .assistant-compose textarea {
   width: 100%;
@@ -2498,6 +2485,9 @@ table.grid {
 
 @media (max-width: 1180px) {
   :root { --rail-w: 226px; }
+  /* 窄屏左栏收窄后隐藏品牌标签并压缩顶部按钮，为 AI 对话开关留出位置。 */
+  .brand-tag { display: none; }
+  .rail-actions .ibtn { width: 24px; height: 24px; }
 }
 
 /* ── 表操作菜单与表结构弹窗 ─────────────────────────────── */

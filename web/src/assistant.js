@@ -99,7 +99,6 @@ export async function initAssistant(hooks) {
     row,
     pane,
     inner: document.getElementById("assistantInner"),
-    collapsed: document.getElementById("assistantCollapsed"),
     messages: document.getElementById("assistantMessages"),
     notice: document.getElementById("assistantNotice"),
     input: document.getElementById("assistantInput"),
@@ -110,10 +109,10 @@ export async function initAssistant(hooks) {
     hint: document.getElementById("assistantHint"),
     historyPanel: document.getElementById("assistantHistoryPanel"),
     historyList: document.getElementById("assistantHistoryList"),
-    expand: document.getElementById("btnAssistantExpand"),
     historyButton: document.getElementById("btnAssistantHistory"),
     newButton: document.getElementById("btnAssistantNew"),
     collapseButton: document.getElementById("btnAssistantCollapse"),
+    toggleButton: document.getElementById("btnAssistantToggle"),
     historyClose: document.getElementById("btnAssistantHistoryClose"),
     resizer: document.getElementById("assistantResizer"),
   };
@@ -148,7 +147,12 @@ export async function initAssistant(hooks) {
     const collapsed = (narrow && !state.narrowExpanded) || state.collapsed;
     document.documentElement.style.setProperty("--assistant-w", `${state.width}px`);
     els.row.classList.toggle("assistant-collapsed", collapsed);
-    els.collapsed.hidden = !collapsed;
+    // 左侧栏顶部图标与对话栏折叠状态保持双向同步。
+    if (els.toggleButton) {
+      els.toggleButton.setAttribute("aria-pressed", collapsed ? "false" : "true");
+      els.toggleButton.title = collapsed ? "打开 AI 对话" : "隐藏 AI 对话";
+      els.toggleButton.setAttribute("aria-label", els.toggleButton.title);
+    }
     if (narrow && collapsed) {
       els.pane.title = "窗口较窄，对话栏已自动折叠";
     } else {
@@ -854,7 +858,10 @@ export async function initAssistant(hooks) {
     els.historyButton.addEventListener("click", () => { toggleHistory(); });
     els.historyClose.addEventListener("click", () => { toggleHistory(false); });
     els.collapseButton.addEventListener("click", () => { setCollapsed(true); });
-    els.expand.addEventListener("click", () => { setCollapsed(false); });
+    els.toggleButton?.addEventListener("click", () => {
+      const collapsed = els.row.classList.contains("assistant-collapsed");
+      setCollapsed(!collapsed);
+    });
     els.newButton.addEventListener("click", () => {
       if (state.sending) { stopGeneration(); }
       void createConversation().then(() => {

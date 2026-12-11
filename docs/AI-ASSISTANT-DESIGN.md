@@ -85,9 +85,10 @@ Sqlens 在 Magpie Agents 页面出现独立条目，可单独启用、选择模�
 
 1. `web/index.html` 在编辑器区域外层增加 `.editor-row`，内部三列：`.assistant-pane`、`.assistant-resizer`、`.editor-pane`。
 2. `web/style.css` 增加网格定义，对话栏默认宽度 320px，最小 260px，最大 560px；拖动条宽 4px，悬停高亮。
-3. 折叠状态与宽度写入 `localStorage`，键名 `sqlens.assistant.width` 与 `sqlens.assistant.collapsed`。折叠后保留 36px 图标条，点击展开。
-4. 结果控制台保持整行宽度，不随对话栏缩放；窄屏（宽度小于 1100px）自动折叠对话栏。
-5. 现有左栏结构、页签与查询流程不变。
+3. 折叠状态与宽度写入 `localStorage`，键名 `sqlens.assistant.width` 与 `sqlens.assistant.collapsed`。左侧栏顶部提供 AI 对话图标，点击展开，再次点击折叠；折叠后对话栏宽度为 0，编辑器铺满工作区。
+4. 对话栏、标题行与输入区背景统一取 `var(--card)`，与编辑器保持一致。
+5. 结果控制台保持整行宽度，不随对话栏缩放；窄屏（宽度小于 1100px）自动折叠对话栏，顶部图标可临时展开。
+6. 现有左栏结构、页签与查询流程不变。
 
 ## 五、对话与结果生成
 
@@ -181,7 +182,7 @@ Sqlens 在 Magpie Agents 页面出现独立条目，可单独启用、选择模�
 4. MySQL、Redis、Elasticsearch、MongoDB 四类连接分别生成对应格式，代码块「插入当前页签」落位正确，选区替换与光标插入均可用。
 5. 工具调用出现在 AI 活动，`client` 为 `Sqlens AI`；被 `mcpAllowedConnections` 或 `mcpBlockedTables` 拦截时显示 blocked。
 6. 单次对话工具轮次不超过 3；达到上限后正常结束并给出提示。
-7. 对话栏折叠、拖动、宽度记忆在刷新后保持；窄屏自动折叠；结果控制台布局不变。
+7. 对话栏背景与编辑器一致；折叠、拖动、宽度记忆在刷新后保持；折叠后编辑器铺满工作区；左侧栏顶部图标状态同步；窄屏自动折叠；结果控制台布局不变。
 8. 现有查询、MCP、设置与页签功能回归通过，`npm run build` 与 `npm test` 通过。
 
 ## 九、风险与边界

@@ -30899,7 +30899,6 @@ ${text2}</tr>
       row,
       pane,
       inner: document.getElementById("assistantInner"),
-      collapsed: document.getElementById("assistantCollapsed"),
       messages: document.getElementById("assistantMessages"),
       notice: document.getElementById("assistantNotice"),
       input: document.getElementById("assistantInput"),
@@ -30910,10 +30909,10 @@ ${text2}</tr>
       hint: document.getElementById("assistantHint"),
       historyPanel: document.getElementById("assistantHistoryPanel"),
       historyList: document.getElementById("assistantHistoryList"),
-      expand: document.getElementById("btnAssistantExpand"),
       historyButton: document.getElementById("btnAssistantHistory"),
       newButton: document.getElementById("btnAssistantNew"),
       collapseButton: document.getElementById("btnAssistantCollapse"),
+      toggleButton: document.getElementById("btnAssistantToggle"),
       historyClose: document.getElementById("btnAssistantHistoryClose"),
       resizer: document.getElementById("assistantResizer")
     };
@@ -30944,7 +30943,11 @@ ${text2}</tr>
       const collapsed = narrow && !state2.narrowExpanded || state2.collapsed;
       document.documentElement.style.setProperty("--assistant-w", `${state2.width}px`);
       els.row.classList.toggle("assistant-collapsed", collapsed);
-      els.collapsed.hidden = !collapsed;
+      if (els.toggleButton) {
+        els.toggleButton.setAttribute("aria-pressed", collapsed ? "false" : "true");
+        els.toggleButton.title = collapsed ? "\u6253\u5F00 AI \u5BF9\u8BDD" : "\u9690\u85CF AI \u5BF9\u8BDD";
+        els.toggleButton.setAttribute("aria-label", els.toggleButton.title);
+      }
       if (narrow && collapsed) {
         els.pane.title = "\u7A97\u53E3\u8F83\u7A84\uFF0C\u5BF9\u8BDD\u680F\u5DF2\u81EA\u52A8\u6298\u53E0";
       } else {
@@ -31626,8 +31629,9 @@ ${text2}</tr>
       els.collapseButton.addEventListener("click", () => {
         setCollapsed(true);
       });
-      els.expand.addEventListener("click", () => {
-        setCollapsed(false);
+      els.toggleButton?.addEventListener("click", () => {
+        const collapsed = els.row.classList.contains("assistant-collapsed");
+        setCollapsed(!collapsed);
       });
       els.newButton.addEventListener("click", () => {
         if (state2.sending) {
