@@ -393,7 +393,50 @@
       "\u67E5\u770B\u6620\u5C04": "View mappings",
       "\u641C\u7D22\u6587\u6863": "Search documents",
       "\u5199\u5165\u6587\u6863": "Index document",
-      "\u6279\u91CF\u5199\u5165\u6587\u6863": "Bulk index documents"
+      "\u6279\u91CF\u5199\u5165\u6587\u6863": "Bulk index documents",
+      "MongoDB Shell": "MongoDB Shell",
+      "\u4E0E mongosh \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with mongosh, one command per line. Click an example to insert it into the editor.",
+      "\u5207\u6362\u6570\u636E\u5E93": "Switch database",
+      "\u67E5\u770B\u96C6\u5408": "List collections",
+      "\u67E5\u8BE2\u6587\u6863": "Find documents",
+      "\u67E5\u8BE2\u5355\u4E2A\u6587\u6863": "Find one document",
+      "\u805A\u5408\u67E5\u8BE2": "Aggregate documents",
+      "\u66F4\u65B0\u6587\u6863": "Update one document",
+      "\u6279\u91CF\u66F4\u65B0\u6587\u6863": "Update many documents",
+      "\u66FF\u6362\u6587\u6863": "Replace one document",
+      "\u5220\u9664\u6587\u6863": "Delete one document",
+      "\u6279\u91CF\u5220\u9664\u6587\u6863": "Delete many documents",
+      "ClickHouse SQL": "ClickHouse SQL",
+      "\u4E0E clickhouse-client \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761 SQL\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with clickhouse-client, one statement per line. Click an example to insert it into the editor.",
+      "\u67E5\u770B\u6570\u636E\u5E93": "Show databases",
+      "\u67E5\u770B\u6570\u636E\u8868": "Show tables",
+      "\u67E5\u770B\u5EFA\u8868\u8BED\u53E5": "Show create table",
+      "\u67E5\u770B\u5B57\u6BB5\u7ED3\u6784": "Describe table",
+      "\u67E5\u8BE2\u6570\u636E": "Query data",
+      "\u63D2\u5165\u6570\u636E": "Insert data",
+      "Redis \u6A21\u5F0F": "Redis mode",
+      "\u5355\u673A": "Standalone",
+      "\u96C6\u7FA4": "Cluster",
+      "\u54E8\u5175": "Sentinel",
+      "\u96C6\u7FA4/\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C host:port\uFF09": "Cluster/Sentinel nodes (one host:port per line)",
+      "\u54E8\u5175\u4E3B\u8282\u70B9\u540D\u79F0": "Sentinel master name",
+      "\u542F\u7528 TLS": "Enable TLS",
+      "\u8FDE\u63A5\u5B57\u7B26\u4E32\uFF08\u53EF\u9009\uFF09": "Connection string (optional)",
+      "\u8BA4\u8BC1\u6E90\uFF08\u53EF\u9009\uFF09": "Auth source (optional)",
+      "Cloud ID\uFF08\u53EF\u9009\uFF09": "Cloud ID (optional)",
+      "API Key\uFF08\u53EF\u9009\uFF09": "API key (optional)",
+      "\u8DF3\u8FC7\u8BC1\u4E66\u6821\u9A8C": "Skip TLS verification",
+      "\u4F7F\u7528 HTTPS": "Use HTTPS",
+      "\u8BA4\u8BC1\u65B9\u5F0F": "Authentication",
+      "SQL Server \u8EAB\u4EFD\u9A8C\u8BC1": "SQL Server authentication",
+      "Windows\uFF08NTLM\uFF09": "Windows (NTLM)",
+      "Azure AD\uFF08\u670D\u52A1\u4E3B\u4F53\uFF09": "Azure AD (service principal)",
+      "\u57DF\uFF08NTLM\uFF09": "Domain (NTLM)",
+      "\u5BA2\u6237\u7AEF ID\uFF08Azure AD\uFF09": "Client ID (Azure AD)",
+      "\u79DF\u6237 ID\uFF08Azure AD\uFF09": "Tenant ID (Azure AD)",
+      "\u5BA2\u6237\u7AEF\u5BC6\u94A5\uFF08Azure AD\uFF09": "Client secret (Azure AD)",
+      "\u52A0\u5BC6\u8FDE\u63A5": "Encrypt connection",
+      "\u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66": "Trust server certificate"
     },
     zh: {}
   };
@@ -27785,6 +27828,39 @@ ${match.trim().toUpperCase()} `);
         { title: "\u67E5\u770B Mapping", command: "GET /my-index/_mapping" },
         { title: "\u7EDF\u8BA1\u6587\u6863", command: "GET /my-index/_count" }
       ]
+    },
+    mongodb: {
+      label: "MongoDB Shell",
+      note: "\u4E0E mongosh \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+      examples: [
+        { title: "\u5207\u6362\u6570\u636E\u5E93", command: "use test" },
+        { title: "\u67E5\u8BE2\u6587\u6863", command: "db.users.find({}).limit(10)" },
+        { title: "\u67E5\u8BE2\u5355\u4E2A\u6587\u6863", command: 'db.users.findOne({ name: "alice" })' },
+        { title: "\u7EDF\u8BA1\u6587\u6863", command: "db.users.countDocuments({})" },
+        { title: "\u53BB\u91CD\u67E5\u8BE2", command: 'db.users.distinct("name", {})' },
+        { title: "\u805A\u5408\u67E5\u8BE2", command: "db.users.aggregate([{ $match: { active: true } }, { $limit: 10 }])" },
+        { title: "\u5199\u5165\u6587\u6863", command: 'db.users.insertOne({ name: "alice", age: 24 })' },
+        { title: "\u6279\u91CF\u5199\u5165\u6587\u6863", command: 'db.users.insertMany([{ name: "alice" }, { name: "bob" }])' },
+        { title: "\u66F4\u65B0\u6587\u6863", command: 'db.users.updateOne({ name: "alice" }, { $set: { age: 25 } })' },
+        { title: "\u6279\u91CF\u66F4\u65B0\u6587\u6863", command: "db.users.updateMany({ active: true }, { $set: { verified: true } })" },
+        { title: "\u66FF\u6362\u6587\u6863", command: 'db.users.replaceOne({ name: "alice" }, { name: "alice", age: 26 })' },
+        { title: "\u5220\u9664\u6587\u6863", command: 'db.users.deleteOne({ name: "alice" })' },
+        { title: "\u6279\u91CF\u5220\u9664\u6587\u6863", command: "db.users.deleteMany({ active: false })" }
+      ]
+    },
+    clickhouse: {
+      label: "ClickHouse SQL",
+      note: "\u4E0E clickhouse-client \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761 SQL\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+      examples: [
+        { title: "\u8FDE\u901A\u6027", command: "SELECT 1;" },
+        { title: "\u67E5\u770B\u6570\u636E\u5E93", command: "SHOW DATABASES" },
+        { title: "\u67E5\u770B\u6570\u636E\u8868", command: "SHOW TABLES" },
+        { title: "\u67E5\u770B\u5EFA\u8868\u8BED\u53E5", command: "SHOW CREATE TABLE my_table" },
+        { title: "\u67E5\u770B\u5B57\u6BB5\u7ED3\u6784", command: "DESCRIBE TABLE my_table" },
+        { title: "\u67E5\u8BE2\u6570\u636E", command: "SELECT * FROM my_table LIMIT 10" },
+        { title: "\u7EDF\u8BA1\u884C\u6570", command: "SELECT count() FROM my_table" },
+        { title: "\u63D2\u5165\u6570\u636E", command: "INSERT INTO my_table (name, age) VALUES ('alice', 24)" }
+      ]
     }
   };
   function defaultNativeStatement(conn) {
@@ -28610,12 +28686,14 @@ ${match.trim().toUpperCase()} `);
       `value="${esc(value ?? "")}"`,
       options.placeholder ? `placeholder="${esc(options.placeholder)}"` : "",
       options.autocomplete ? `autocomplete="${esc(options.autocomplete)}"` : "",
-      options.spellcheck === false ? 'spellcheck="false"' : ""
+      options.spellcheck === false ? 'spellcheck="false"' : "",
+      options.rows ? `rows="${Number(options.rows)}"` : ""
     ].filter(Boolean).join(" ");
+    const control = type === "textarea" ? `<textarea ${attrs}>${esc(value ?? "")}</textarea>` : `<input ${attrs}>`;
     return `
     <label class="conn-field">
       <span class="field-label">${esc(label)}</span>
-      <input ${attrs}>
+      ${control}
     </label>`;
   }
   function connSelect(label, key, options, value) {
@@ -28636,7 +28714,72 @@ ${match.trim().toUpperCase()} `);
       <label class="switch"><input type="checkbox" data-field="${key}" ${checked ? "checked" : ""}><i></i></label>
     </div>`;
   }
-  function readConnectionForm() {
+  function readConnectionOptions(type, connection) {
+    const value = (key) => dom.modal.querySelector(`[data-field="${key}"]`);
+    const text = (key) => String(value(key)?.value ?? "").trim();
+    const secret = (key) => String(value(key)?.value ?? "");
+    const checked = (key) => Boolean(value(key)?.checked);
+    const options = { ...connection.options || {} };
+    const normalizedType = normalizeConnectionIconType(type);
+    if (normalizedType === "redis") {
+      options.redisMode = text("redisMode") || "standalone";
+      options.redisNodes = text("redisNodes").split("\n").map((node) => node.trim()).filter(Boolean);
+      if (options.redisMode === "sentinel") {
+        options.redisSentinelName = text("redisSentinelName");
+      } else {
+        delete options.redisSentinelName;
+      }
+    }
+    if (normalizedType === "mongodb") {
+      options.connectionString = text("connectionString");
+      options.authSource = text("authSource");
+      if (options.connectionString) {
+        const explicitPassword = options.connectionString.match(/:\/\/[^:@/]+:([^@/]+)@/)?.[1];
+        if (explicitPassword) {
+          options.connectionString = options.connectionString.replace(explicitPassword, "{{PASSWORD}}");
+        }
+      }
+    }
+    if (normalizedType === "elasticsearch") {
+      options.cloudId = text("cloudId");
+      if (secret("apiKey")) {
+        options.apiKey = secret("apiKey");
+      }
+    }
+    if (normalizedType === "clickhouse") {
+      options.tls = checked("chTls");
+    }
+    if (normalizedType === "mssql") {
+      options.encrypt = checked("mssqlEncrypt");
+      options.trustServerCertificate = checked("mssqlTrustCert");
+      options.authentication = text("mssqlAuth");
+      if (options.authentication === "ntlm") {
+        options.domain = text("mssqlDomain");
+      } else {
+        delete options.domain;
+      }
+      if (options.authentication.startsWith("azure-active-directory")) {
+        options.clientId = text("mssqlClientId");
+        options.tenantId = text("mssqlTenantId");
+        if (secret("mssqlClientSecret")) {
+          options.clientSecret = secret("mssqlClientSecret");
+        }
+      } else {
+        delete options.clientId;
+        delete options.tenantId;
+        delete options.clientSecret;
+      }
+    }
+    if (normalizedType === "redis") {
+      options.tls = checked("redisTls");
+    }
+    if (normalizedType === "elasticsearch") {
+      options.tlsVerify = !checked("esSkipTlsVerify");
+    }
+    console.info("[sqlens] read connection options", normalizedType, Object.keys(options));
+    return options;
+  }
+  function readConnectionForm(connection = {}) {
     const value = (key) => dom.modal.querySelector(`[data-field="${key}"]`);
     const text = (key) => String(value(key)?.value ?? "").trim();
     const secret = (key) => String(value(key)?.value ?? "");
@@ -28652,6 +28795,7 @@ ${match.trim().toUpperCase()} `);
       username: text("username"),
       database: text("database"),
       filepath: text("filepath"),
+      options: readConnectionOptions(type, connection),
       ssl: { mode: text("sslMode") || "preferred" },
       ssh: {
         enabled: checked("sshEnabled"),
@@ -28737,6 +28881,43 @@ ${match.trim().toUpperCase()} `);
       <div class="conn-grid conn-file" hidden>
         ${connField("\u6570\u636E\u5E93\u6587\u4EF6", "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
       </div>
+      <div class="conn-type-options">
+        <div class="conn-grid conn-redis" hidden>
+          ${connSelect("Redis \u6A21\u5F0F", "redisMode", [
+      ["standalone", "\u5355\u673A"],
+      ["cluster", "\u96C6\u7FA4"],
+      ["sentinel", "\u54E8\u5175"]
+    ], connection.options?.redisMode || "standalone")}
+          ${connField("\u96C6\u7FA4/\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C host:port\uFF09", "redisNodes", (connection.options?.redisNodes || []).join("\n"), { type: "textarea", rows: 4, placeholder: "127.0.0.1:7000\n127.0.0.1:7001", spellcheck: false })}
+          ${connField("\u54E8\u5175\u4E3B\u8282\u70B9\u540D\u79F0", "redisSentinelName", connection.options?.redisSentinelName || "", { placeholder: "mymaster", spellcheck: false })}
+          <div class="conn-check"><label><input type="checkbox" data-field="redisTls" ${connection.options?.tls ? "checked" : ""}> \u542F\u7528 TLS</label></div>
+        </div>
+        <div class="conn-grid conn-mongodb" hidden>
+          ${connField("\u8FDE\u63A5\u5B57\u7B26\u4E32\uFF08\u53EF\u9009\uFF09", "connectionString", connection.options?.connectionString || "", { placeholder: "mongodb+srv://cluster.example.com/db", spellcheck: false })}
+          ${connField("\u8BA4\u8BC1\u6E90\uFF08\u53EF\u9009\uFF09", "authSource", connection.options?.authSource || "", { placeholder: "admin", spellcheck: false })}
+        </div>
+        <div class="conn-grid conn-elasticsearch" hidden>
+          ${connField("Cloud ID\uFF08\u53EF\u9009\uFF09", "cloudId", connection.options?.cloudId || "", { placeholder: "deployment:base64...", spellcheck: false })}
+          ${connField("API Key\uFF08\u53EF\u9009\uFF09", "apiKey", "", { type: "password", placeholder: connection.options?.apiKey ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="esSkipTlsVerify" ${connection.options?.tlsVerify === false ? "checked" : ""}> \u8DF3\u8FC7\u8BC1\u4E66\u6821\u9A8C</label></div>
+        </div>
+        <div class="conn-grid conn-clickhouse" hidden>
+          <div class="conn-check"><label><input type="checkbox" data-field="chTls" ${connection.options?.tls ? "checked" : ""}> \u4F7F\u7528 HTTPS</label></div>
+        </div>
+        <div class="conn-grid conn-mssql" hidden>
+          ${connSelect("\u8BA4\u8BC1\u65B9\u5F0F", "mssqlAuth", [
+      ["sql", "SQL Server \u8EAB\u4EFD\u9A8C\u8BC1"],
+      ["ntlm", "Windows\uFF08NTLM\uFF09"],
+      ["azure-active-directory-service-principal-secret", "Azure AD\uFF08\u670D\u52A1\u4E3B\u4F53\uFF09"]
+    ], connection.options?.authentication || "sql")}
+          ${connField("\u57DF\uFF08NTLM\uFF09", "mssqlDomain", connection.options?.domain || "", { placeholder: "MYDOMAIN", spellcheck: false })}
+          ${connField("\u5BA2\u6237\u7AEF ID\uFF08Azure AD\uFF09", "mssqlClientId", connection.options?.clientId || "", { spellcheck: false })}
+          ${connField("\u79DF\u6237 ID\uFF08Azure AD\uFF09", "mssqlTenantId", connection.options?.tenantId || "", { spellcheck: false })}
+          ${connField("\u5BA2\u6237\u7AEF\u5BC6\u94A5\uFF08Azure AD\uFF09", "mssqlClientSecret", "", { type: "password", placeholder: connection.options?.clientSecret ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlEncrypt" ${connection.options?.encrypt !== false ? "checked" : ""}> \u52A0\u5BC6\u8FDE\u63A5</label></div>
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlTrustCert" ${connection.options?.trustServerCertificate ? "checked" : ""}> \u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66</label></div>
+        </div>
+      </div>
       <label class="conn-check conn-clear-pass">
         <input type="checkbox" data-field="clearPassword"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u5BC6\u7801
       </label>
@@ -28773,9 +28954,30 @@ ${match.trim().toUpperCase()} `);
     console.log("[sqlens] \u6253\u5F00\u8FDE\u63A5\u8868\u5355", options.mode, options.id || "new");
     const syncTypeFields = () => {
       const type = String(dom.modal.querySelector('[data-field="type"]').value || "mysql");
+      const normalizedType = normalizeConnectionIconType(type);
       const fileMode = isFileType(type);
       dom.modal.querySelector(".conn-net").hidden = fileMode;
       dom.modal.querySelector(".conn-file").hidden = !fileMode;
+      for (const key of ["redis", "mongodb", "elasticsearch", "clickhouse", "mssql"]) {
+        const node = dom.modal.querySelector(`.conn-${key}`);
+        if (node) {
+          node.hidden = normalizedType !== key;
+        }
+      }
+      if (normalizedType === "redis") {
+        const mode = dom.modal.querySelector('[data-field="redisMode"]')?.value || "standalone";
+        dom.modal.querySelector('[data-field="redisNodes"]').closest(".conn-field").hidden = mode === "standalone";
+        const sentinel = dom.modal.querySelector('[data-field="redisSentinelName"]').closest(".conn-field");
+        sentinel.hidden = mode !== "sentinel";
+      }
+      if (normalizedType === "mssql") {
+        const auth = dom.modal.querySelector('[data-field="mssqlAuth"]')?.value || "sql";
+        const secretFields = ["mssqlDomain", "mssqlClientId", "mssqlTenantId", "mssqlClientSecret"];
+        for (const key of secretFields) {
+          dom.modal.querySelector(`[data-field="${key}"]`).closest(".conn-field").hidden = !(auth === "ntlm" && key === "mssqlDomain") && !(auth.startsWith("azure-active-directory") && ["mssqlClientId", "mssqlTenantId", "mssqlClientSecret"].includes(key));
+        }
+      }
+      console.info("[sqlens] connection form type fields", normalizedType);
     };
     const syncSshFields = () => {
       const enabled = dom.modal.querySelector('[data-field="sshEnabled"]').checked;
@@ -28793,6 +28995,8 @@ ${match.trim().toUpperCase()} `);
       connection.type = type;
       syncTypeFields();
     });
+    dom.modal.querySelector('[data-field="redisMode"]').addEventListener("change", syncTypeFields);
+    dom.modal.querySelector('[data-field="mssqlAuth"]').addEventListener("change", syncTypeFields);
     dom.modal.querySelector('[data-field="sshEnabled"]').addEventListener("change", syncSshFields);
     syncTypeFields();
     dom.modal.querySelector("#connTest").addEventListener("click", async (event) => {
@@ -28802,7 +29006,7 @@ ${match.trim().toUpperCase()} `);
       output.textContent = "\u6D4B\u8BD5\u4E2D\u2026";
       output.dataset.state = "";
       try {
-        const body = readConnectionForm();
+        const body = readConnectionForm(connection);
         const result = await api("/connections/test", {
           method: "POST",
           body: options.mode === "edit" ? { ...body, id: options.id } : body
@@ -28818,7 +29022,7 @@ ${match.trim().toUpperCase()} `);
     });
     dom.modal.querySelector("#connSave").addEventListener("click", async (event) => {
       const button = event.currentTarget;
-      const body = readConnectionForm();
+      const body = readConnectionForm(connection);
       if (!body.name) {
         toast("\u8FDE\u63A5\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A", "err");
         dom.modal.querySelector('[data-field="name"]').focus();

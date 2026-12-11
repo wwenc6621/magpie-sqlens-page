@@ -24,6 +24,9 @@ test("英文字典覆盖语法样例与页签右键菜单", () => {
   assert.match(localeSource, /\"Redis 命令行\": \"Redis CLI\"/);
   assert.match(localeSource, /\"关闭其他标签\": \"Close Other Tabs\"/);
   assert.match(localeSource, /\"关闭所有标签\": \"Close All Tabs\"/);
+  assert.match(localeSource, /\"MongoDB Shell\": \"MongoDB Shell\"/);
+  assert.match(localeSource, /\"ClickHouse SQL\": \"ClickHouse SQL\"/);
+  assert.match(localeSource, /\"Redis 模式\": \"Redis mode\"/);
 });
 
 test("页面默认语言为英文，并从 hash 注入 React 面板语言", () => {

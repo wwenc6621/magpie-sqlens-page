@@ -123,6 +123,39 @@ const NATIVE_SYNTAX_EXAMPLES = {
       { title: "统计文档", command: "GET /my-index/_count" },
     ],
   },
+  mongodb: {
+    label: "MongoDB Shell",
+    note: "与 mongosh 一致，每行一条命令。点击示例插入编辑器。",
+    examples: [
+      { title: "切换数据库", command: "use test" },
+      { title: "查询文档", command: "db.users.find({}).limit(10)" },
+      { title: "查询单个文档", command: "db.users.findOne({ name: \"alice\" })" },
+      { title: "统计文档", command: "db.users.countDocuments({})" },
+      { title: "去重查询", command: "db.users.distinct(\"name\", {})" },
+      { title: "聚合查询", command: "db.users.aggregate([{ $match: { active: true } }, { $limit: 10 }])" },
+      { title: "写入文档", command: "db.users.insertOne({ name: \"alice\", age: 24 })" },
+      { title: "批量写入文档", command: "db.users.insertMany([{ name: \"alice\" }, { name: \"bob\" }])" },
+      { title: "更新文档", command: "db.users.updateOne({ name: \"alice\" }, { $set: { age: 25 } })" },
+      { title: "批量更新文档", command: "db.users.updateMany({ active: true }, { $set: { verified: true } })" },
+      { title: "替换文档", command: "db.users.replaceOne({ name: \"alice\" }, { name: \"alice\", age: 26 })" },
+      { title: "删除文档", command: "db.users.deleteOne({ name: \"alice\" })" },
+      { title: "批量删除文档", command: "db.users.deleteMany({ active: false })" },
+    ],
+  },
+  clickhouse: {
+    label: "ClickHouse SQL",
+    note: "与 clickhouse-client 一致，每行一条 SQL。点击示例插入编辑器。",
+    examples: [
+      { title: "连通性", command: "SELECT 1;" },
+      { title: "查看数据库", command: "SHOW DATABASES" },
+      { title: "查看数据表", command: "SHOW TABLES" },
+      { title: "查看建表语句", command: "SHOW CREATE TABLE my_table" },
+      { title: "查看字段结构", command: "DESCRIBE TABLE my_table" },
+      { title: "查询数据", command: "SELECT * FROM my_table LIMIT 10" },
+      { title: "统计行数", command: "SELECT count() FROM my_table" },
+      { title: "插入数据", command: "INSERT INTO my_table (name, age) VALUES ('alice', 24)" },
+    ],
+  },
 };
 
 /**
@@ -1159,11 +1192,15 @@ function connField(label, key, value, options = {}) {
     options.placeholder ? `placeholder="${esc(options.placeholder)}"` : "",
     options.autocomplete ? `autocomplete="${esc(options.autocomplete)}"` : "",
     options.spellcheck === false ? 'spellcheck="false"' : "",
+    options.rows ? `rows="${Number(options.rows)}"` : "",
   ].filter(Boolean).join(" ");
+  const control = type === "textarea"
+    ? `<textarea ${attrs}>${esc(value ?? "")}</textarea>`
+    : `<input ${attrs}>`;
   return `
     <label class="conn-field">
       <span class="field-label">${esc(label)}</span>
-      <input ${attrs}>
+      ${control}
     </label>`;
 }
 
@@ -1190,8 +1227,80 @@ function connSwitch(label, key, checked) {
     </div>`;
 }
 
-/** 读取连接表单当前填写的值，密码类字段按需保留原值或清除。 */
-function readConnectionForm() {
+/**
+ * 读取连接类型专属配置。
+ *
+ * 页面提交前统一序列化 options，页面中不展示的类型保持原值；这样既能支持
+ * Redis 的集群与哨兵、MongoDB 的连接串，又不影响编辑时的既有高级配置。
+ */
+function readConnectionOptions(type, connection) {
+  const value = key => dom.modal.querySelector(`[data-field="${key}"]`);
+  const text = key => String(value(key)?.value ?? "").trim();
+  const secret = key => String(value(key)?.value ?? "");
+  const checked = key => Boolean(value(key)?.checked);
+  const options = { ...(connection.options || {}) };
+  const normalizedType = normalizeConnectionIconType(type);
+
+  if (normalizedType === "redis") {
+    options.redisMode = text("redisMode") || "standalone";
+    options.redisNodes = text("redisNodes").split("\n").map(node => node.trim()).filter(Boolean);
+    if (options.redisMode === "sentinel") {
+      options.redisSentinelName = text("redisSentinelName");
+    } else {
+      delete options.redisSentinelName;
+    }
+  }
+  if (normalizedType === "mongodb") {
+    options.connectionString = text("connectionString");
+    options.authSource = text("authSource");
+      if (options.connectionString) {
+        const explicitPassword = options.connectionString.match(/:\/\/[^:@/]+:([^@/]+)@/)?.[1];
+        if (explicitPassword) { options.connectionString = options.connectionString.replace(explicitPassword, "{{PASSWORD}}"); }
+      }
+  }
+  if (normalizedType === "elasticsearch") {
+    options.cloudId = text("cloudId");
+    if (secret("apiKey")) { options.apiKey = secret("apiKey"); }
+  }
+  if (normalizedType === "clickhouse") {
+    options.tls = checked("chTls");
+  }
+  if (normalizedType === "mssql") {
+    options.encrypt = checked("mssqlEncrypt");
+    options.trustServerCertificate = checked("mssqlTrustCert");
+    options.authentication = text("mssqlAuth");
+    if (options.authentication === "ntlm") {
+      options.domain = text("mssqlDomain");
+    } else {
+      delete options.domain;
+    }
+    if (options.authentication.startsWith("azure-active-directory")) {
+      options.clientId = text("mssqlClientId");
+      options.tenantId = text("mssqlTenantId");
+      if (secret("mssqlClientSecret")) { options.clientSecret = secret("mssqlClientSecret"); }
+    } else {
+      delete options.clientId;
+      delete options.tenantId;
+      delete options.clientSecret;
+    }
+  }
+  if (normalizedType === "redis") {
+    options.tls = checked("redisTls");
+  }
+  if (normalizedType === "elasticsearch") {
+    options.tlsVerify = !checked("esSkipTlsVerify");
+  }
+
+  console.info("[sqlens] read connection options", normalizedType, Object.keys(options));
+  return options;
+}
+
+/**
+ * 读取连接表单当前填写的值。
+ *
+ * 密码类字段按需保留原值或清除，类型专属参数统一写入 options。
+ */
+function readConnectionForm(connection = {}) {
   const value = key => dom.modal.querySelector(`[data-field="${key}"]`);
   const text = key => String(value(key)?.value ?? "").trim();
   const secret = key => String(value(key)?.value ?? "");
@@ -1208,6 +1317,7 @@ function readConnectionForm() {
     username: text("username"),
     database: text("database"),
     filepath: text("filepath"),
+    options: readConnectionOptions(type, connection),
     ssl: { mode: text("sslMode") || "preferred" },
     ssh: {
       enabled: checked("sshEnabled"),
@@ -1297,6 +1407,43 @@ async function openConnectionForm(options) {
       <div class="conn-grid conn-file" hidden>
         ${connField("数据库文件", "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
       </div>
+      <div class="conn-type-options">
+        <div class="conn-grid conn-redis" hidden>
+          ${connSelect("Redis 模式", "redisMode", [
+            ["standalone", "单机"],
+            ["cluster", "集群"],
+            ["sentinel", "哨兵"],
+          ], connection.options?.redisMode || "standalone")}
+          ${connField("集群/哨兵节点（每行 host:port）", "redisNodes", (connection.options?.redisNodes || []).join("\n"), { type: "textarea", rows: 4, placeholder: "127.0.0.1:7000\n127.0.0.1:7001", spellcheck: false })}
+          ${connField("哨兵主节点名称", "redisSentinelName", connection.options?.redisSentinelName || "", { placeholder: "mymaster", spellcheck: false })}
+          <div class="conn-check"><label><input type="checkbox" data-field="redisTls" ${connection.options?.tls ? "checked" : ""}> 启用 TLS</label></div>
+        </div>
+        <div class="conn-grid conn-mongodb" hidden>
+          ${connField("连接字符串（可选）", "connectionString", connection.options?.connectionString || "", { placeholder: "mongodb+srv://cluster.example.com/db", spellcheck: false })}
+          ${connField("认证源（可选）", "authSource", connection.options?.authSource || "", { placeholder: "admin", spellcheck: false })}
+        </div>
+        <div class="conn-grid conn-elasticsearch" hidden>
+          ${connField("Cloud ID（可选）", "cloudId", connection.options?.cloudId || "", { placeholder: "deployment:base64...", spellcheck: false })}
+          ${connField("API Key（可选）", "apiKey", "", { type: "password", placeholder: connection.options?.apiKey ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="esSkipTlsVerify" ${connection.options?.tlsVerify === false ? "checked" : ""}> 跳过证书校验</label></div>
+        </div>
+        <div class="conn-grid conn-clickhouse" hidden>
+          <div class="conn-check"><label><input type="checkbox" data-field="chTls" ${connection.options?.tls ? "checked" : ""}> 使用 HTTPS</label></div>
+        </div>
+        <div class="conn-grid conn-mssql" hidden>
+          ${connSelect("认证方式", "mssqlAuth", [
+            ["sql", "SQL Server 身份验证"],
+            ["ntlm", "Windows（NTLM）"],
+            ["azure-active-directory-service-principal-secret", "Azure AD（服务主体）"],
+          ], connection.options?.authentication || "sql")}
+          ${connField("域（NTLM）", "mssqlDomain", connection.options?.domain || "", { placeholder: "MYDOMAIN", spellcheck: false })}
+          ${connField("客户端 ID（Azure AD）", "mssqlClientId", connection.options?.clientId || "", { spellcheck: false })}
+          ${connField("租户 ID（Azure AD）", "mssqlTenantId", connection.options?.tenantId || "", { spellcheck: false })}
+          ${connField("客户端密钥（Azure AD）", "mssqlClientSecret", "", { type: "password", placeholder: connection.options?.clientSecret ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlEncrypt" ${connection.options?.encrypt !== false ? "checked" : ""}> 加密连接</label></div>
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlTrustCert" ${connection.options?.trustServerCertificate ? "checked" : ""}> 信任服务器证书</label></div>
+        </div>
+      </div>
       <label class="conn-check conn-clear-pass">
         <input type="checkbox" data-field="clearPassword"> 清除已保存的密码
       </label>
@@ -1336,9 +1483,30 @@ async function openConnectionForm(options) {
   /** 根据当前类型切换网络字段与文件字段。 */
   const syncTypeFields = () => {
     const type = String(dom.modal.querySelector('[data-field="type"]').value || "mysql");
+    const normalizedType = normalizeConnectionIconType(type);
     const fileMode = isFileType(type);
     dom.modal.querySelector(".conn-net").hidden = fileMode;
     dom.modal.querySelector(".conn-file").hidden = !fileMode;
+    for (const key of ["redis", "mongodb", "elasticsearch", "clickhouse", "mssql"]) {
+      const node = dom.modal.querySelector(`.conn-${key}`);
+      if (node) { node.hidden = normalizedType !== key; }
+    }
+    if (normalizedType === "redis") {
+      const mode = dom.modal.querySelector('[data-field="redisMode"]')?.value || "standalone";
+      dom.modal.querySelector('[data-field="redisNodes"]').closest(".conn-field").hidden = mode === "standalone";
+      const sentinel = dom.modal.querySelector('[data-field="redisSentinelName"]').closest(".conn-field");
+      sentinel.hidden = mode !== "sentinel";
+    }
+    if (normalizedType === "mssql") {
+      const auth = dom.modal.querySelector('[data-field="mssqlAuth"]')?.value || "sql";
+      const secretFields = ["mssqlDomain", "mssqlClientId", "mssqlTenantId", "mssqlClientSecret"];
+      for (const key of secretFields) {
+        dom.modal.querySelector(`[data-field="${key}"]`).closest(".conn-field").hidden =
+          !(auth === "ntlm" && key === "mssqlDomain") &&
+          !(auth.startsWith("azure-active-directory") && ["mssqlClientId", "mssqlTenantId", "mssqlClientSecret"].includes(key));
+      }
+    }
+    console.info("[sqlens] connection form type fields", normalizedType);
   };
 
   /** 切换 SSH 开关时同步展开隧道字段。 */
@@ -1357,6 +1525,8 @@ async function openConnectionForm(options) {
     connection.type = type;
     syncTypeFields();
   });
+  dom.modal.querySelector('[data-field="redisMode"]').addEventListener("change", syncTypeFields);
+  dom.modal.querySelector('[data-field="mssqlAuth"]').addEventListener("change", syncTypeFields);
   dom.modal.querySelector('[data-field="sshEnabled"]').addEventListener("change", syncSshFields);
   syncTypeFields();
 
@@ -1368,7 +1538,7 @@ async function openConnectionForm(options) {
     output.textContent = "测试中…";
     output.dataset.state = "";
     try {
-      const body = readConnectionForm();
+      const body = readConnectionForm(connection);
       const result = await api("/connections/test", {
         method: "POST",
         body: options.mode === "edit" ? { ...body, id: options.id } : body,
@@ -1386,7 +1556,7 @@ async function openConnectionForm(options) {
   /** 保存连接；编辑活动连接时按需重新建连。 */
   dom.modal.querySelector("#connSave").addEventListener("click", async event => {
     const button = event.currentTarget;
-    const body = readConnectionForm();
+      const body = readConnectionForm(connection);
     if (!body.name) {
       toast("连接名称不能为空", "err");
       dom.modal.querySelector('[data-field="name"]').focus();

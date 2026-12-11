@@ -61,6 +61,45 @@ test("Redis 与 Elasticsearch 默认语句使用原生命令", () => {
   assert.match(source, /function isDefaultStatement/);
 });
 
+/** MongoDB 与 ClickHouse 的样例必须沿用各自官方命令行与 SQL 语法。 */
+test("MongoDB 与 ClickHouse 语法样例使用原生命令", () => {
+  const source = mainSource();
+  for (const command of [
+    "use test",
+    "db.users.find({}).limit(10)",
+    "db.users.aggregate([{ $match: { active: true } }, { $limit: 10 }])",
+    "db.users.insertOne({ name: \\\"alice\\\", age: 24 })",
+    "db.users.updateOne({ name: \\\"alice\\\" }, { $set: { age: 25 } })",
+    "db.users.deleteMany({ active: false })",
+  ]) {
+    assert.ok(source.includes(command), `缺少 MongoDB 命令：${command}`);
+  }
+  for (const statement of [
+    "SHOW DATABASES",
+    "SHOW TABLES",
+    "SHOW CREATE TABLE my_table",
+    "DESCRIBE TABLE my_table",
+    "SELECT * FROM my_table LIMIT 10",
+    "SELECT count() FROM my_table",
+    "INSERT INTO my_table (name, age) VALUES ('alice', 24)",
+  ]) {
+    assert.ok(source.includes(statement), `缺少 ClickHouse 语句：${statement}`);
+  }
+});
+
+/** 主页面连接弹窗必须按数据库类型展示专属参数。 */
+test("主页面连接表单区分数据库类型字段", () => {
+  const source = mainSource();
+  assert.match(source, /function readConnectionOptions/);
+  for (const key of ["redisMode", "redisNodes", "redisSentinelName", "connectionString", "authSource", "cloudId", "apiKey"]) {
+    assert.ok(source.includes(`"${key}"`), `缺少连接表单字段：${key}`);
+  }
+  for (const key of ["chTls", "mssqlAuth"]) {
+    assert.ok(source.includes(`data-field="${key}"`), `缺少连接表单字段：${key}`);
+  }
+  assert.match(source, /conn-\$\{key\}/);
+});
+
 /** Redis 两种入口必须共享原生网格上下文，保存后不得回退到 SQL 分页。 */
 test("Redis 编辑保存走原生网格回读", () => {
   const main = mainSource();

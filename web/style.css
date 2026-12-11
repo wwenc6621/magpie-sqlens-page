@@ -1241,6 +1241,11 @@ table.grid {
 .conn-field .num-input { width: 100%; text-align: left; height: 32px; }
 .conn-field[hidden], .conn-grid[hidden], .conn-check[hidden], .conn-ssh[hidden] { display: none; }
 .conn-section-title { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-s); }
+.conn-type-options .conn-grid { margin-top: 4px; }
+.conn-type-options .conn-field { min-width: 0; }
+.conn-type-options textarea.text-input { min-height: 72px; resize: vertical; }
+.conn-type-options .conn-check { display: flex; align-items: center; min-height: 32px; color: var(--muted); font-size: var(--fs-s); }
+.conn-type-options .conn-check label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .conn-switch { border-bottom: 0; padding: 8px 0 4px; }
 .conn-check { display: flex; align-items: center; gap: 6px; padding: 4px 0; color: var(--muted); font-size: var(--fs-s); }
 .conn-check input { margin: 0; }
