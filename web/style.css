@@ -585,13 +585,17 @@ svg { display: block; }
   background: color-mix(in srgb, var(--accent) 6%, var(--surface));
   color: var(--fg-2);
 }
-.db-pick:focus-within {
+.db-pick.open {
   border-color: var(--accent);
   color: var(--fg);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .db-pick svg { width: 13px; height: 13px; flex: none; }
-.db-pick select {
+.db-pick-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   flex: 1;
   min-width: 0;
   height: 26px;
@@ -601,15 +605,9 @@ svg { display: block; }
   font-family: var(--font);
   font-size: var(--fs-s);
   font-weight: 600;
-  appearance: none;
   cursor: pointer;
 }
-.db-pick select option {
-  font-family: var(--font);
-  font-size: var(--fs-s);
-  color: var(--fg);
-  background: var(--card);
-}
+.db-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-pick-chevron {
   display: inline-flex;
   flex: none;
@@ -618,7 +616,40 @@ svg { display: block; }
 }
 .db-pick-chevron svg { width: 12px; height: 12px; }
 .db-pick:hover .db-pick-chevron,
-.db-pick:focus-within .db-pick-chevron { color: var(--accent); }
+.db-pick.open .db-pick-chevron { color: var(--accent); }
+.db-pick-menu {
+  position: absolute;
+  left: -1px;
+  top: calc(100% + 3px);
+  z-index: 20;
+  min-width: calc(100% + 2px);
+  max-height: 260px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--card);
+  box-shadow: var(--shadow-soft), 0 6px 20px rgba(20, 22, 30, .12);
+}
+.db-pick-menu[hidden] { display: none; }
+.db-pick-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--fg-2);
+  font-family: var(--font);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  text-align: left;
+}
+.db-pick-menu-item:hover { background: var(--surface); color: var(--fg); }
+.db-pick-menu-item.on { background: var(--accent-soft); color: var(--fg); }
+.db-pick-menu-check { width: 11px; flex: none; color: var(--accent); }
+.db-pick-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-row {
   display: flex;
   align-items: center;
