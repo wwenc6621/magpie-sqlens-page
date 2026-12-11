@@ -26158,6 +26158,13 @@ ${match.trim().toUpperCase()} `);
         options2.onCursor?.(line.number, pos - line.from + 1);
       }
     });
+    const suppressNativeContextMenu = EditorView.domEventHandlers({
+      contextmenu(event) {
+        event.preventDefault();
+        console.debug("[sqlens] \u5DF2\u7981\u7528\u7F16\u8F91\u5668\u539F\u751F\u53F3\u952E\u83DC\u5355");
+        return true;
+      }
+    });
     const runKey = keymap.of([
       {
         key: "Shift-Mod-Enter",
@@ -26226,6 +26233,7 @@ ${match.trim().toUpperCase()} `);
           updateListener2,
           runKey,
           schemaCompletionData,
+          suppressNativeContextMenu,
           EditorView.lineWrapping
         ]
       })

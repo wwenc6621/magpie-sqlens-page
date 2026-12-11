@@ -222,6 +222,20 @@ export function createEditor(options) {
     }
   });
 
+  /**
+   * 禁用编辑器原生右键菜单。
+   *
+   * 编辑器当前没有自定义右键能力，浏览器原生菜单会带出拼写检查、
+   * 文本替换与书写方向等无关项，因此统一拦截；剪切、复制、粘贴仍可使用快捷键。
+   */
+  const suppressNativeContextMenu = EditorView.domEventHandlers({
+    contextmenu(event) {
+      event.preventDefault();
+      console.debug("[sqlens] 已禁用编辑器原生右键菜单");
+      return true;
+    },
+  });
+
   const runKey = keymap.of([
     {
       key: "Shift-Mod-Enter",
@@ -295,6 +309,7 @@ export function createEditor(options) {
         updateListener,
         runKey,
         schemaCompletionData,
+        suppressNativeContextMenu,
         EditorView.lineWrapping,
       ],
     }),
