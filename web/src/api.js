@@ -10,6 +10,15 @@ let pageToken = "";
 /** 令牌失效时的回调；由页面外壳注册，用于提示用户重新打开页面。 */
 let unauthorizedHandler = null;
 
+/** 普通请求的瞬时网络错误重试次数；连接动作可显式开启同样能力。 */
+const TRANSIENT_RETRY_COUNT = 2;
+const TRANSIENT_RETRY_DELAYS = [200, 500];
+
+/** 等待指定毫秒数。 */
+function sleep(ms) {
+  return new Promise(resolveSleep => setTimeout(resolveSleep, ms));
+}
+
 /**
  * 页面令牌失效错误。
  *
@@ -94,8 +103,11 @@ async function toError(response) {
 /**
  * 调用一个 JSON API。
  *
+ * daemon 刚启动或服务切换的瞬间可能出现一次 Fetch 网络错误，默认对
+ * 只读请求做短暂重试；可写请求默认不重试，避免副作用重复执行。
+ *
  * @param {string} path 以 / 开头的路径，例如 /connections
- * @param {{method?:string, body?:unknown, signal?:AbortSignal}} [options]
+ * @param {{method?:string, body?:unknown, signal?:AbortSignal, retry?:boolean}} [options]
  */
 export async function api(path, options = {}) {
   const method = options.method || "GET";
@@ -105,12 +117,25 @@ export async function api(path, options = {}) {
     headers["content-type"] = "application/json";
     body = JSON.stringify(options.body);
   }
-  const response = await fetch(`${apiBase()}${path}`, {
-    method,
-    headers,
-    body,
-    signal: options.signal,
-  });
+  const canRetry = Boolean(options.retry) || (!options.signal && method === "GET");
+  let response;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      response = await fetch(`${apiBase()}${path}`, {
+        method,
+        headers,
+        body,
+        signal: options.signal,
+      });
+      break;
+    } catch (error) {
+      if (!canRetry || attempt >= TRANSIENT_RETRY_COUNT || !(error instanceof TypeError)) {
+        throw error;
+      }
+      console.info(`[sqlens] API 请求瞬时失败后重试：${path}`);
+      await sleep(TRANSIENT_RETRY_DELAYS[attempt]);
+    }
+  }
   if (response.status === 401) { rejectUnauthorized(); }
   if (!response.ok) { throw await toError(response); }
   if (response.status === 204) { return null; }

@@ -312,10 +312,13 @@ const RAIL_PANE_DEFAULT_SIZES = [34, 40, 26];
 
 /** 显示一条短提示。 */
 function toast(message, kind = "") {
+  // 通知区一次只保留最新消息，新消息出现时替换上一条，避免多条浮层遮挡内容。
+  dom.toasts.querySelectorAll(".toast:not(.sticky)").forEach(item => item.remove());
   const item = document.createElement("div");
-  item.className = `toast ${kind}`.trim();
+  item.className = "toast";
   item.textContent = message;
   dom.toasts.appendChild(item);
+  console.info(`[sqlens] ${message}`);
   setTimeout(() => item.remove(), 4200);
 }
 
@@ -328,7 +331,7 @@ function toast(message, kind = "") {
 function persistentNotice(message, kind = "") {
   dom.toasts.querySelectorAll(".toast.sticky").forEach(item => item.remove());
   const item = document.createElement("div");
-  item.className = `toast sticky ${kind}`.trim();
+  item.className = "toast sticky";
   item.textContent = message;
   dom.toasts.appendChild(item);
 }
@@ -1804,7 +1807,7 @@ async function connectConnection(id, options = {}) {
   if (!options.silent) { toast(`正在连接 ${conn.name}…`); }
   setStatus("run", "连接中");
   try {
-    await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST" });
+    await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST", retry: true });
     state.activeId = id;
     await loadConnections();
     await loadDatabaseContext();
