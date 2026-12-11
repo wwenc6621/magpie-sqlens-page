@@ -16,7 +16,8 @@
   --muted: #85858d;
   --faint: #b9b9c2;
   --accent: #4f46e5;
-  --accent-soft: #eeedfd;
+  /* 选中态底色随主题强调色推导，避免固定紫色与窗口主题冲突。 */
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--card));
   --accent-fg: #ffffff;
   --green: #189a58;
   --green-soft: #e4f6ec;
@@ -59,7 +60,7 @@
     --muted: #8b8b94;
     --faint: #56565f;
     --accent: #a5b4fc;
-    --accent-soft: #2b2c47;
+    --accent-soft: color-mix(in srgb, var(--accent) 24%, var(--card));
     --accent-fg: #14142a;
     --green: #6fd99b;
     --green-soft: #1e3a2b;
@@ -89,7 +90,7 @@
   --muted: #8b8b94;
   --faint: #56565f;
   --accent: #a5b4fc;
-  --accent-soft: #2b2c47;
+  --accent-soft: color-mix(in srgb, var(--accent) 24%, var(--card));
   --accent-fg: #14142a;
   --green: #6fd99b;
   --green-soft: #1e3a2b;
