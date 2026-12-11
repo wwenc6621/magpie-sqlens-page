@@ -80,6 +80,41 @@ const CONNECTION_ICON_TYPES = new Set([
 ]);
 
 /**
+ * 非关系型数据源的官方语法示例。
+ *
+ * Redis 使用 redis-cli 原生命令；Elasticsearch 使用 Kibana Console 的
+ * `METHOD /path` 与 JSON 请求体格式，均为对应产品官方语法，不自造 SQL。
+ */
+const NATIVE_SYNTAX_EXAMPLES = {
+  redis: {
+    label: "Redis 命令行",
+    note: "与 redis-cli 一致，每行一条命令。点击示例插入编辑器。",
+    examples: [
+      { title: "连通性", command: "PING" },
+      { title: "浏览字符串键", command: "SCAN 0 MATCH user:* COUNT 100" },
+      { title: "读取字符串", command: "GET user:1001" },
+      { title: "读取哈希", command: "HGETALL user:1001" },
+      { title: "读取列表", command: "LRANGE queue:tasks 0 -1" },
+      { title: "读取集合", command: "SMEMBERS user:1001:tags" },
+      { title: "读取有序集合", command: "ZRANGE leaderboard 0 9 WITHSCORES" },
+      { title: "查看流信息", command: "XINFO STREAM orders" },
+      { title: "查看键类型与 TTL", command: "TYPE user:1001\nTTL user:1001" },
+    ],
+  },
+  elasticsearch: {
+    label: "Elasticsearch Console",
+    note: "与 Kibana Dev Tools 一致，第一行为 METHOD /path，空行后为 JSON 请求体。",
+    examples: [
+      { title: "查看索引", command: "GET /_cat/indices?v" },
+      { title: "搜索文档", command: "GET /my-index/_search\n{\n  \"query\": {\n    \"match_all\": {}\n  },\n  \"size\": 10\n}" },
+      { title: "条件搜索", command: "POST /my-index/_search\n{\n  \"query\": {\n    \"bool\": {\n      \"must\": [\n        { \"match\": { \"name\": \"alice\" } }\n      ]\n    }\n  }\n}" },
+      { title: "查看 Mapping", command: "GET /my-index/_mapping" },
+      { title: "统计文档", command: "GET /my-index/_count" },
+    ],
+  },
+};
+
+/**
  * 归一化连接类型。
  *
  * 导入或手工填写时可能出现 postgres、sqlserver、es 等别名，
@@ -941,12 +976,86 @@ function updateContext() {
     ? `${conn.type}${state.currentDatabase ? ` · ${state.currentDatabase}` : ""}`
     : "未选择连接";
   dom.editorTarget.textContent = target;
-  dom.editorDialect.textContent = conn ? conn.type.toUpperCase() : "";
+  dom.editorDialect.innerHTML = conn ? editorSyntaxBadge(conn) : "";
   if (!conn?.connected) {
     setStatus(state.query.running ? "run" : "idle", state.query.running ? "执行中" : "未连接");
   } else if (!state.query.running) {
     setStatus("ok", `${conn.name} 已连接`);
   }
+}
+
+/**
+ * 生成编辑器右下角的语法类型图标。
+ *
+ * 复用连接品牌彩色图标；未连接或未知类型保持原有文本展示。
+ */
+function editorSyntaxBadge(conn) {
+  const type = normalizeConnectionIconType(conn?.type);
+  if (!CONNECTION_ICON_TYPES.has(type)) {
+    return conn ? esc(conn.type.toUpperCase()) : "";
+  }
+  const mediaBase = (typeof window !== "undefined" && window.__MEDIA_BASE__) || "assets/icons";
+  return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="查看官方语法样例" aria-label="查看官方语法样例">
+    <img src="${esc(`${mediaBase}/db-${type}.svg`)}" alt="" aria-hidden="true">
+  </button>`;
+}
+
+/**
+ * 展示数据源官方语法样例浮层。
+ *
+ * 点击示例插入当前编辑器；浮层不会覆盖样例内容，边界不足时向内收拢。
+ */
+function openSyntaxHelp(button) {
+  const type = normalizeConnectionIconType(button.dataset.type);
+  const guide = NATIVE_SYNTAX_EXAMPLES[type];
+  if (!guide) { return; }
+  closeSyntaxHelp();
+  console.info(`[sqlens] 打开${guide.label}语法样例`);
+  const element = document.createElement("div");
+  element.className = "syntax-help";
+  element.setAttribute("role", "dialog");
+  element.innerHTML = `
+    <div class="syntax-help-head">
+      <b>${esc(guide.label)}</b>
+      <button class="ibtn" type="button" data-syntax-close title="关闭">${icon("close")}</button>
+    </div>
+    <p class="syntax-help-note">${esc(guide.note)}</p>
+    <div class="syntax-help-list">
+      ${guide.examples.map((example, index) => `
+        <div class="syntax-example">
+          <div class="syntax-example-head">
+            <span>${esc(example.title)}</span>
+            <button class="btn ghost sm" type="button" data-syntax-insert="${index}">插入</button>
+          </div>
+          <pre class="syntax-code">${esc(example.command)}</pre>
+        </div>
+      `).join("")}
+    </div>`;
+  document.body.appendChild(element);
+
+  const rect = element.getBoundingClientRect();
+  const source = button.getBoundingClientRect();
+  const left = Math.min(source.left, window.innerWidth - rect.width - 8);
+  const bottom = Math.max(8, source.top - rect.height - 8);
+  element.style.left = `${Math.max(8, left)}px`;
+  element.style.top = `${bottom}px`;
+  element.dataset.badgeType = type;
+  element.querySelector("[data-syntax-close]")?.addEventListener("click", closeSyntaxHelp);
+  element.addEventListener("click", event => {
+    const insertButton = event.target.closest("[data-syntax-insert]");
+    if (!insertButton) { return; }
+    const example = guide.examples[Number(insertButton.dataset.syntaxInsert)];
+    if (example) { editor?.insert(example.command); }
+    closeSyntaxHelp();
+  });
+}
+
+/** 关闭语法样例浮层。 */
+function closeSyntaxHelp() {
+  if (document.querySelector(".syntax-help")) {
+    console.info("[sqlens] 关闭语法样例浮层");
+  }
+  document.querySelector(".syntax-help")?.remove();
 }
 
 /* ── 连接与 Schema 操作 ───────────────────────────────────── */
@@ -6182,6 +6291,22 @@ function wireRail() {
 
 /** 绑定编辑器与控制台事件。 */
 function wireWorkbench() {
+  dom.editorDialect?.addEventListener("click", event => {
+    const badge = event.target.closest("#syntaxBadge");
+    if (!badge) { return; }
+    event.stopPropagation();
+    const help = document.querySelector(".syntax-help");
+    if (help && help.dataset.badgeType === badge.dataset.type) {
+      closeSyntaxHelp();
+      return;
+    }
+    console.info(`[sqlens] 点击编辑器语法徽章：${badge.dataset.type}`);
+    openSyntaxHelp(badge);
+  });
+  document.addEventListener("click", event => {
+    if (event.target.closest(".syntax-help") || event.target.closest("#syntaxBadge")) { return; }
+    closeSyntaxHelp();
+  });
   // 编辑器页签：点击切换、关闭或新建；关闭按钮不触发页签切换。
   dom.editorTabs?.addEventListener("click", event => {
     const target = event.target.closest("[data-action]");
