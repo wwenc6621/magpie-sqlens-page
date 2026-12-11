@@ -63,6 +63,8 @@ interface GridPersistedState {
     hidden?: string[];
     autoApply?: boolean;
   };
+  /** User-dragged widths for individual result columns, keyed by column name. */
+  columnWidths?: Record<string, number>;
   /** User-dragged width of the Quick View sidebar, in px. */
   quickViewWidth?: number;
 }
@@ -366,6 +368,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   const [showColumnFilters, setShowColumnFilters] = useState(() => !!readPersistedGridState().showColumnFilters);
   const [columnOrder, setColumnOrder] = useState<string[]>(() => readPersistedGridState().columnLayout?.order || []);
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() => new Set(readPersistedGridState().columnLayout?.hidden || []));
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => ({ ...(readPersistedGridState().columnWidths || {}) }));
   const [autoApplyColumnLayout, setAutoApplyColumnLayout] = useState(() => !!readPersistedGridState().columnLayout?.autoApply);
   const [showColumnMenu, setShowColumnMenu] = useState(false);
   const [draftColumnFilters, setDraftColumnFilters] = useState<Record<number, ColumnFilterState>>({});
@@ -404,6 +407,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   const [quickViewRowIdx, setQuickViewRowIdx] = useState<number | null>(null);
   const [quickViewWidth, setQuickViewWidth] = useState<number | null>(() => readPersistedGridState().quickViewWidth ?? null);
   const [resizingQuickView, setResizingQuickView] = useState(false);
+  const [resizingColumn, setResizingColumn] = useState<string | null>(null);
   const quickViewSidebarRef = useRef<HTMLElement>(null);
   const [quickViewFilter, setQuickViewFilter] = useState('');
   const [columnLocator, setColumnLocator] = useState<{ rowVisIdx: number } | null>(null);
@@ -433,6 +437,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   // Tracks a press that started on the sort button. A text drag released over
   // the button must not be mistaken for a sort click.
   const sortPressRef = useRef<{ x: number; y: number } | null>(null);
+  const columnResizeRef = useRef<{ key: string; startX: number; startWidth: number } | null>(null);
 
   function addLog(level: GridLogEntry['level'], message: string, query?: string, executionTime?: number) {
     const entry: GridLogEntry = {
@@ -460,10 +465,11 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         columnLayout: autoApplyColumnLayout
           ? { order: columnOrder, hidden: Array.from(hiddenColumns), autoApply: true }
           : { autoApply: false },
+        columnWidths,
         quickViewWidth: quickViewWidth ?? undefined,
       });
     } catch {}
-  }, [showColumnFilters, columnOrder, hiddenColumns, autoApplyColumnLayout, quickViewWidth]);
+  }, [showColumnFilters, columnOrder, hiddenColumns, autoApplyColumnLayout, columnWidths, quickViewWidth]);
 
   useEffect(() => {
     filterTextRef.current = filterText;
@@ -669,6 +675,16 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       .filter((item): item is { key: string; idx: number; col: ColumnHeader; visible: boolean } => item !== null);
   }, [columnKeys, hiddenColumns, orderedColumnKeys, result]);
   const visibleColumnCount = visibleColumnIndices.length;
+  const columnWidthStyles = useMemo(() => {
+    const styles: Record<number, React.CSSProperties> = {};
+    columnKeys.forEach((key, index) => {
+      const width = columnWidths[key];
+      if (typeof width === 'number' && width > 0) {
+        styles[index] = { width, minWidth: width, maxWidth: width };
+      }
+    });
+    return styles;
+  }, [columnKeys, columnWidths]);
 
   const filteredSortedIndices = useMemo(() => {
     const hasDeleted = hasDeletedRef.current;
@@ -1830,6 +1846,46 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     window.addEventListener('mouseup', onUp);
   }, [quickViewWidth]);
 
+  /**
+   * Start resizing a result column from its header edge.
+   *
+   * The drag starts from the rendered header width so the first mouse move does
+   * not jump the column. Widths persist with the other grid preferences.
+   */
+  const startColumnResize = useCallback((e: React.MouseEvent, columnIndex: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const key = getColumnLayoutKey(result?.columns[columnIndex] || { name: String(columnIndex) } as ColumnHeader);
+    const header = (e.currentTarget as HTMLElement).closest('th');
+    const startWidth = header?.getBoundingClientRect().width || 120;
+    const startX = e.clientX;
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+
+    window.getSelection()?.removeAllRanges();
+    columnResizeRef.current = { key, startX, startWidth };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    setResizingColumn(key);
+
+    const onMove = (ev: MouseEvent) => {
+      const resize = columnResizeRef.current;
+      if (!resize || resize.key !== key) return;
+      const nextWidth = Math.min(Math.max(Math.round(resize.startWidth + ev.clientX - resize.startX), 60), 1200);
+      setColumnWidths(prev => ({ ...prev, [key]: nextWidth }));
+    };
+    const onUp = () => {
+      columnResizeRef.current = null;
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      setResizingColumn(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [result]);
+
   // ── Go to Column locator ──
   const openColumnLocator = useCallback((visIdx: number) => {
     setColumnLocator({ rowVisIdx: visIdx });
@@ -2374,10 +2430,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                   </th>
                   {visibleColumnIndices.map(i => {
                     const col = result.columns[i];
+                    const key = getColumnLayoutKey(col);
                     const colSort = sortStates.find(s => s.column === i);
                     const sortOrder = sortStates.findIndex(s => s.column === i) + 1;
                     return (
-                      <th key={i} className={`column-header-th ${colSort ? `sorted-${colSort.direction}` : ''}`}
+                      <th key={i} className={`column-header-th ${colSort ? `sorted-${colSort.direction}` : ''} ${resizingColumn === key ? 'column-resizing' : ''}`}
+                        style={columnWidthStyles[i]}
                         onMouseDown={(e) => {
                           // Keep the default action on the column name so it can
                           // be drag-selected and copied; elsewhere on the header
@@ -2433,6 +2491,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                           </button>
                         </div>
                         <span className="col-type">{formatColumnType(col)}</span>
+                        <span
+                          className="column-resize-handle"
+                          title={t('Drag to resize column')}
+                          onMouseDown={(e) => startColumnResize(e, i)}
+                          onClick={(e) => e.stopPropagation()}
+                        />
                       </th>
                     );
                   })}
@@ -2456,12 +2520,15 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                     </th>
                     {visibleColumnIndices.map(i => {
                       const col = result.columns[i];
+                      const key = getColumnLayoutKey(col);
                       const defaultFilter = { operator: getDefaultColumnFilterOperator(col), value: '' };
                       const filter = draftColumnFilters[i] || columnFilters[i] || defaultFilter;
                       const operatorMeta = COLUMN_FILTER_OPERATORS.find(op => op.value === filter.operator);
                       const applied = isColumnFilterActive(columnFilters[i]);
                       return (
-                        <th key={`filter-${i}`} className={`column-filter-cell ${applied ? 'active' : ''}`} onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+                        <th key={`filter-${i}`} className={`column-filter-cell ${applied ? 'active' : ''} ${resizingColumn === key ? 'column-resizing' : ''}`}
+                          style={columnWidthStyles[i]}
+                          onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
                           <div className="column-filter-control">
                             <span className="column-filter-operator-wrap">
                               <span className="column-filter-operator-icon" aria-hidden="true">{operatorMeta?.icon || '~'}</span>
@@ -2521,13 +2588,15 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                       </td>
                       {visibleColumnIndices.map(ci => {
                         const cell = item.row.data[ci];
+                        const key = getColumnLayoutKey(result.columns[ci]);
                         const isEditing = editingCell?.row === visIdx && editingCell?.col === ci;
                         const isChanged = item.row.changedCols.has(ci);
                         const isInSelection = isCellInRange(visIdx, ci);
                         const isFocused = selectedRow === visIdx && selectedCol === ci;
                         const cellClass = `cell${isFocused ? ' cell-selected' : ''}${isInSelection ? ' cell-selected-range' : ''}${cell === null ? ' cell-null' : ''}${isChanged ? ' cell-changed' : ''}${isEditing ? ' cell-editing' : ''} cell-type-${result.columns[ci]?.normalizedType || 'unknown'}`;
                         return (
-                          <td key={ci} className={cellClass}
+                          <td key={ci} className={`${cellClass} ${resizingColumn === key ? 'column-resizing' : ''}`}
+                            style={columnWidthStyles[ci]}
                             onMouseDown={(e) => { if (!e.shiftKey) { setSelectedCol(ci); } handleCellMouseDown(visIdx, ci, e); }}
                             onMouseEnter={() => handleCellMouseEnter(visIdx, ci)}
                             onClick={(e) => e.stopPropagation()}

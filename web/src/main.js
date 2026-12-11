@@ -847,22 +847,54 @@ function renderSavedQueriesSection() {
 /** 数据库选择器：连接可选多个库时出现，单库连接直接隐藏。 */
 function renderDatabasePicker(conn) {
   if (!conn?.connected || databaseNames(conn).length <= 1) { return ""; }
+  const names = databaseNames(conn);
+  const current = state.currentDatabase || conn.database || names[0];
   return `
     <div class="db-pick" title="切换当前数据库">
       ${icon("database")}
-      <select id="dbSelect" aria-label="数据库">
-        ${renderDatabaseOptions(conn)}
-      </select>
-      <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
+      <button class="db-pick-value" type="button" data-action="toggle-database-menu" aria-label="数据库" aria-haspopup="menu" aria-expanded="false">
+        <span class="db-pick-name">${esc(current)}</span>
+        <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
+      </button>
+      <div class="db-pick-menu" role="menu" aria-label="数据库列表" hidden></div>
     </div>`;
 }
 
-/** 数据库下拉选项。 */
-function renderDatabaseOptions(conn) {
+/** 打开数据库选择器，并用页面内菜单替代原生下拉弹层。 */
+function openDatabaseMenu(button) {
+  const picker = button.closest(".db-pick");
+  const menu = picker?.querySelector(".db-pick-menu");
+  const conn = activeConnection();
+  if (!picker || !menu || !conn) { return; }
+  if (!menu.hidden) {
+    menu.hidden = true;
+    picker.classList.remove("open");
+    button.setAttribute("aria-expanded", "false");
+    return;
+  }
+  closeDatabaseMenu();
   const names = databaseNames(conn);
-  if (!names.length) { return `<option value="">默认数据库</option>`; }
   const current = state.currentDatabase || conn.database || names[0];
-  return names.map(name => `<option value="${esc(name)}" ${name === current ? "selected" : ""}>${esc(name)}</option>`).join("");
+  menu.innerHTML = names.map(name => `
+    <button class="db-pick-menu-item ${name === current ? "on" : ""}" type="button" role="menuitem" data-action="choose-database" data-database="${esc(name)}">
+      <span class="db-pick-menu-check" aria-hidden="true">${name === current ? "✓" : ""}</span>
+      <span class="db-pick-menu-name">${esc(name)}</span>
+    </button>`).join("");
+  menu.hidden = false;
+  picker.classList.add("open");
+  button.setAttribute("aria-expanded", "true");
+  console.log(`[sqlens] 打开数据库选择器 ${names.length} 项`);
+}
+
+/** 关闭当前数据库选择器菜单。 */
+function closeDatabaseMenu() {
+  document.querySelectorAll(".db-pick-menu:not([hidden])").forEach(menu => {
+    menu.hidden = true;
+    const picker = menu.closest(".db-pick");
+    picker?.classList.remove("open");
+    const button = picker?.querySelector(".db-pick-value");
+    button?.setAttribute("aria-expanded", "false");
+  });
 }
 
 /** Schema 与表树。 */
@@ -2596,10 +2628,10 @@ function contextMenuEntries(target) {
       kind: "editor-tab",
       context: { tabId },
       entries: [
-        menuEntry("close-other-editor-tabs", "关闭其他标签", {
+        menuEntry("close-other-editor-tabs", "关闭其他", {
           disabled: state.editorTabs.length <= 1,
         }),
-        menuEntry("close-all-editor-tabs", "关闭所有标签"),
+        menuEntry("close-all-editor-tabs", "关闭全部"),
       ],
     };
   }
@@ -6530,6 +6562,12 @@ function wireRail() {
     if (action !== "select-table") { state.lastTableClick = null; }
     // 连接行同理，点击其他目标时清空上一次连接单击的时间戳。
     if (action !== "connection") { state.lastConnClick = null; }
+    if (action === "toggle-database-menu") { openDatabaseMenu(target); return; }
+    if (action === "choose-database") {
+      closeDatabaseMenu();
+      void switchDatabase(target.dataset.database);
+      return;
+    }
     if (action === "toggle-section") {
       const section = target.dataset.section;
       if (state.sectionCollapsed.has(section)) { state.sectionCollapsed.delete(section); }
@@ -6626,10 +6664,6 @@ function wireRail() {
     if (action === "preview-table") { void previewTable(target.dataset.schema, target.dataset.table); return; }
   });
 
-  dom.railStack.addEventListener("change", event => {
-    if (event.target.id === "dbSelect") { void switchDatabase(event.target.value); }
-  });
-
   dom.railStack.addEventListener("keydown", event => {
     if (event.key !== "Enter" && event.key !== " ") { return; }
     const target = event.target.closest("[data-action]");
@@ -6645,6 +6679,12 @@ function wireRail() {
 
   // 左栏右键菜单：连接、分组、收藏、Schema、表与字段统一在此拦截。
   dom.railStack.addEventListener("contextmenu", openContextMenu);
+
+  // 点击数据库菜单以外区域时收起菜单，避免下拉层遮挡结构树。
+  document.addEventListener("click", event => {
+    if (event.target.closest(".db-pick")) { return; }
+    closeDatabaseMenu();
+  });
 
   dom.railFilter.addEventListener("input", debounce(() => {
     state.filter = dom.railFilter.value.trim().toLowerCase();

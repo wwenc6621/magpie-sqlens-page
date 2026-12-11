@@ -7,6 +7,21 @@ function mainSource() {
   return readFileSync(new URL("../web/src/main.js", import.meta.url), "utf8");
 }
 
+/** 读取结果网格源码，验证列宽拖拽入口。 */
+function dataGridSource() {
+  return readFileSync(new URL("../webview-ui/src/panels/DataGrid/DataGrid.tsx", import.meta.url), "utf8");
+}
+
+/** 查询结果列宽支持鼠标拖动并持久化。 */
+test("查询结果列宽支持鼠标拖动", () => {
+  const source = dataGridSource();
+  assert.match(source, /columnWidths\?: Record<string, number>/);
+  assert.match(source, /const startColumnResize/);
+  assert.match(source, /className="column-resize-handle"/);
+  assert.match(source, /columnWidthStyles\[i\]/);
+  assert.match(source, /columnWidthStyles\[ci\]/);
+});
+
 /** Redis 示例必须保持 redis-cli 原生命令语法。 */
 test("Redis 语法样例使用原生命令", () => {
   const source = mainSource();
@@ -116,8 +131,8 @@ test("Redis 编辑保存走原生网格回读", () => {
 test("编辑器页签右键提供批量关闭菜单", () => {
   const source = mainSource();
   assert.match(source, /target\.closest\("\.editor-tab"\)/);
-  assert.match(source, /menuEntry\("close-other-editor-tabs", "关闭其他标签"/);
-  assert.match(source, /menuEntry\("close-all-editor-tabs", "关闭所有标签"\)/);
+  assert.match(source, /menuEntry\("close-other-editor-tabs", "关闭其他"/);
+  assert.match(source, /menuEntry\("close-all-editor-tabs", "关闭全部"\)/);
   assert.match(source, /dom\.editorTabs\?\.addEventListener\("contextmenu", openContextMenu\)/);
   assert.match(source, /function closeOtherEditorTabs/);
   assert.match(source, /function closeAllEditorTabs/);

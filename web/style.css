@@ -567,11 +567,13 @@ svg { display: block; }
   margin: 2px 2px 6px;
   height: 28px;
   padding: 0 6px 0 7px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   border-radius: var(--r-s);
   background: var(--surface);
-  color: var(--muted);
+  color: var(--fg-2);
+  font-family: var(--font);
   font-size: var(--fs-s);
+  font-weight: 600;
   /* 数据库切换条在 Schema 分区内滚动时吸顶，滚动中随时可切换库。 */
   position: sticky;
   top: 0;
@@ -584,24 +586,29 @@ svg { display: block; }
   background: color-mix(in srgb, var(--accent) 6%, var(--surface));
   color: var(--fg-2);
 }
-.db-pick:focus-within {
+.db-pick.open {
   border-color: var(--accent);
   color: var(--fg);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .db-pick svg { width: 13px; height: 13px; flex: none; }
-.db-pick select {
+.db-pick-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   flex: 1;
   min-width: 0;
   height: 26px;
   border: 0;
   background: none;
   color: var(--fg-2);
+  font-family: var(--font);
   font-size: var(--fs-s);
-  font-weight: 500;
-  appearance: none;
+  font-weight: 600;
   cursor: pointer;
 }
+.db-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-pick-chevron {
   display: inline-flex;
   flex: none;
@@ -610,7 +617,40 @@ svg { display: block; }
 }
 .db-pick-chevron svg { width: 12px; height: 12px; }
 .db-pick:hover .db-pick-chevron,
-.db-pick:focus-within .db-pick-chevron { color: var(--accent); }
+.db-pick.open .db-pick-chevron { color: var(--accent); }
+.db-pick-menu {
+  position: absolute;
+  left: -1px;
+  top: calc(100% + 3px);
+  z-index: 20;
+  min-width: calc(100% + 2px);
+  max-height: 260px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--card);
+  box-shadow: var(--shadow-soft), 0 6px 20px rgba(20, 22, 30, .12);
+}
+.db-pick-menu[hidden] { display: none; }
+.db-pick-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--fg-2);
+  font-family: var(--font);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  text-align: left;
+}
+.db-pick-menu-item:hover { background: var(--surface); color: var(--fg); }
+.db-pick-menu-item.on { background: var(--accent-soft); color: var(--fg); }
+.db-pick-menu-check { width: 11px; flex: none; color: var(--accent); }
+.db-pick-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-row {
   display: flex;
   align-items: center;
@@ -1985,6 +2025,28 @@ table.grid {
   background: var(--line-2);
 }
 
+/* 连接栏三处文字统一字号，避免标题、分组与组内连接层级跳动。 */
+.sec-toggle,
+.conn-group-head,
+.conn-sec .conn-row .row-name {
+  font-size: var(--fs-s);
+}
+
+.sec-count,
+.conn-group-count {
+  font-size: var(--fs-xs);
+  line-height: 16px;
+}
+
+.conn-group-head[aria-expanded="true"] {
+  color: var(--fg-2);
+}
+
+.conn-group-head[aria-expanded="true"] .conn-group-count {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
 /* ── 结果视图布局与交互 ───────────────────────────────────── */
 
 .result-toolbar {
@@ -2443,7 +2505,9 @@ table.grid {
 .tree-menu {
   position: fixed;
   z-index: 90;
-  min-width: 168px;
+  width: max-content;
+  min-width: 112px;
+  max-width: min(240px, calc(100vw - 16px));
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 8px;

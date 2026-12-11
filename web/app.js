@@ -361,6 +361,8 @@
       "\u5220\u9664\u8868": "Drop table",
       "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E": "Close Other Tabs",
       "\u5173\u95ED\u6240\u6709\u6807\u7B7E": "Close All Tabs",
+      "\u5173\u95ED\u5176\u4ED6": "Close Others",
+      "\u5173\u95ED\u5168\u90E8": "Close All",
       "\u5173\u95ED\u9875\u7B7E": "Close Tab",
       "\u5173\u95ED\u5176\u4ED6\u9875\u7B7E": "Close Other Tabs",
       "\u5173\u95ED\u6240\u6709\u9875\u7B7E": "Close All Tabs",
@@ -33668,22 +33670,52 @@ ${text2}</tr>
     if (!conn?.connected || databaseNames(conn).length <= 1) {
       return "";
     }
+    const names = databaseNames(conn);
+    const current = state.currentDatabase || conn.database || names[0];
     return `
     <div class="db-pick" title="\u5207\u6362\u5F53\u524D\u6570\u636E\u5E93">
       ${icon("database")}
-      <select id="dbSelect" aria-label="\u6570\u636E\u5E93">
-        ${renderDatabaseOptions(conn)}
-      </select>
-      <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
+      <button class="db-pick-value" type="button" data-action="toggle-database-menu" aria-label="\u6570\u636E\u5E93" aria-haspopup="menu" aria-expanded="false">
+        <span class="db-pick-name">${esc(current)}</span>
+        <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
+      </button>
+      <div class="db-pick-menu" role="menu" aria-label="\u6570\u636E\u5E93\u5217\u8868" hidden></div>
     </div>`;
   }
-  function renderDatabaseOptions(conn) {
-    const names = databaseNames(conn);
-    if (!names.length) {
-      return `<option value="">\u9ED8\u8BA4\u6570\u636E\u5E93</option>`;
+  function openDatabaseMenu(button) {
+    const picker = button.closest(".db-pick");
+    const menu = picker?.querySelector(".db-pick-menu");
+    const conn = activeConnection();
+    if (!picker || !menu || !conn) {
+      return;
     }
+    if (!menu.hidden) {
+      menu.hidden = true;
+      picker.classList.remove("open");
+      button.setAttribute("aria-expanded", "false");
+      return;
+    }
+    closeDatabaseMenu();
+    const names = databaseNames(conn);
     const current = state.currentDatabase || conn.database || names[0];
-    return names.map((name2) => `<option value="${esc(name2)}" ${name2 === current ? "selected" : ""}>${esc(name2)}</option>`).join("");
+    menu.innerHTML = names.map((name2) => `
+    <button class="db-pick-menu-item ${name2 === current ? "on" : ""}" type="button" role="menuitem" data-action="choose-database" data-database="${esc(name2)}">
+      <span class="db-pick-menu-check" aria-hidden="true">${name2 === current ? "\u2713" : ""}</span>
+      <span class="db-pick-menu-name">${esc(name2)}</span>
+    </button>`).join("");
+    menu.hidden = false;
+    picker.classList.add("open");
+    button.setAttribute("aria-expanded", "true");
+    console.log(`[sqlens] \u6253\u5F00\u6570\u636E\u5E93\u9009\u62E9\u5668 ${names.length} \u9879`);
+  }
+  function closeDatabaseMenu() {
+    document.querySelectorAll(".db-pick-menu:not([hidden])").forEach((menu) => {
+      menu.hidden = true;
+      const picker = menu.closest(".db-pick");
+      picker?.classList.remove("open");
+      const button = picker?.querySelector(".db-pick-value");
+      button?.setAttribute("aria-expanded", "false");
+    });
   }
   function renderSchemaSection(conn) {
     if (!conn) {
@@ -35342,10 +35374,10 @@ ${text2}</tr>
         kind: "editor-tab",
         context: { tabId },
         entries: [
-          menuEntry("close-other-editor-tabs", "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E", {
+          menuEntry("close-other-editor-tabs", "\u5173\u95ED\u5176\u4ED6", {
             disabled: state.editorTabs.length <= 1
           }),
-          menuEntry("close-all-editor-tabs", "\u5173\u95ED\u6240\u6709\u6807\u7B7E")
+          menuEntry("close-all-editor-tabs", "\u5173\u95ED\u5168\u90E8")
         ]
       };
     }
@@ -39018,6 +39050,15 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       if (action !== "connection") {
         state.lastConnClick = null;
       }
+      if (action === "toggle-database-menu") {
+        openDatabaseMenu(target);
+        return;
+      }
+      if (action === "choose-database") {
+        closeDatabaseMenu();
+        void switchDatabase(target.dataset.database);
+        return;
+      }
       if (action === "toggle-section") {
         const section = target.dataset.section;
         if (state.sectionCollapsed.has(section)) {
@@ -39190,11 +39231,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
     });
-    dom.railStack.addEventListener("change", (event) => {
-      if (event.target.id === "dbSelect") {
-        void switchDatabase(event.target.value);
-      }
-    });
     dom.railStack.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") {
         return;
@@ -39211,6 +39247,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       target.click();
     });
     dom.railStack.addEventListener("contextmenu", openContextMenu);
+    document.addEventListener("click", (event) => {
+      if (event.target.closest(".db-pick")) {
+        return;
+      }
+      closeDatabaseMenu();
+    });
     dom.railFilter.addEventListener("input", debounce(() => {
       state.filter = dom.railFilter.value.trim().toLowerCase();
       renderRail();
