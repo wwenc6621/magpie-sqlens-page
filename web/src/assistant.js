@@ -797,7 +797,11 @@ export async function initAssistant(hooks) {
       rename.dataset.id = item.id;
       rename.dataset.title = item.title || "新会话";
       rename.title = "重命名";
-      rename.textContent = "改";
+      rename.setAttribute("aria-label", "重命名会话");
+      rename.innerHTML = `
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 16h3.2L16 7.2 12.8 4 4 12.8V16Z"/><path d="M11.3 5.5l3.2 3.2"/>
+        </svg>`;
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "ibtn sm danger";
@@ -805,7 +809,11 @@ export async function initAssistant(hooks) {
       remove.dataset.id = item.id;
       remove.dataset.title = item.title || "新会话";
       remove.title = "删除";
-      remove.textContent = "删";
+      remove.setAttribute("aria-label", "删除会话");
+      remove.innerHTML = `
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h12"/><path d="M8 6V4.5h4V6"/><path d="M5.5 6l.7 9h7.6l.7-9"/><path d="M8.5 9v3.5M11.5 9v3.5"/>
+        </svg>`;
       actions.appendChild(rename);
       actions.appendChild(remove);
       node.appendChild(actions);
