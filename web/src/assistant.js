@@ -197,6 +197,16 @@ export async function initAssistant(hooks) {
     };
   }
 
+  /** 判断当前页面是否已连接数据库。 */
+  function isDatabaseConnected() {
+    try {
+      return Boolean(hooks.getContext?.()?.connected);
+    } catch (error) {
+      console.warn("[sqlens] 读取连接状态失败", error);
+      return false;
+    }
+  }
+
   /** 显示对话栏提示条。 */
   function showNotice(text) {
     if (!text) {
@@ -300,10 +310,13 @@ export async function initAssistant(hooks) {
 
   /** 更新发送按钮与输入框状态。 */
   function updateComposer() {
+    const connected = isDatabaseConnected();
+    // 未连接数据库时禁用发送；生成中按钮切换为「停止」并保持可点击。
+    const canSend = state.enabled && connected;
     // 发送与停止共用同一按钮：生成中保持可点击，文案切换为「停止」。
-    els.send.disabled = !state.enabled;
+    els.send.disabled = state.sending ? !state.enabled : !canSend;
     els.send.textContent = state.sending ? "停止" : "发送";
-    els.send.title = state.sending ? "停止生成" : "发送";
+    els.send.title = state.sending ? "停止生成" : (connected ? "发送" : "请先连接数据库");
     els.send.classList.toggle("stop", state.sending);
     els.input.disabled = !state.enabled;
     els.model.disabled = !state.enabled || !state.models.length;
@@ -547,6 +560,12 @@ export async function initAssistant(hooks) {
   async function sendMessage(messageText) {
     const content = String(messageText ?? els.input.value).trim();
     if (!content || state.sending || !state.enabled) { return; }
+    // 未连接数据库时不生成查询，按钮已置为禁用态，Enter 发送同样拦截。
+    if (!isDatabaseConnected()) {
+      showNotice("请先连接数据库后再发送");
+      updateComposer();
+      return;
+    }
     // 发送前确保模型列表为最新，避免 Agent 页面刚调整后提交已失效的模型。
     if (Date.now() - configFetchedAt > CONFIG_STALE_MS) {
       await refreshConfig();
@@ -977,6 +996,8 @@ export async function initAssistant(hooks) {
       }
     });
     window.addEventListener("resize", () => { applyLayout(); });
+    // 连接建立或断开时立即同步发送按钮，避免等待下一次交互才更新。
+    window.addEventListener("sqlens:connection-changed", () => { updateComposer(); });
   }
 
   // 初始化时先应用本地布局，避免页面出现明显的宽度跳变。

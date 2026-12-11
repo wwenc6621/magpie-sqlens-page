@@ -30990,6 +30990,14 @@ ${text2}</tr>
         ...context.selection ? { selection: String(context.selection) } : {}
       };
     }
+    function isDatabaseConnected() {
+      try {
+        return Boolean(hooks.getContext?.()?.connected);
+      } catch (error) {
+        console.warn("[sqlens] \u8BFB\u53D6\u8FDE\u63A5\u72B6\u6001\u5931\u8D25", error);
+        return false;
+      }
+    }
     function showNotice(text2) {
       if (!text2) {
         els.notice.hidden = true;
@@ -31068,9 +31076,11 @@ ${text2}</tr>
       return els.model.value || state2.models[0]?.id || "";
     }
     function updateComposer() {
-      els.send.disabled = !state2.enabled;
+      const connected = isDatabaseConnected();
+      const canSend = state2.enabled && connected;
+      els.send.disabled = state2.sending ? !state2.enabled : !canSend;
       els.send.textContent = state2.sending ? "\u505C\u6B62" : "\u53D1\u9001";
-      els.send.title = state2.sending ? "\u505C\u6B62\u751F\u6210" : "\u53D1\u9001";
+      els.send.title = state2.sending ? "\u505C\u6B62\u751F\u6210" : connected ? "\u53D1\u9001" : "\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93";
       els.send.classList.toggle("stop", state2.sending);
       els.input.disabled = !state2.enabled;
       els.model.disabled = !state2.enabled || !state2.models.length;
@@ -31296,6 +31306,11 @@ ${text2}</tr>
     async function sendMessage(messageText) {
       const content2 = String(messageText ?? els.input.value).trim();
       if (!content2 || state2.sending || !state2.enabled) {
+        return;
+      }
+      if (!isDatabaseConnected()) {
+        showNotice("\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93\u540E\u518D\u53D1\u9001");
+        updateComposer();
         return;
       }
       if (Date.now() - configFetchedAt > CONFIG_STALE_MS) {
@@ -31732,6 +31747,9 @@ ${text2}</tr>
       });
       window.addEventListener("resize", () => {
         applyLayout();
+      });
+      window.addEventListener("sqlens:connection-changed", () => {
+        updateComposer();
       });
     }
     applyLayout();
@@ -33411,7 +33429,8 @@ ${text2}</tr>
       ...conn ? {
         connectionId: conn.id,
         name: conn.name,
-        type: conn.type
+        type: conn.type,
+        connected: Boolean(conn.connected)
       } : {},
       ...database ? { database } : {},
       ...schema ? { schema } : {},

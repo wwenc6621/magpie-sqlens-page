@@ -440,6 +440,7 @@ function assistantContext() {
       connectionId: conn.id,
       name: conn.name,
       type: conn.type,
+      connected: Boolean(conn.connected),
     } : {}),
     ...(database ? { database } : {}),
     ...(schema ? { schema } : {}),
