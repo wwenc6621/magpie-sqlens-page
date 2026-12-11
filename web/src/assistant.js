@@ -174,6 +174,8 @@ export async function initAssistant(hooks) {
     if (persist) { writeStorage(COLLAPSED_KEY, state.collapsed ? "1" : "0"); }
     applyLayout();
     if (!state.collapsed) {
+      // 展开后重新测量工具标签行数，避免隐藏期间测量结果全部为 0。
+      renderMessages();
       els.input.focus();
     }
   }
@@ -364,9 +366,17 @@ export async function initAssistant(hooks) {
     }
   }
 
-  /** 渲染工具调用状态。 */
-  function toolsNode(tools) {
+  /**
+   * 渲染工具调用状态。
+   *
+   * 标签超过两行时默认折叠，按钮可展开查看全部；展开状态记录在
+   * 消息对象上，流式重绘后保持不丢失。
+   */
+  function toolsNode(tools, message) {
     if (!tools.length) { return null; }
+    const wrap = document.createElement("div");
+    wrap.className = "assistant-tools-wrap";
+    wrap.dataset.expanded = message?.toolsExpanded ? "1" : "0";
     const strip = document.createElement("div");
     strip.className = "assistant-tools";
     for (const tool of tools) {
@@ -382,7 +392,53 @@ export async function initAssistant(hooks) {
       if (detail) { chip.title = detail; }
       strip.appendChild(chip);
     }
-    return strip;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "assistant-tools-toggle";
+    toggle.hidden = true;
+    toggle.addEventListener("click", () => {
+      const expanded = wrap.dataset.expanded !== "1";
+      wrap.dataset.expanded = expanded ? "1" : "0";
+      if (message) { message.toolsExpanded = expanded; }
+      wrap.classList.toggle("expanded", expanded);
+      wrap.classList.toggle("collapsed", !expanded && wrap.dataset.overflow === "1");
+      toggle.textContent = expanded ? "收起" : `展开全部（${tools.length}）`;
+      console.info("[sqlens] AI 工具标签", expanded ? "展开" : "折叠", tools.length);
+    });
+    wrap.appendChild(strip);
+    wrap.appendChild(toggle);
+    return wrap;
+  }
+
+  /**
+   * 按实际换行情况更新工具标签折叠状态。
+   *
+   * 标签占满两行以内时完全展示；超过两行时按第三行起点计算折叠
+   * 高度，确保只露出两行并显示展开按钮。
+   */
+  function refreshToolsCollapse(root) {
+    for (const wrap of root.querySelectorAll(".assistant-tools-wrap")) {
+      const strip = wrap.querySelector(".assistant-tools");
+      const toggle = wrap.querySelector(".assistant-tools-toggle");
+      if (!strip || !toggle) { continue; }
+      const tops = [...new Set(Array.from(strip.children, chip => chip.offsetTop))]
+        .sort((a, b) => a - b);
+      const overflow = tops.length > 2;
+      wrap.dataset.overflow = overflow ? "1" : "0";
+      toggle.hidden = !overflow;
+      if (!overflow) {
+        wrap.classList.remove("collapsed", "expanded");
+        wrap.style.removeProperty("--tools-collapsed-height");
+        continue;
+      }
+      // 折叠高度取第三行起点减去行间距，保证恰好展示两行。
+      const gap = 4;
+      wrap.style.setProperty("--tools-collapsed-height", `${Math.max(0, tops[2] - tops[0] - gap)}px`);
+      const expanded = wrap.dataset.expanded === "1";
+      wrap.classList.toggle("expanded", expanded);
+      wrap.classList.toggle("collapsed", !expanded);
+      toggle.textContent = expanded ? "收起" : `展开全部（${strip.children.length}）`;
+    }
   }
 
   /** 构造一条消息节点。 */
@@ -400,8 +456,8 @@ export async function initAssistant(hooks) {
       bubble.textContent = message.content || "";
     } else {
       const tools = normalizeTools(message.tools);
-      const strip = toolsNode(tools);
-      if (strip) { bubble.appendChild(strip); }
+      const toolsWrap = toolsNode(tools, message);
+      if (toolsWrap) { bubble.appendChild(toolsWrap); }
       const body = document.createElement("div");
       body.className = "assistant-markdown";
       if (message.content) {
@@ -458,6 +514,8 @@ export async function initAssistant(hooks) {
     for (const message of state.messages) {
       els.messages.appendChild(messageNode(message));
     }
+    // 节点挂载后才能测量实际换行，超过两行的工具标签在此折叠。
+    refreshToolsCollapse(els.messages);
     if (atBottom || state.sending) {
       els.messages.scrollTop = els.messages.scrollHeight;
     }
@@ -980,6 +1038,8 @@ export async function initAssistant(hooks) {
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         writeStorage(WIDTH_KEY, state.width);
+        // 宽度变化会改变标签换行，拖动结束后重新测量折叠状态。
+        refreshToolsCollapse(els.messages);
       };
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
@@ -987,6 +1047,7 @@ export async function initAssistant(hooks) {
     els.resizer.addEventListener("dblclick", () => {
       state.width = DEFAULT_WIDTH;
       applyLayout();
+      refreshToolsCollapse(els.messages);
       writeStorage(WIDTH_KEY, state.width);
     });
 
@@ -995,7 +1056,10 @@ export async function initAssistant(hooks) {
         toggleHistory(false);
       }
     });
-    window.addEventListener("resize", () => { applyLayout(); });
+    window.addEventListener("resize", () => {
+      applyLayout();
+      refreshToolsCollapse(els.messages);
+    });
     // 连接建立或断开时立即同步发送按钮，避免等待下一次交互才更新。
     window.addEventListener("sqlens:connection-changed", () => { updateComposer(); });
   }

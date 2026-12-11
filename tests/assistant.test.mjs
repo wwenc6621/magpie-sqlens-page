@@ -336,8 +336,8 @@ test("对话在工具调用后继续流式输出", async () => {
   }
 });
 
-/** 工具轮次达到 3 次后应停止继续执行。 */
-test("工具调用不超过三轮", async () => {
+/** 工具轮次达到 100 次后应停止继续执行。 */
+test("工具调用不超过一百轮", async () => {
   const dir = tempDir();
   const originalFetch = globalThis.fetch;
   let fetchCount = 0;
@@ -355,8 +355,8 @@ test("工具调用不超过三轮", async () => {
       message: "反复查询",
     }, new EventEmitter(), res);
 
-    assert.equal(fetchCount, 4);
-    assert.equal(activity.length, 3);
+    assert.equal(fetchCount, 101);
+    assert.equal(activity.length, 100);
     assert.equal(events.some(item => item.type === "notice"), true);
     assert.equal(events.at(-1).type, "done");
   } finally {

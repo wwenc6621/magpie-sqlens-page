@@ -12199,7 +12199,7 @@ function recordToolActivity(input) {
 }
 
 // daemon/src/services/assistant.ts
-var MAX_TOOL_ROUNDS = 3;
+var MAX_TOOL_ROUNDS = 100;
 var TOOL_RESULT_ROWS = 20;
 var TOOL_RESULT_CHARS = 12e3;
 var CONTEXT_CHARS = 4e3;

@@ -1012,11 +1012,29 @@ body.col-drag { cursor: col-resize; user-select: none; }
   white-space: pre;
 }
 
+.assistant-tools-wrap {
+  margin-bottom: 7px;
+}
 .assistant-tools {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-bottom: 7px;
+}
+.assistant-tools-wrap.collapsed .assistant-tools {
+  max-height: var(--tools-collapsed-height, 38px);
+  overflow: hidden;
+}
+.assistant-tools-toggle {
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 10px/1.6 var(--font);
+  cursor: pointer;
+}
+.assistant-tools-toggle:hover {
+  text-decoration: underline;
 }
 .assistant-tool {
   display: inline-flex;

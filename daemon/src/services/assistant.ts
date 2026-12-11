@@ -13,7 +13,7 @@ import type {
 import { recordToolActivity, summarizeToolArgs } from './toolActivity';
 
 /** 单次对话允许执行工具的最大轮次。 */
-export const MAX_TOOL_ROUNDS = 3;
+export const MAX_TOOL_ROUNDS = 100;
 
 /** 回填给模型的单次工具结果行数上限。 */
 const TOOL_RESULT_ROWS = 20;

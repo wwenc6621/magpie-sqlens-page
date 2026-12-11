@@ -30970,6 +30970,7 @@ ${text2}</tr>
       }
       applyLayout();
       if (!state2.collapsed) {
+        renderMessages();
         els.input.focus();
       }
     }
@@ -31120,10 +31121,13 @@ ${text2}</tr>
         }
       }
     }
-    function toolsNode(tools) {
+    function toolsNode(tools, message) {
       if (!tools.length) {
         return null;
       }
+      const wrap = document.createElement("div");
+      wrap.className = "assistant-tools-wrap";
+      wrap.dataset.expanded = message?.toolsExpanded ? "1" : "0";
       const strip = document.createElement("div");
       strip.className = "assistant-tools";
       for (const tool of tools) {
@@ -31141,7 +31145,48 @@ ${text2}</tr>
         }
         strip.appendChild(chip);
       }
-      return strip;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "assistant-tools-toggle";
+      toggle.hidden = true;
+      toggle.addEventListener("click", () => {
+        const expanded = wrap.dataset.expanded !== "1";
+        wrap.dataset.expanded = expanded ? "1" : "0";
+        if (message) {
+          message.toolsExpanded = expanded;
+        }
+        wrap.classList.toggle("expanded", expanded);
+        wrap.classList.toggle("collapsed", !expanded && wrap.dataset.overflow === "1");
+        toggle.textContent = expanded ? "\u6536\u8D77" : `\u5C55\u5F00\u5168\u90E8\uFF08${tools.length}\uFF09`;
+        console.info("[sqlens] AI \u5DE5\u5177\u6807\u7B7E", expanded ? "\u5C55\u5F00" : "\u6298\u53E0", tools.length);
+      });
+      wrap.appendChild(strip);
+      wrap.appendChild(toggle);
+      return wrap;
+    }
+    function refreshToolsCollapse(root) {
+      for (const wrap of root.querySelectorAll(".assistant-tools-wrap")) {
+        const strip = wrap.querySelector(".assistant-tools");
+        const toggle = wrap.querySelector(".assistant-tools-toggle");
+        if (!strip || !toggle) {
+          continue;
+        }
+        const tops = [...new Set(Array.from(strip.children, (chip) => chip.offsetTop))].sort((a, b) => a - b);
+        const overflow = tops.length > 2;
+        wrap.dataset.overflow = overflow ? "1" : "0";
+        toggle.hidden = !overflow;
+        if (!overflow) {
+          wrap.classList.remove("collapsed", "expanded");
+          wrap.style.removeProperty("--tools-collapsed-height");
+          continue;
+        }
+        const gap = 4;
+        wrap.style.setProperty("--tools-collapsed-height", `${Math.max(0, tops[2] - tops[0] - gap)}px`);
+        const expanded = wrap.dataset.expanded === "1";
+        wrap.classList.toggle("expanded", expanded);
+        wrap.classList.toggle("collapsed", !expanded);
+        toggle.textContent = expanded ? "\u6536\u8D77" : `\u5C55\u5F00\u5168\u90E8\uFF08${strip.children.length}\uFF09`;
+      }
     }
     function messageNode(message) {
       const node = document.createElement("div");
@@ -31156,9 +31201,9 @@ ${text2}</tr>
         bubble.textContent = message.content || "";
       } else {
         const tools = normalizeTools(message.tools);
-        const strip = toolsNode(tools);
-        if (strip) {
-          bubble.appendChild(strip);
+        const toolsWrap = toolsNode(tools, message);
+        if (toolsWrap) {
+          bubble.appendChild(toolsWrap);
         }
         const body = document.createElement("div");
         body.className = "assistant-markdown";
@@ -31214,6 +31259,7 @@ ${text2}</tr>
       for (const message of state2.messages) {
         els.messages.appendChild(messageNode(message));
       }
+      refreshToolsCollapse(els.messages);
       if (atBottom || state2.sending) {
         els.messages.scrollTop = els.messages.scrollHeight;
       }
@@ -31731,6 +31777,7 @@ ${text2}</tr>
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
           writeStorage(WIDTH_KEY, state2.width);
+          refreshToolsCollapse(els.messages);
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
@@ -31738,6 +31785,7 @@ ${text2}</tr>
       els.resizer.addEventListener("dblclick", () => {
         state2.width = DEFAULT_WIDTH;
         applyLayout();
+        refreshToolsCollapse(els.messages);
         writeStorage(WIDTH_KEY, state2.width);
       });
       document.addEventListener("keydown", (event) => {
@@ -31747,6 +31795,7 @@ ${text2}</tr>
       });
       window.addEventListener("resize", () => {
         applyLayout();
+        refreshToolsCollapse(els.messages);
       });
       window.addEventListener("sqlens:connection-changed", () => {
         updateComposer();
