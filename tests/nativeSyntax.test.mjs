@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+
+/** 读取页面源码，验证官方语法样例常量与 UI 入口。 */
+function mainSource() {
+  return readFileSync(new URL("../web/src/main.js", import.meta.url), "utf8");
+}
+
+/** Redis 示例必须保持 redis-cli 原生命令语法。 */
+test("Redis 语法样例使用原生命令", () => {
+  const source = mainSource();
+  assert.match(source, /NATIVE_SYNTAX_EXAMPLES/);
+  for (const command of ["PING", "SCAN 0 MATCH", "HGETALL", "LRANGE", "SMEMBERS", "ZRANGE", "XINFO STREAM"]) {
+    assert.ok(source.includes(command), `缺少 Redis 命令：${command}`);
+  }
+});
+
+/** Elasticsearch 示例必须保持 Kibana Console 的 METHOD /path 与 JSON 格式。 */
+test("Elasticsearch 语法样例使用 Console 请求格式", () => {
+  const source = mainSource();
+  for (const request of ["GET /_cat/indices?v", "GET /my-index/_search", "POST /my-index/_search", "GET /my-index/_mapping", "GET /my-index/_count"]) {
+    assert.ok(source.includes(request), `缺少 ES 请求：${request}`);
+  }
+  assert.ok(!/SELECT .* FROM .*elasticsearch/i.test(source));
+});
+
+/** 右下角类型标识渲染为品牌图标，并提供点击样例入口。 */
+test("编辑器类型标识渲染为语法徽章", () => {
+  const source = mainSource();
+  assert.match(source, /editorSyntaxBadge/);
+  assert.match(source, /syntax-badge/);
+  assert.match(source, /openSyntaxHelp/);
+  assert.match(source, /data-syntax-insert/);
+});

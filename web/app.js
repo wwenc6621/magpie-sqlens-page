@@ -27583,6 +27583,34 @@ ${match.trim().toUpperCase()} `);
     "mongodb",
     "mssql"
   ]);
+  var NATIVE_SYNTAX_EXAMPLES = {
+    redis: {
+      label: "Redis \u547D\u4EE4\u884C",
+      note: "\u4E0E redis-cli \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+      examples: [
+        { title: "\u8FDE\u901A\u6027", command: "PING" },
+        { title: "\u6D4F\u89C8\u5B57\u7B26\u4E32\u952E", command: "SCAN 0 MATCH user:* COUNT 100" },
+        { title: "\u8BFB\u53D6\u5B57\u7B26\u4E32", command: "GET user:1001" },
+        { title: "\u8BFB\u53D6\u54C8\u5E0C", command: "HGETALL user:1001" },
+        { title: "\u8BFB\u53D6\u5217\u8868", command: "LRANGE queue:tasks 0 -1" },
+        { title: "\u8BFB\u53D6\u96C6\u5408", command: "SMEMBERS user:1001:tags" },
+        { title: "\u8BFB\u53D6\u6709\u5E8F\u96C6\u5408", command: "ZRANGE leaderboard 0 9 WITHSCORES" },
+        { title: "\u67E5\u770B\u6D41\u4FE1\u606F", command: "XINFO STREAM orders" },
+        { title: "\u67E5\u770B\u952E\u7C7B\u578B\u4E0E TTL", command: "TYPE user:1001\nTTL user:1001" }
+      ]
+    },
+    elasticsearch: {
+      label: "Elasticsearch Console",
+      note: "\u4E0E Kibana Dev Tools \u4E00\u81F4\uFF0C\u7B2C\u4E00\u884C\u4E3A METHOD /path\uFF0C\u7A7A\u884C\u540E\u4E3A JSON \u8BF7\u6C42\u4F53\u3002",
+      examples: [
+        { title: "\u67E5\u770B\u7D22\u5F15", command: "GET /_cat/indices?v" },
+        { title: "\u641C\u7D22\u6587\u6863", command: 'GET /my-index/_search\n{\n  "query": {\n    "match_all": {}\n  },\n  "size": 10\n}' },
+        { title: "\u6761\u4EF6\u641C\u7D22", command: 'POST /my-index/_search\n{\n  "query": {\n    "bool": {\n      "must": [\n        { "match": { "name": "alice" } }\n      ]\n    }\n  }\n}' },
+        { title: "\u67E5\u770B Mapping", command: "GET /my-index/_mapping" },
+        { title: "\u7EDF\u8BA1\u6587\u6863", command: "GET /my-index/_count" }
+      ]
+    }
+  };
   function normalizeConnectionIconType(type) {
     const value = String(type || "").trim().toLowerCase();
     return {
@@ -28266,12 +28294,77 @@ ${match.trim().toUpperCase()} `);
     const conn = activeConnection();
     const target = conn ? `${conn.type}${state.currentDatabase ? ` \xB7 ${state.currentDatabase}` : ""}` : "\u672A\u9009\u62E9\u8FDE\u63A5";
     dom.editorTarget.textContent = target;
-    dom.editorDialect.textContent = conn ? conn.type.toUpperCase() : "";
+    dom.editorDialect.innerHTML = conn ? editorSyntaxBadge(conn) : "";
     if (!conn?.connected) {
       setStatus(state.query.running ? "run" : "idle", state.query.running ? "\u6267\u884C\u4E2D" : "\u672A\u8FDE\u63A5");
     } else if (!state.query.running) {
       setStatus("ok", `${conn.name} \u5DF2\u8FDE\u63A5`);
     }
+  }
+  function editorSyntaxBadge(conn) {
+    const type = normalizeConnectionIconType(conn?.type);
+    if (!CONNECTION_ICON_TYPES.has(type)) {
+      return conn ? esc(conn.type.toUpperCase()) : "";
+    }
+    const mediaBase = typeof window !== "undefined" && window.__MEDIA_BASE__ || "assets/icons";
+    return `<button class="syntax-badge" id="syntaxBadge" type="button" data-type="${esc(type)}" title="\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B" aria-label="\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B">
+    <img src="${esc(`${mediaBase}/db-${type}.svg`)}" alt="" aria-hidden="true">
+  </button>`;
+  }
+  function openSyntaxHelp(button) {
+    const type = normalizeConnectionIconType(button.dataset.type);
+    const guide = NATIVE_SYNTAX_EXAMPLES[type];
+    if (!guide) {
+      return;
+    }
+    closeSyntaxHelp();
+    console.info(`[sqlens] \u6253\u5F00${guide.label}\u8BED\u6CD5\u6837\u4F8B`);
+    const element = document.createElement("div");
+    element.className = "syntax-help";
+    element.setAttribute("role", "dialog");
+    element.innerHTML = `
+    <div class="syntax-help-head">
+      <b>${esc(guide.label)}</b>
+      <button class="ibtn" type="button" data-syntax-close title="\u5173\u95ED">${icon("close")}</button>
+    </div>
+    <p class="syntax-help-note">${esc(guide.note)}</p>
+    <div class="syntax-help-list">
+      ${guide.examples.map((example, index) => `
+        <div class="syntax-example">
+          <div class="syntax-example-head">
+            <span>${esc(example.title)}</span>
+            <button class="btn ghost sm" type="button" data-syntax-insert="${index}">\u63D2\u5165</button>
+          </div>
+          <pre class="syntax-code">${esc(example.command)}</pre>
+        </div>
+      `).join("")}
+    </div>`;
+    document.body.appendChild(element);
+    const rect = element.getBoundingClientRect();
+    const source = button.getBoundingClientRect();
+    const left = Math.min(source.left, window.innerWidth - rect.width - 8);
+    const bottom = Math.max(8, source.top - rect.height - 8);
+    element.style.left = `${Math.max(8, left)}px`;
+    element.style.top = `${bottom}px`;
+    element.dataset.badgeType = type;
+    element.querySelector("[data-syntax-close]")?.addEventListener("click", closeSyntaxHelp);
+    element.addEventListener("click", (event) => {
+      const insertButton = event.target.closest("[data-syntax-insert]");
+      if (!insertButton) {
+        return;
+      }
+      const example = guide.examples[Number(insertButton.dataset.syntaxInsert)];
+      if (example) {
+        editor?.insert(example.command);
+      }
+      closeSyntaxHelp();
+    });
+  }
+  function closeSyntaxHelp() {
+    if (document.querySelector(".syntax-help")) {
+      console.info("[sqlens] \u5173\u95ED\u8BED\u6CD5\u6837\u4F8B\u6D6E\u5C42");
+    }
+    document.querySelector(".syntax-help")?.remove();
   }
   async function loadConnections() {
     const data = await api("/connections");
@@ -33320,6 +33413,26 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     });
   }
   function wireWorkbench() {
+    dom.editorDialect?.addEventListener("click", (event) => {
+      const badge = event.target.closest("#syntaxBadge");
+      if (!badge) {
+        return;
+      }
+      event.stopPropagation();
+      const help = document.querySelector(".syntax-help");
+      if (help && help.dataset.badgeType === badge.dataset.type) {
+        closeSyntaxHelp();
+        return;
+      }
+      console.info(`[sqlens] \u70B9\u51FB\u7F16\u8F91\u5668\u8BED\u6CD5\u5FBD\u7AE0\uFF1A${badge.dataset.type}`);
+      openSyntaxHelp(badge);
+    });
+    document.addEventListener("click", (event) => {
+      if (event.target.closest(".syntax-help") || event.target.closest("#syntaxBadge")) {
+        return;
+      }
+      closeSyntaxHelp();
+    });
     dom.editorTabs?.addEventListener("click", (event) => {
       const target = event.target.closest("[data-action]");
       if (!target) {
