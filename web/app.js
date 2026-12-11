@@ -30846,6 +30846,7 @@ ${text2}</tr>
   var CONFIG_POLL_MS = 3e4;
   var CONFIG_STALE_MS = 5e3;
   var DISABLED_NOTICE = "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B";
+  var CONNECTION_NOTICE = "\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93\u540E\u518D\u53D1\u9001";
   var SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
   var COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
   function readStorage(key) {
@@ -31087,6 +31088,9 @@ ${text2}</tr>
     }
     function updateComposer() {
       const connected = isDatabaseConnected();
+      if (connected && els.notice.textContent === CONNECTION_NOTICE) {
+        showNotice("");
+      }
       const canSend = state2.enabled && connected;
       els.send.disabled = state2.sending ? !state2.enabled : !canSend;
       els.send.textContent = state2.sending ? "\u505C\u6B62" : "\u53D1\u9001";
@@ -31364,7 +31368,7 @@ ${text2}</tr>
         return;
       }
       if (!isDatabaseConnected()) {
-        showNotice("\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93\u540E\u518D\u53D1\u9001");
+        showNotice(CONNECTION_NOTICE);
         updateComposer();
         return;
       }

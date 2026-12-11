@@ -7,6 +7,11 @@ function mainSource() {
   return readFileSync(new URL("../web/src/main.js", import.meta.url), "utf8");
 }
 
+/** 读取 AI 对话栏源码，验证连接状态与提示条联动。 */
+function assistantSource() {
+  return readFileSync(new URL("../web/src/assistant.js", import.meta.url), "utf8");
+}
+
 /** 读取结果网格源码，验证列宽拖拽入口。 */
 function dataGridSource() {
   return readFileSync(new URL("../webview-ui/src/panels/DataGrid/DataGrid.tsx", import.meta.url), "utf8");
@@ -146,4 +151,12 @@ test("空白区域屏蔽原生右键菜单", () => {
   assert.match(source, /event\.defaultPrevented/);
   assert.match(source, /input, textarea, \[contenteditable="true"\], a\[href\]/);
   assert.match(source, /wireNativeContextMenuGuard\(\);/);
+});
+
+/** 连接恢复后必须清除上一次发送留下的未连接提示。 */
+test("连接恢复后清除未连接提示", () => {
+  const source = assistantSource();
+  assert.match(source, /const CONNECTION_NOTICE = "请先连接数据库后再发送"/);
+  assert.match(source, /if \(connected && els\.notice\.textContent === CONNECTION_NOTICE\)/);
+  assert.match(source, /showNotice\(CONNECTION_NOTICE\)/);
 });

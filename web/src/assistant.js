@@ -20,6 +20,7 @@ const HISTORY_PAGE = 50;
 const CONFIG_POLL_MS = 30000;
 const CONFIG_STALE_MS = 5000;
 const DISABLED_NOTICE = "请到 magpie Agents 页面启用 Sqlens 并选择模型";
+const CONNECTION_NOTICE = "请先连接数据库后再发送";
 
 const SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
 const COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
@@ -314,6 +315,10 @@ export async function initAssistant(hooks) {
   /** 更新发送按钮与输入框状态。 */
   function updateComposer() {
     const connected = isDatabaseConnected();
+    // 连接成功后清掉上一次发送留下的未连接提示，避免按钮已可用而提示仍然常驻。
+    if (connected && els.notice.textContent === CONNECTION_NOTICE) {
+      showNotice("");
+    }
     // 未连接数据库时禁用发送；生成中按钮切换为「停止」并保持可点击。
     const canSend = state.enabled && connected;
     // 发送与停止共用同一按钮：生成中保持可点击，文案切换为「停止」。
@@ -621,7 +626,7 @@ export async function initAssistant(hooks) {
     if (!content || state.sending || !state.enabled) { return; }
     // 未连接数据库时不生成查询，按钮已置为禁用态，Enter 发送同样拦截。
     if (!isDatabaseConnected()) {
-      showNotice("请先连接数据库后再发送");
+      showNotice(CONNECTION_NOTICE);
       updateComposer();
       return;
     }
