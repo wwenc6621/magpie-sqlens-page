@@ -7,7 +7,8 @@
 
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
-import { EditorState, Compartment } from "@codemirror/state";
+import { EditorState, Compartment, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, WidgetType } from "@codemirror/view";
 import { keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -21,6 +22,61 @@ const DIALECTS = {
   mssql: MSSQL,
   sqlite: SQLite,
 };
+
+/** CodeMirror 占位提示：只作为装饰层显示，不写入文档内容。 */
+const setPlaceholder = StateEffect.define();
+
+const placeholderField = StateField.define({
+  create: () => "",
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setPlaceholder)) { value = effect.value; }
+    }
+    return value;
+  },
+});
+
+/** 把占位提示渲染为不可交互的 DOM 节点。 */
+class PlaceholderWidget extends WidgetType {
+  constructor(text) {
+    super();
+    this.text = text;
+  }
+
+  eq(other) {
+    return other.text === this.text;
+  }
+
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-sqlens-placeholder";
+    span.textContent = this.text;
+    return span;
+  }
+}
+
+const placeholderTheme = EditorView.theme({
+  ".cm-sqlens-placeholder": {
+    color: "var(--faint, #888)",
+    fontFamily: "var(--mono)",
+    pointerEvents: "none",
+    whiteSpace: "pre",
+  },
+});
+
+/** 在编辑器文档为空时显示占位提示；键入第一个字符后立即消失。 */
+const placeholderLayer = EditorView.decorations.compute(
+  ["state", placeholderField],
+  state => {
+    const text = state.field(placeholderField);
+    if (!text || state.doc.length) { return EditorView.decorations.none; }
+    const decoration = Decoration.widget({
+      widget: new PlaceholderWidget(text),
+      side: 1,
+    });
+    return Decoration.set([decoration.range(0)]);
+  },
+);
 
 /** SQL 关键字集合，用于输入时自动转大写。 */
 const SQL_KEYWORDS = new Set([
@@ -299,9 +355,12 @@ export function createEditor(options) {
   const view = new EditorView({
     parent: options.parent,
     state: EditorState.create({
-      doc: options.initial || "SELECT 1;",
+      doc: options.initial || "",
       extensions: [
         basicSetup,
+        placeholderField,
+        placeholderLayer,
+        placeholderTheme,
         dialect.of(sql({ dialect: StandardSQL })),
         baseTheme,
         syntaxHighlighting(highlight),
@@ -326,6 +385,11 @@ export function createEditor(options) {
       changes: { from: 0, to: view.state.doc.length, insert: String(text || "") },
     });
     if (focus) { view.focus(); }
+  }
+
+  /** 更新占位提示；仅文档为空时显示，输入内容后立即隐藏。 */
+  function setPlaceholder(text) {
+    view.dispatch({ effects: setPlaceholder.of(String(text || "")) });
   }
 
   /** 在当前光标处插入文本；空编辑器直接替换。 */
@@ -404,6 +468,7 @@ export function createEditor(options) {
     view,
     getValue,
     setValue,
+    setPlaceholder,
     insert,
     replaceSelection,
     setDialect,
