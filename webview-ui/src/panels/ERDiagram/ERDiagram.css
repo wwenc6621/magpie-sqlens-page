@@ -175,13 +175,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 0 1 auto;
+  flex: 1;
   min-width: 0;
 }
 
 .table-box-header .table-comment {
   flex: 0 0 auto;
   max-width: 80px;
+  text-align: right;
   color: var(--vscode-descriptionForeground);
   font-size: 10px;
   font-weight: 400;

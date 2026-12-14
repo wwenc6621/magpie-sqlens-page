@@ -334,7 +334,7 @@ export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement
     ctx.fillStyle = palette.header;
     ctx.fillRect(x, y, w, BOX_HEADER_HEIGHT);
     const tableComment = showComments ? clipTableComment(table.comment) : '';
-    // 注释模式下，表名在前，表注释紧随其后。
+    // 注释模式下，表名居左，表注释与字段注释一样居右。
     let commentText = '';
     let commentWidth = 0;
     if (tableComment) {
@@ -352,11 +352,9 @@ export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement
     if (commentText) {
       ctx.font = `10px ${palette.fonts.sans}`;
       ctx.fillStyle = palette.muted;
-      ctx.fillText(
-        commentText,
-        nameLeft + ctx.measureText(nameText).width + 8,
-        y + BOX_HEADER_HEIGHT / 2,
-      );
+      ctx.textAlign = 'right';
+      ctx.fillText(commentText, x + w - 12, y + BOX_HEADER_HEIGHT / 2);
+      ctx.textAlign = 'left';
     }
 
     ctx.restore();
