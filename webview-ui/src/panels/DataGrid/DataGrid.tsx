@@ -466,6 +466,29 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     setTimeout(() => setCopyStatus(null), 1800);
   }
 
+  /**
+   * 显示行数。
+   *
+   * 物理作用：服务端分页场景优先展示后台统计出的真实总行数，统计未回填时沿用当前页行数，避免把单页上限误认为总行数。
+   */
+  function displayedRowCount(): number {
+    return (tableName || serverPaged) && totalRows !== null ? totalRows : visibleRowsCount;
+  }
+
+  /**
+   * 请求当前结果的总行数。
+   *
+   * 物理作用：向宿主发送统计消息，由宿主执行 COUNT 并通过 totalRowsCount 回填真实总数。
+   */
+  function requestTotalRows(withFilters: boolean) {
+    if (!(tableName || serverPaged)) { return; }
+    const data = withFilters
+      ? { whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters }
+      : {};
+    console.info('[DataGrid] request total rows', instanceId, data);
+    post({ type: 'countRows', data });
+  }
+
   useEffect(() => {
     try {
       setState<GridPersistedState>({
@@ -552,6 +575,10 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             ? t('Loaded {0} row', r.rows.length.toLocaleString())
             : t('Loaded {0} rows', r.rows.length.toLocaleString()), msg.querySql, r.executionTime);
         }
+        // 复杂 SQL 不进入服务端分页，简单 SQL 的首屏查询结果在此主动触发总数统计。
+        if (nextServerPaged && !msg.tableName && !msg.totalRows) {
+          requestTotalRows(false);
+        }
       } else if (msg.type === 'pageData') {
         setAwaitingInitialResult(false);
         const r = msg.data as QueryResult;
@@ -587,6 +614,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       } else if (msg.type === 'totalRowsCount') {
         setTotalRows(msg.data.totalRows);
         addLog('info', t('Counted {0} total rows', Number(msg.data.totalRows).toLocaleString()), msg.querySql);
+        console.info('[DataGrid] total rows applied', msg.data.totalRows);
       } else if (msg.type === 'rowSelected') {
         // Quick View auto-updated by extension, no local state change needed
       } else if (msg.type === 'copyResult') {
@@ -1074,6 +1102,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       setLoadingRows(true);
       if (filterText) setRowFilterApplying(true);
       post({ type: 'fetchPage', data: { page, sortStates, whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
+      requestTotalRows(true);
     } else {
       post({ type: 'reload' });
     }
@@ -1082,8 +1111,10 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   // ── Where Filter ──
   const handleApplyWhere = useCallback(() => {
     if (tableName || serverPaged) {
+      setTotalRows(null);
       setLoadingRows(true);
       post({ type: 'fetchPage', data: { page: 0, sortStates, whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
+      requestTotalRows(true);
     }
     setPage(0);
   }, [tableName, serverPaged, sortStates, whereFilter, sqlColumnFilters]);
@@ -1115,6 +1146,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       setTotalRows(null);
       setLoadingRows(true);
       post({ type: 'fetchPage', data: { page: 0, sortStates, whereFilter: whereFilter || undefined, columnFilters: nextSqlFilters } });
+      requestTotalRows(true);
     }
   }, [columnFilters, draftColumnFilters, result, serializeSqlColumnFilters, tableName, serverPaged, sortStates, whereFilter]);
 
@@ -1151,6 +1183,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       setTotalRows(null);
       setLoadingRows(true);
       post({ type: 'fetchPage', data: { page: 0, sortStates, whereFilter: whereFilter || undefined, columnFilters: [] } });
+      requestTotalRows(true);
     }
   }, [tableName, serverPaged, sortStates, whereFilter]);
 
@@ -1395,10 +1428,6 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   }, [selectedCol, visibleColumnIndices]);
 
   // ── Pagination ──
-  const handleCountRows = useCallback(() => {
-    if (tableName || serverPaged) post({ type: 'countRows', data: { whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
-  }, [tableName, serverPaged, whereFilter, sqlColumnFilters]);
-
   const handlePageChange = useCallback((nextPage: number) => {
     if (tableName || serverPaged) {
       setLoadingRows(true);
@@ -2274,9 +2303,9 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
           <span className="row-count">
             {rowFilterApplying
               ? t('Searching within the current page...')
-              : visibleRowsCount === 1
+              : displayedRowCount() === 1
                 ? t('1 row')
-                : t('{0} rows', visibleRowsCount.toLocaleString())}
+                : t('{0} rows', displayedRowCount().toLocaleString())}
           </span>
           {aiClient && (
             <span className="ai-result-badge" title={t('Read-only AI query result')}>
@@ -2794,14 +2823,14 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                 <>
                   {loadingRows ? t('Loading...') : ''}{t('Page {0}', page + 1)}
                   {(tableName || serverPaged) ? (
-                    <button className="page-count-link" onClick={handleCountRows} title={t('Recount rows and total pages')}>
-                      {totalRows !== null ? ` / ${Math.max(1, Math.ceil(totalRows / pageSize))}` : ' / ?'}
-                    </button>
+                    totalRows !== null
+                      ? ` / ${Math.max(1, Math.ceil(totalRows / pageSize))}`
+                      : t('Counting...')
                   ) : ` / ${totalPages}`}
                   {totalRows !== null
                     ? ` (${totalRows === 1 ? t('1 row') : t('{0} rows', totalRows.toLocaleString())})`
                     : (tableName || serverPaged)
-                      ? <> (<span style={{ cursor: 'pointer', textDecoration: 'underline dotted', color: 'var(--vscode-textLink-foreground)' }} onClick={handleCountRows} title={t('Click to count all records')}>{t('count?')}</span>)</>  
+                      ? ''
                       : ` (${visibleRowsCount === 1 ? t('1 row') : t('{0} rows', visibleRowsCount.toLocaleString())})`}
                 </>
               )}
