@@ -175,7 +175,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .table-box-header .table-comment {

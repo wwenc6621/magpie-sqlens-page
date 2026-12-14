@@ -334,22 +334,30 @@ export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement
     ctx.fillStyle = palette.header;
     ctx.fillRect(x, y, w, BOX_HEADER_HEIGHT);
     const tableComment = showComments ? clipTableComment(table.comment) : '';
-    let nameLeft = x + 12;
-    // 注释模式下，表注释放在表头左侧，表名紧随其后。
+    // 注释模式下，表名在前，表注释紧随其后。
+    let commentText = '';
+    let commentWidth = 0;
     if (tableComment) {
       ctx.font = `10px ${palette.fonts.sans}`;
       ctx.fillStyle = palette.muted;
-      const commentText = fitText(ctx, tableComment, 80);
-      ctx.fillText(commentText, nameLeft, y + BOX_HEADER_HEIGHT / 2);
-      nameLeft += ctx.measureText(commentText).width + 8;
+      commentText = fitText(ctx, tableComment, 80);
+      commentWidth = ctx.measureText(commentText).width;
     }
     ctx.fillStyle = palette.text;
     ctx.font = `600 12px ${palette.fonts.sans}`;
-    ctx.fillText(
-      fitText(ctx, table.name, Math.max(0, x + w - 12 - nameLeft)),
-      nameLeft,
-      y + BOX_HEADER_HEIGHT / 2,
-    );
+    const nameLeft = x + 12;
+    const nameMaxWidth = Math.max(0, x + w - 12 - nameLeft - (commentWidth ? commentWidth + 8 : 0));
+    const nameText = fitText(ctx, table.name, nameMaxWidth);
+    ctx.fillText(nameText, nameLeft, y + BOX_HEADER_HEIGHT / 2);
+    if (commentText) {
+      ctx.font = `10px ${palette.fonts.sans}`;
+      ctx.fillStyle = palette.muted;
+      ctx.fillText(
+        commentText,
+        nameLeft + ctx.measureText(nameText).width + 8,
+        y + BOX_HEADER_HEIGHT / 2,
+      );
+    }
 
     ctx.restore();
 
