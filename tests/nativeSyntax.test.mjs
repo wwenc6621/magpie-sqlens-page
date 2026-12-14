@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 /** 读取页面源码，验证官方语法样例常量与 UI 入口。 */
 function mainSource() {
@@ -16,6 +16,54 @@ function assistantSource() {
 function dataGridSource() {
   return readFileSync(new URL("../webview-ui/src/panels/DataGrid/DataGrid.tsx", import.meta.url), "utf8");
 }
+
+/** 读取指定页面源码，用于校验导出通道。 */
+function sourceOf(relativePath) {
+  return readFileSync(new URL(`../${relativePath}`, import.meta.url), "utf8");
+}
+
+/**
+ * 递归收集页面源码文件，用于全量扫描导出入口。
+ *
+ * 只覆盖页面侧 `.js/.ts/.tsx/.jsx` 源文件，构建产物与依赖目录不参与扫描。
+ */
+function collectPageSources(relativeDir) {
+  const root = new URL(`../${relativeDir}/`, import.meta.url);
+  const files = [];
+  /** 深度遍历目录，按扩展名收集页面源码。 */
+  const walk = dirUrl => {
+    for (const entry of readdirSync(dirUrl, { withFileTypes: true })) {
+      const childUrl = new URL(`${entry.name}${entry.isDirectory() ? "/" : ""}`, dirUrl);
+      if (entry.isDirectory()) {
+        walk(childUrl);
+      } else if (/\.(js|ts|tsx|jsx)$/.test(entry.name)) {
+        files.push(childUrl);
+      }
+    }
+  };
+  walk(root);
+  return files;
+}
+
+/**
+ * 页面导出必须统一走 daemon 写盘。
+ *
+ * 宿主页面位于受限 iframe，`<a download>` 与 `createObjectURL` 会被静默
+ * 丢弃，表现为点击无响应；这里锁定源码，防止新增导出入口再次回退。
+ */
+test("页面导出统一走 daemon 写盘", () => {
+  const files = [
+    ...collectPageSources("web/src"),
+    ...collectPageSources("webview-ui/src"),
+  ];
+  assert.ok(files.length > 30, "应扫描到全部页面源码");
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    assert.doesNotMatch(source, /createObjectURL|\.download\s*=/, `${file.pathname} 不应使用浏览器原生下载`);
+  }
+  assert.match(sourceOf("web/src/main.js"), /saveExportFile\(result\.filename, result\.content\)/);
+  assert.match(sourceOf("web/src/panel-bridge.js"), /saveImageFile\(message\.data\?\.fileName/);
+});
 
 /** 查询结果列宽支持鼠标拖动并持久化。 */
 test("查询结果列宽支持鼠标拖动", () => {
