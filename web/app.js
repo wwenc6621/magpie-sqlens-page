@@ -750,6 +750,7 @@
     "Loaded {0} rows": "\u5DF2\u52A0\u8F7D {0} \u884C",
     "Loaded page {0}: {1} row": "\u5DF2\u52A0\u8F7D\u7B2C {0} \u9875\uFF1A{1} \u884C",
     "Loaded page {0}: {1} rows": "\u5DF2\u52A0\u8F7D\u7B2C {0} \u9875\uFF1A{1} \u884C",
+    "Counting...": "\u7EDF\u8BA1\u4E2D\u2026",
     "Counted {0} total rows": "\u5DF2\u7EDF\u8BA1\u5171 {0} \u884C",
     "Loaded table DDL": "\u5DF2\u52A0\u8F7D\u5EFA\u8868\u8BED\u53E5",
     "Previewed {0} SQL change": "\u5DF2\u9884\u89C8 {0} \u6761 SQL \u53D8\u66F4",

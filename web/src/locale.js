@@ -763,6 +763,7 @@ export const messages = Object.freeze({
   "Loaded {0} rows": "已加载 {0} 行",
   "Loaded page {0}: {1} row": "已加载第 {0} 页：{1} 行",
   "Loaded page {0}: {1} rows": "已加载第 {0} 页：{1} 行",
+  "Counting...": "统计中…",
   "Counted {0} total rows": "已统计共 {0} 行",
   "Loaded table DDL": "已加载建表语句",
   "Previewed {0} SQL change": "已预览 {0} 条 SQL 变更",
