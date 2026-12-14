@@ -173,16 +173,17 @@ function defaultNativeStatement(conn) {
 }
 
 /**
- * 判断编辑器内容是否仍是连接类型对应的默认模板。
+ * 判断语句是否属于历史默认模板。
  *
- * 仅替换未经用户修改的模板；自定义语句永远不参与替换。
+ * 旧版本会把连通性语句写入真实文档；恢复草稿时将这些内容归一为空文档，
+ * 再由编辑器以占位提示展示，用户输入的自定义语句不受影响。
  */
 function isDefaultStatement(sql) {
   const defaults = new Set(["SELECT 1;", "PING", "GET /_cat/indices?v"]);
   Object.values(NATIVE_SYNTAX_EXAMPLES).forEach(guide => {
     guide.examples.forEach(example => defaults.add(example.command));
   });
-  return defaults.has(String(sql || ""));
+  return defaults.has(String(sql || "").trim());
 }
 
 /**
@@ -2183,9 +2184,8 @@ async function loadDatabaseContext() {
   const tab = activeEditorTab();
   if (tab && editor && isDefaultStatement(tab.sql)) {
     const statement = defaultNativeStatement(conn);
-    tab.sql = statement;
-    editor.setValue(statement, true);
-    console.info(`[sqlens] 已按连接类型更新编辑器默认语句: ${statement}`);
+    editor.setPlaceholder(statement);
+    console.info(`[sqlens] 已按连接类型更新编辑器占位提示: ${statement}`);
   }
   // 结构变化后补全缓存必须重建，否则会提示上一个连接的表与字段。
   completionTableLoad = null;
@@ -3879,13 +3879,14 @@ function redisGridTargetFromCommand(sql) {
 
 /* ── 草稿 ─────────────────────────────────────────────────── */
 
-/** 读取本地编辑器草稿；没有草稿时使用初始 SQL。 */
+/** 读取本地编辑器草稿；没有草稿时返回空语句，由编辑器占位提示展示默认值。 */
 function loadDraft() {
   try {
     const value = localStorage.getItem(DRAFT_KEY);
-    return typeof value === "string" ? value : "SELECT 1;";
+    if (typeof value !== "string") { return ""; }
+    return isDefaultStatement(value) ? "" : value;
   } catch {
-    return "SELECT 1;";
+    return "";
   }
 }
 
@@ -3966,7 +3967,7 @@ function restoreEditorTabs() {
         .filter(tab => tab && typeof tab.sql === "string")
         .map(tab => ({
           id: String(tab.id || nextEditorTabId()),
-          sql: tab.sql,
+          sql: isDefaultStatement(tab.sql) ? "" : tab.sql,
           title: typeof tab.title === "string" ? tab.title : "",
         }));
       if (tabs.length) {
@@ -4005,12 +4006,11 @@ function selectEditorTab(id) {
  */
 function addEditorTab(sql = "", title = "") {
   captureActiveTab();
-  const statement = sql || defaultNativeStatement(activeConnection());
   const tab = {
     id: nextEditorTabId(),
-    sql: String(statement || ""),
+    sql: String(sql || ""),
     title: String(title || ""),
-    titleBase: title ? String(statement || "") : undefined,
+    titleBase: title ? String(sql || "") : undefined,
   };
   state.editorTabs.push(tab);
   state.activeEditorTabId = tab.id;
@@ -4029,7 +4029,7 @@ function closeEditorTab(id) {
   if (closingActive) { captureActiveTab(); }
   state.editorTabs.splice(index, 1);
   if (!state.editorTabs.length) {
-    const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
+    const tab = { id: nextEditorTabId(), sql: "", title: "" };
     state.editorTabs.push(tab);
     state.activeEditorTabId = tab.id;
     editor.setValue(tab.sql, true);
@@ -4061,7 +4061,7 @@ function closeOtherEditorTabs(id) {
 /** 关闭全部编辑器页签，并保留一个默认页签用于继续编写。 */
 function closeAllEditorTabs() {
   captureActiveTab();
-  const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
+  const tab = { id: nextEditorTabId(), sql: "", title: "" };
   state.editorTabs = [tab];
   state.activeEditorTabId = tab.id;
   editor.setValue(tab.sql, true);
@@ -7470,13 +7470,14 @@ function initEditor() {
   const active = activeEditorTab();
   editor = createEditor({
     parent: dom.editorHost,
-    initial: active?.sql || "SELECT 1;",
+    initial: active?.sql || "",
     onChange: () => scheduleDraftSave(),
     onCursor: (line, column) => { dom.cursorPos.textContent = `${t("行")} ${line}${t("，")}${t("列")} ${column}`; },
     onRun: runSelectionOrStatement,
     onRunAll: () => { void runQuery(editor.getValue()); },
     completion: provideSqlCompletions,
   });
+  editor.setPlaceholder(defaultNativeStatement(activeConnection()));
   renderEditorTabs();
 }
 

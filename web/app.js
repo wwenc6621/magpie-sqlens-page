@@ -26959,6 +26959,55 @@
     mssql: MSSQL,
     sqlite: SQLite
   };
+  var setPlaceholder = StateEffect.define();
+  var placeholderField = StateField.define({
+    create: () => "",
+    update(value, tr) {
+      for (const effect of tr.effects) {
+        if (effect.is(setPlaceholder)) {
+          value = effect.value;
+        }
+      }
+      return value;
+    }
+  });
+  var PlaceholderWidget = class extends WidgetType {
+    constructor(text2) {
+      super();
+      this.text = text2;
+    }
+    eq(other2) {
+      return other2.text === this.text;
+    }
+    toDOM() {
+      const span = document.createElement("span");
+      span.className = "cm-sqlens-placeholder";
+      span.textContent = this.text;
+      return span;
+    }
+  };
+  var placeholderTheme = EditorView.theme({
+    ".cm-sqlens-placeholder": {
+      color: "var(--faint, #888)",
+      fontFamily: "var(--mono)",
+      pointerEvents: "none",
+      whiteSpace: "pre"
+    }
+  });
+  var placeholderLayer = EditorView.decorations.compute(
+    ["state", placeholderField],
+    (state2) => {
+      const text2 = state2.field(placeholderField);
+      if (!text2 || state2.doc.length) {
+        return EditorView.decorations.none;
+      }
+      const decoration = Decoration.widget({
+        widget: new PlaceholderWidget(text2),
+        side: 1
+      });
+      return Decoration.set([decoration.range(0)]);
+    }
+  );
   var SQL_KEYWORDS = /* @__PURE__ */ new Set([
     "select",
     "from",
@@ -27301,9 +27350,12 @@ ${match.trim().toUpperCase()} `);
     const view = new EditorView({
       parent: options2.parent,
       state: EditorState.create({
-        doc: options2.initial || "SELECT 1;",
+        doc: options2.initial || "",
         extensions: [
           basicSetup,
+          placeholderField,
+          placeholderLayer,
+          placeholderTheme,
           dialect2.of(sql({ dialect: StandardSQL })),
           baseTheme6,
           syntaxHighlighting(highlight),
@@ -27326,6 +27378,9 @@ ${match.trim().toUpperCase()} `);
       if (focus) {
         view.focus();
       }
+    }
+    function setPlaceholder2(text2) {
+      view.dispatch({ effects: setPlaceholder2.of(String(text2 || "")) });
     }
     function insert2(text2) {
       const value = String(text2 || "").trim();
@@ -27389,6 +27444,7 @@ ${match.trim().toUpperCase()} `);
       view,
       getValue,
       setValue,
+      setPlaceholder: setPlaceholder2,
       insert: insert2,
       replaceSelection,
       setDialect,
@@ -34435,7 +34491,7 @@ ${text2}</tr>
     Object.values(NATIVE_SYNTAX_EXAMPLES).forEach((guide) => {
       guide.examples.forEach((example) => defaults4.add(example.command));
     });
-    return defaults4.has(String(sql2 || ""));
+    return defaults4.has(String(sql2 || "").trim());
   }
   function normalizeConnectionIconType(type) {
     const value = String(type || "").trim().toLowerCase();
@@ -36159,9 +36215,8 @@ ${text2}</tr>
     const tab = activeEditorTab();
     if (tab && editor && isDefaultStatement(tab.sql)) {
       const statement = defaultNativeStatement(conn);
-      tab.sql = statement;
-      editor.setValue(statement, true);
-      console.info(`[sqlens] \u5DF2\u6309\u8FDE\u63A5\u7C7B\u578B\u66F4\u65B0\u7F16\u8F91\u5668\u9ED8\u8BA4\u8BED\u53E5: ${statement}`);
+      editor.setPlaceholder(statement);
+      console.info(`[sqlens] \u5DF2\u6309\u8FDE\u63A5\u7C7B\u578B\u66F4\u65B0\u7F16\u8F91\u5668\u5360\u4F4D\u63D0\u793A: ${statement}`);
     }
     completionTableLoad = null;
     state.tables.clear();
@@ -37863,9 +37918,12 @@ ${text2}</tr>
   function loadDraft() {
     try {
       const value = localStorage.getItem(DRAFT_KEY);
-      return typeof value === "string" ? value : "SELECT 1;";
+      if (typeof value !== "string") {
+        return "";
+      }
+      return isDefaultStatement(value) ? "" : value;
     } catch {
-      return "SELECT 1;";
+      return "";
     }
   }
   function nextEditorTabId() {
@@ -37930,7 +37988,7 @@ ${text2}</tr>
       if (parsed && Array.isArray(parsed.tabs)) {
         const tabs = parsed.tabs.filter((tab2) => tab2 && typeof tab2.sql === "string").map((tab2) => ({
           id: String(tab2.id || nextEditorTabId()),
-          sql: tab2.sql,
+          sql: isDefaultStatement(tab2.sql) ? "" : tab2.sql,
           title: typeof tab2.title === "string" ? tab2.title : ""
         }));
         if (tabs.length) {
@@ -37963,12 +38021,11 @@ ${text2}</tr>
   }
   function addEditorTab(sql2 = "", title = "") {
     captureActiveTab();
-    const statement = sql2 || defaultNativeStatement(activeConnection());
     const tab = {
       id: nextEditorTabId(),
-      sql: String(statement || ""),
+      sql: String(sql2 || ""),
       title: String(title || ""),
-      titleBase: title ? String(statement || "") : void 0
+      titleBase: title ? String(sql2 || "") : void 0
     };
     state.editorTabs.push(tab);
     state.activeEditorTabId = tab.id;
@@ -37989,7 +38046,7 @@ ${text2}</tr>
     }
     state.editorTabs.splice(index, 1);
     if (!state.editorTabs.length) {
-      const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
+      const tab = { id: nextEditorTabId(), sql: "", title: "" };
       state.editorTabs.push(tab);
       state.activeEditorTabId = tab.id;
       editor.setValue(tab.sql, true);
@@ -38019,7 +38076,7 @@ ${text2}</tr>
   }
   function closeAllEditorTabs() {
     captureActiveTab();
-    const tab = { id: nextEditorTabId(), sql: defaultNativeStatement(activeConnection()), title: "" };
+    const tab = { id: nextEditorTabId(), sql: "", title: "" };
     state.editorTabs = [tab];
     state.activeEditorTabId = tab.id;
     editor.setValue(tab.sql, true);
@@ -41296,7 +41353,7 @@ ${text2}</tr>
     const active = activeEditorTab();
     editor = createEditor({
       parent: dom.editorHost,
-      initial: active?.sql || "SELECT 1;",
+      initial: active?.sql || "",
       onChange: () => scheduleDraftSave(),
       onCursor: (line, column) => {
         dom.cursorPos.textContent = `${t("\u884C")} ${line}${t("\uFF0C")}${t("\u5217")} ${column}`;
@@ -41307,6 +41364,7 @@ ${text2}</tr>
       },
       completion: provideSqlCompletions
     });
+    editor.setPlaceholder(defaultNativeStatement(activeConnection()));
     renderEditorTabs();
   }
   function runSelectionOrStatement() {
