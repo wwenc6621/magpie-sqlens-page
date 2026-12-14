@@ -33908,6 +33908,28 @@ ${text2}</tr>
       notify(t("Image export failed: {0}", errorText(error)), "err");
     }
   }
+  async function copyImageToClipboard(filename, dataUrl) {
+    if (!dataUrl) {
+      notify(t("The image is empty and cannot be exported"), "err");
+      return false;
+    }
+    try {
+      const response = await api("/export/results", {
+        method: "POST",
+        body: {
+          clipboard: true,
+          filename: filename || "diagram.png",
+          base64: dataUrl
+        }
+      });
+      console.info("[panel-bridge] image copied to system clipboard", response?.export?.bytes);
+      return true;
+    } catch (error) {
+      console.error("[panel-bridge] image clipboard copy failed", errorText(error));
+      notify(t("Copy failed. Check clipboard permissions."), "err");
+      return false;
+    }
+  }
   function rowsForExport(message, context) {
     const payload = message.data || {};
     if (Array.isArray(payload.rows) && Array.isArray(payload.columns)) {
@@ -34254,6 +34276,13 @@ ${text2}</tr>
         return;
       case "saveImage":
         await saveImageFile(message.data?.fileName, message.data?.base64);
+        return;
+      case "copyImage":
+        emit({
+          type: "copyImageResult",
+          instanceId: message.instanceId,
+          success: await copyImageToClipboard(message.data?.fileName, message.data?.base64)
+        });
         return;
       case "mcpGetStatus":
         await loadMcpStatus(message.instanceId);

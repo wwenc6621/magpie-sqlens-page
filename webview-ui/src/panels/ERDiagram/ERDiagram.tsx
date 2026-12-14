@@ -137,18 +137,24 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
     window.setTimeout(() => setNotice(null), 2600);
   }, []);
 
+  useEffect(() => onMessage(message => {
+    if (message?.instanceId !== instanceId || message.type !== 'copyImageResult') { return; }
+    reportNotice(
+      message.success ? 'ok' : 'error',
+      message.success ? t('Copied') : t('Copy failed. Check clipboard permissions.'),
+    );
+  }), [instanceId, reportNotice]);
+
   const handleCopyImage = useCallback(async () => {
     const canvas = buildCanvas();
     if (!canvas) { return; }
-    try {
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) { throw new Error('Could not encode the image.'); }
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      reportNotice('ok', 'Diagram copied to clipboard.');
-    } catch (err) {
-      reportNotice('error', `Copy failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }, [buildCanvas, reportNotice]);
+    // 宿主页面运行在受限 iframe 中，异步剪贴板可能被策略拒绝；统一由
+    // daemon 写入系统剪贴板，结果通过 copyImageResult 回传。
+    post({
+      type: 'copyImage',
+      data: { base64: canvas.toDataURL('image/png'), fileName: 'er-diagram.png' },
+    });
+  }, [buildCanvas, post]);
 
   const handleExportPng = useCallback(() => {
     const canvas = buildCanvas();

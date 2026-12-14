@@ -11246,11 +11246,14 @@ var ERDiagramService = class {
 };
 
 // daemon/src/services/exportResults.ts
+import { execFileSync } from "node:child_process";
+import * as fsModule from "node:fs";
 import { mkdirSync as mkdirSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { homedir as homedir7 } from "node:os";
 import { basename as basename2, extname, join as join7 } from "node:path";
 var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set([".csv", ".tsv", ".json", ".xml", ".sql", ".txt", ".png"]);
 var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+var PNG_COPY_COMMAND = "/usr/bin/osascript";
 function cellText(value) {
   if (value === null || value === void 0) {
     return "";
@@ -11329,6 +11332,36 @@ function decodePngDataUrl(value) {
   }
   return buffer;
 }
+function copyPngToClipboard(buffer) {
+  if (process.platform !== "darwin") {
+    return false;
+  }
+  const tempFile = join7(
+    process.env.TMPDIR || "/tmp",
+    `sqlens-clipboard-${process.pid}-${Date.now()}.png`
+  );
+  writeFileSync5(tempFile, buffer, { mode: 384 });
+  try {
+    const script = `set the clipboard to (read (POSIX file "${tempFile}") as \xABclass PNGf\xBB)`;
+    execFileSync(PNG_COPY_COMMAND, ["-e", script], { stdio: "ignore", timeout: 1e4 });
+    return true;
+  } catch (error) {
+    Logger.getInstance().logError(
+      `\u590D\u5236 PNG \u5230\u7CFB\u7EDF\u526A\u8D34\u677F\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`,
+      error
+    );
+    return false;
+  } finally {
+    try {
+      const { unlinkSync: unlinkSync2 } = requireNodeFs();
+      unlinkSync2(tempFile);
+    } catch {
+    }
+  }
+}
+function requireNodeFs() {
+  return fsModule;
+}
 function writeUnique(directory, filename, content) {
   const extension = extname(filename);
   const stem = basename2(filename, extension);
@@ -11359,6 +11392,23 @@ var ExportResultsService = class {
    * @param directory 目标目录，测试可显式传入；默认使用系统下载目录
    */
   save(input, directory) {
+    const clipboard = input.clipboard === true;
+    if (clipboard && typeof input.base64 === "string") {
+      const buffer = decodePngDataUrl(input.base64);
+      const copiedToClipboard = copyPngToClipboard(buffer);
+      if (!copiedToClipboard) {
+        throw new Error("\u5F53\u524D\u7CFB\u7EDF\u4E0D\u652F\u6301\u76F4\u63A5\u590D\u5236\u56FE\u7247");
+      }
+      this.logger.logInfo(`\u590D\u5236\u56FE\u8868 PNG \u5230\u7CFB\u7EDF\u526A\u8D34\u677F\uFF08${buffer.length} \u5B57\u8282\uFF09`);
+      return {
+        filename: safeFilename(input.filename || "chart.png"),
+        path: "",
+        directory: "",
+        bytes: buffer.length,
+        rowCount: 0,
+        copiedToClipboard: true
+      };
+    }
     const targetDir = directory || process.env.SQLENS_EXPORT_DIR || join7(homedir7(), "Downloads");
     mkdirSync5(targetDir, { recursive: true });
     const providedBase64 = typeof input.base64 === "string" ? input.base64 : null;

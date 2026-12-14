@@ -1133,6 +1133,35 @@ async function saveImageFile(filename, dataUrl) {
   }
 }
 
+/**
+ * 由本机 daemon 把 PNG 写入系统剪贴板。
+ *
+ * 受限 iframe 无法使用异步剪贴板；这里把 canvas 的 PNG data URL 发给
+ * daemon，由其调用 macOS 系统命令完成复制，并把真实结果回传页面。
+ */
+async function copyImageToClipboard(filename, dataUrl) {
+  if (!dataUrl) {
+    notify(t("The image is empty and cannot be exported"), "err");
+    return false;
+  }
+  try {
+    const response = await api("/export/results", {
+      method: "POST",
+      body: {
+        clipboard: true,
+        filename: filename || "diagram.png",
+        base64: dataUrl,
+      },
+    });
+    console.info("[panel-bridge] image copied to system clipboard", response?.export?.bytes);
+    return true;
+  } catch (error) {
+    console.error("[panel-bridge] image clipboard copy failed", errorText(error));
+    notify(t("Copy failed. Check clipboard permissions."), "err");
+    return false;
+  }
+}
+
 /** 读取结果行；React 导出时直接携带当前结果。 */
 function rowsForExport(message, context) {
   const payload = message.data || {};
@@ -1505,6 +1534,13 @@ async function post(message) {
       return;
     case "saveImage":
       await saveImageFile(message.data?.fileName, message.data?.base64);
+      return;
+    case "copyImage":
+      emit({
+        type: "copyImageResult",
+        instanceId: message.instanceId,
+        success: await copyImageToClipboard(message.data?.fileName, message.data?.base64),
+      });
       return;
     case "mcpGetStatus":
       await loadMcpStatus(message.instanceId);
