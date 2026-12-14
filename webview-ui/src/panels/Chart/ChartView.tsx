@@ -44,11 +44,13 @@ const KIND_LABEL: Record<ChartKind, string> = {
 export default function ChartView({ instanceId = 'default' }: { instanceId?: string }) {
   const [payload, setPayload] = useState<ChartPayload | null>(null);
   const [config, setConfig] = useState<ChartConfig | null>(null);
+  const [dimensionOpen, setDimensionOpen] = useState(false);
   const [valuesOpen, setValuesOpen] = useState(false);
   const [themeTick, setThemeTick] = useState(0);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const dimensionRef = useRef<HTMLDivElement | null>(null);
   const valuesRef = useRef<HTMLDivElement | null>(null);
 
   const post = useCallback((message: any) => postMessage({ ...message, instanceId }), [instanceId]);
@@ -68,17 +70,21 @@ export default function ChartView({ instanceId = 'default' }: { instanceId?: str
     return unsub;
   }, [instanceId, post]);
 
-  // Close the values dropdown on outside click.
+  // Close the dropdown menus on outside click.
   useEffect(() => {
-    if (!valuesOpen) { return; }
+    if (!dimensionOpen && !valuesOpen) { return; }
     const dismiss = (e: MouseEvent) => {
-      if (valuesRef.current && !valuesRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (dimensionOpen && dimensionRef.current && !dimensionRef.current.contains(target)) {
+        setDimensionOpen(false);
+      }
+      if (valuesOpen && valuesRef.current && !valuesRef.current.contains(target)) {
         setValuesOpen(false);
       }
     };
     window.addEventListener('mousedown', dismiss);
     return () => window.removeEventListener('mousedown', dismiss);
-  }, [valuesOpen]);
+  }, [dimensionOpen, valuesOpen]);
 
   // Report the current chart config so the host can reuse it if the user adds
   // this chart to a dashboard.
@@ -178,30 +184,51 @@ export default function ChartView({ instanceId = 'default' }: { instanceId?: str
           </div>
 
           {config.kind !== 'pie' && (
-            <label className="chart-field">
+            <div className="chart-field chart-dimension" ref={dimensionRef}>
               <span className="chart-field-label">{t('Dimension')}</span>
-              <select
-                className="chart-select"
-                value={config.x ?? ''}
-                onChange={e => update({ x: e.target.value || undefined })}
+              <button
+                type="button"
+                className="chart-dropdown-btn"
+                onClick={() => {
+                  setValuesOpen(false);
+                  setDimensionOpen(v => !v);
+                }}
               >
-                <option value="">{t('(row index)')}</option>
-                {payload.columns.map(col => (
-                  <option key={col.name} value={col.name}>{col.name}</option>
-                ))}
-              </select>
-            </label>
+                <span className="chart-dropdown-text">{config.x ?? t('(row index)')}</span>
+                <Icon name="chevronDown" size={12} />
+              </button>
+              {dimensionOpen && (
+                <div className="chart-dropdown-menu">
+                  <button
+                    type="button"
+                    className={`chart-dropdown-item${!config.x ? ' active' : ''}`}
+                    onClick={() => { update({ x: undefined }); setDimensionOpen(false); }}
+                  >{t('(row index)')}</button>
+                  {payload.columns.map(col => (
+                    <button
+                      key={col.name}
+                      type="button"
+                      className={`chart-dropdown-item${config.x === col.name ? ' active' : ''}`}
+                      onClick={() => { update({ x: col.name }); setDimensionOpen(false); }}
+                    >{col.name}</button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="chart-field chart-values" ref={valuesRef}>
             <span className="chart-field-label">{t('Values')}</span>
             <button
               type="button"
-              className="chart-values-btn"
-              onClick={() => setValuesOpen(v => !v)}
+              className="chart-dropdown-btn"
+              onClick={() => {
+                setDimensionOpen(false);
+                setValuesOpen(v => !v);
+              }}
               disabled={numericCols.length <= 1}
             >
-              <span className="chart-values-text">{config.y.join(', ')}</span>
+              <span className="chart-dropdown-text">{config.y.join(', ')}</span>
               <Icon name="chevronDown" size={12} />
             </button>
             {valuesOpen && numericCols.length > 1 && (
