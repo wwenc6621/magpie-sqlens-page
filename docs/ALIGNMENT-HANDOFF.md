@@ -203,7 +203,7 @@ daemon 新增接口：
 
 - 页签实例 id 为 `er-diagram-${connectionId}-${schema || "all"}`，同一连接与范围重复打开只刷新已有页签。
 - 面板发送 `ready` 后按连接与范围请求接口，成功回发 `erDiagramData`，失败回发 `error`，文案为“加载 ER 图失败：…”。
-- `saveImage` 复用 `downloadBase64`，导出文件名为 `er-diagram.png`。
+- `saveImage` 统一请求 `/export/results`，由 daemon 写入下载目录，导出文件名为 `er-diagram.png`。
 
 页面入口位于左栏 Schema 操作区，按钮为 `data-action="er-diagram"`。MySQL/MariaDB 取当前数据库，PostgreSQL/SQL Server 仅在恰好展开一个 schema 时限定范围，其余情况扫描连接整体。
 
@@ -212,7 +212,7 @@ daemon 新增接口：
 - 本机 MySQL `mall` 库渲染 26 张表，页签标题“ER 图 · mall”，表框、列与主键标记正常。
 - 临时库 `er_diagram_test` 含 `users`、`orders`、`items` 三张表与两条外键，ER 图渲染 3 张表、2 条连线，连线方向正确。
 - 重复点击 ER 图按钮，页签数量保持 3 个，当前页签仍为 3 张表与 2 条连线。
-- 点击“导出 PNG”触发 `er-diagram.png` 下载，内容为 PNG data URL。
+- 点击“导出 PNG”由 daemon 写入 `er-diagram.png`，页面提示真实路径。
 - SQLite `llm-gateway.db` 渲染 9 张表；该库未声明外键，因此没有连线。
 - `node --test tests/erDiagram.test.mjs` 6 项通过；`npm test` 97 项通过；`npx tsc --noEmit` 与构建均通过。
 

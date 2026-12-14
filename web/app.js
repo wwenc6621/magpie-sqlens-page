@@ -32749,18 +32749,32 @@ ${text2}</tr>
       return ok;
     }
   }
-  function downloadBase64(filename, dataUrl) {
+  async function saveImageFile(filename, dataUrl) {
     if (!dataUrl) {
+      notify(locale() === "zh" ? "\u56FE\u7247\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u5BFC\u51FA" : "Nothing to export", "err");
       return;
     }
-    const link2 = document.createElement("a");
-    link2.href = dataUrl;
-    link2.download = filename || "diagram.png";
-    link2.style.display = "none";
-    document.body.appendChild(link2);
-    link2.click();
-    link2.remove();
-    console.info("[panel-bridge] download image", link2.download);
+    try {
+      const response = await api("/export/results", {
+        method: "POST",
+        body: {
+          filename: filename || "diagram.png",
+          base64: dataUrl
+        }
+      });
+      const file = response?.export || {};
+      console.info("[panel-bridge] image exported", file.path, file.bytes);
+      notify(
+        locale() === "zh" ? `\u5DF2\u5BFC\u51FA ${file.filename || filename || "\u56FE\u7247"} \u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}` : `Exported ${file.filename || filename || "image"} to ${file.directory || "Downloads"}`,
+        "ok"
+      );
+    } catch (error) {
+      console.error("[panel-bridge] image export failed", errorText(error));
+      notify(
+        locale() === "zh" ? `\u5BFC\u51FA\u56FE\u7247\u5931\u8D25\uFF1A${errorText(error)}` : `Image export failed: ${errorText(error)}`,
+        "err"
+      );
+    }
   }
   function rowsForExport(message, context) {
     const payload = message.data || {};
@@ -33107,7 +33121,7 @@ ${text2}</tr>
         await removeDashboardWidget(message);
         return;
       case "saveImage":
-        downloadBase64(message.data?.fileName, message.data?.base64);
+        await saveImageFile(message.data?.fileName, message.data?.base64);
         return;
       case "mcpGetStatus":
         await loadMcpStatus(message.instanceId);

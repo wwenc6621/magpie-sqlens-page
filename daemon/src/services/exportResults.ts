@@ -9,6 +9,7 @@ export interface ExportRequest {
   rows?: unknown;
   tableName?: unknown;
   text?: unknown;
+  base64?: unknown;
   filename?: unknown;
 }
 
@@ -23,7 +24,10 @@ export interface ExportFile {
 type ExportFormat = 'csv' | 'tsv' | 'json' | 'sql';
 
 /** 允许写入下载目录的导出扩展名。 */
-const ALLOWED_EXTENSIONS = new Set(['.csv', '.tsv', '.json', '.xml', '.sql', '.txt']);
+const ALLOWED_EXTENSIONS = new Set(['.csv', '.tsv', '.json', '.xml', '.sql', '.txt', '.png']);
+
+/** PNG 文件头，用于拒绝伪装成图片的任意内容。 */
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** 把单元格值转换为导出文本，对象按 JSON 序列化。 */
 function cellText(value: unknown): string {
@@ -111,15 +115,45 @@ function safeFilename(value: unknown): string {
     : `${candidate}.txt`;
 }
 
-/** 在目标目录内生成不覆盖已有文件的路径，并以独占方式写入。 */
-function writeUnique(directory: string, filename: string, text: string): { filename: string; path: string } {
+/**
+ * 解析图表导出的 PNG data URL。
+ *
+ * 页面只允许传 `data:image/png;base64,`，并校验解码后的文件头，避免把
+ * 任意二进制内容写进下载目录。
+ */
+function decodePngDataUrl(value: string): Buffer {
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/i.exec(value.trim());
+  if (!match) {
+    throw new Error('仅支持 PNG data URL');
+  }
+  const payload = match[1].replace(/\s+/g, '');
+  if (!payload || payload.length % 4 !== 0) {
+    throw new Error('PNG base64 内容不合法');
+  }
+  const buffer = Buffer.from(payload, 'base64');
+  if (buffer.length <= PNG_SIGNATURE.length || !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+    throw new Error('PNG 文件头不合法');
+  }
+  return buffer;
+}
+
+/** 在目标目录内生成不覆盖已有文件的路径，并以独占方式写入文本或二进制内容。 */
+function writeUnique(
+  directory: string,
+  filename: string,
+  content: string | Buffer,
+): { filename: string; path: string } {
   const extension = extname(filename);
   const stem = basename(filename, extension);
   for (let index = 0; index < 1000; index += 1) {
     const candidate = index === 0 ? filename : `${stem} (${index})${extension}`;
     const target = join(directory, candidate);
     try {
-      writeFileSync(target, text, { encoding: 'utf8', flag: 'wx' });
+      if (typeof content === 'string') {
+        writeFileSync(target, content, { encoding: 'utf8', flag: 'wx' });
+      } else {
+        writeFileSync(target, content, { flag: 'wx' });
+      }
       return { filename: candidate, path: target };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
@@ -147,6 +181,18 @@ export class ExportResultsService {
   save(input: ExportRequest, directory?: string): ExportFile {
     const targetDir = directory || process.env.SQLENS_EXPORT_DIR || join(homedir(), 'Downloads');
     mkdirSync(targetDir, { recursive: true });
+
+    const providedBase64 = typeof input.base64 === 'string' ? input.base64 : null;
+    if (providedBase64 !== null) {
+      const buffer = decodePngDataUrl(providedBase64);
+      const targetName = safeFilename(input.filename || 'chart.png');
+      if (extname(targetName).toLowerCase() !== '.png') {
+        throw new Error('图表导出仅支持 .png 文件');
+      }
+      const { filename, path } = writeUnique(targetDir, targetName, buffer);
+      this.logger.logInfo(`导出图表 PNG：${path}（${buffer.length} 字节）`);
+      return { filename, path, directory: targetDir, bytes: buffer.length, rowCount: 0 };
+    }
 
     const providedText = typeof input.text === 'string' ? input.text : null;
     if (providedText !== null) {
