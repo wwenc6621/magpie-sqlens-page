@@ -243,12 +243,12 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
             >
               <div className={`table-box-header ${showComments && table.comment ? 'has-comment' : ''}`}>
                 <span className="icon"><Icon name="database" size={14} /></span>
+                <span className="name" title={table.name}>{table.name}</span>
                 {showComments && table.comment && (
                   <span className="table-comment" title={table.comment}>
                     {clipTableComment(table.comment)}
                   </span>
                 )}
-                <span className="name" title={table.name}>{table.name}</span>
               </div>
               <div className="table-box-columns">
                 {table.columns.map(col => (
