@@ -1220,6 +1220,19 @@ export const messages = Object.freeze({
   "Count documents": "统计文档",
   "Distinct query": "去重查询",
   "Count rows": "统计行数",
+  "List database connections available in Sqlens. Returns id, name, type and database; credentials are never returned.": "列出 Sqlens 中可用的数据库连接，返回 id、名称、类型和数据库；不会返回凭据。",
+  "List databases on an open connection. Call connect first when the connection is closed. For MySQL and ClickHouse this is also the schema namespace; for SQLite it returns the database file name.": "列出已打开连接中的数据库。连接未打开时请先调用 connect。MySQL 与 ClickHouse 中数据库同时是 schema 命名空间；SQLite 返回数据库文件名。",
+  "List databases on an open connection. For MySQL and ClickHouse this is also the schema namespace; for SQLite it returns the database file name.": "列出已打开连接中的数据库。MySQL 与 ClickHouse 中数据库同时是 schema 命名空间；SQLite 返回数据库文件名。",
+  "Switch the current database on a connected connection. Call list_databases first to see the available databases.": "切换已连接连接上的当前数据库。请先调用 list_databases 查看可用数据库。",
+  "List logical schemas on an open connection. SQLite returns \"main\"; MySQL and ClickHouse return none because the database is the namespace.": "列出已打开连接中的逻辑 schema。SQLite 返回 \"main\"；MySQL 与 ClickHouse 返回空，因为数据库即命名空间。",
+  "List tables and views in a schema. Omit schema to use the default schema.": "列出指定 schema 中的表和视图。省略 schema 时使用默认 schema。",
+  "Describe columns, primary key and indexes of a table.": "描述表的列、主键和索引。",
+  "Get the execution plan of a read query WITHOUT executing it. SQL connections use EXPLAIN (SQLite: EXPLAIN QUERY PLAN); SQL Server uses SET STATISTICS PROFILE; MongoDB explains a find/aggregate call; Elasticsearch profiles a search request.": "在不执行查询的情况下获取只读查询的执行计划。SQL 连接使用 EXPLAIN（SQLite 使用 EXPLAIN QUERY PLAN）；SQL Server 使用 SET STATISTICS PROFILE；MongoDB 解析 find/aggregate 调用；Elasticsearch 分析 search 请求。",
+  "Search table and column names by keyword in the current schema.": "在当前 schema 中按关键字搜索表名和列名。",
+  "Get row count and index metadata for a table. Helps judge data volume before writing queries.": "获取表的行数和索引元数据，便于在编写查询前判断数据量。",
+  "Run one read-only SQL statement. Results are capped by maxRows. Use LIMIT for large tables.": "执行一条只读 SQL 语句。结果受 maxRows 限制，大表请使用 LIMIT。",
+  "Run one write statement. Disabled unless writes or DDL are enabled in the plugin settings; UPDATE/DELETE must have a WHERE clause.": "执行一条写语句。插件设置未开启写权限或 DDL 时不可用；UPDATE/DELETE 必须带 WHERE 子句。",
+  "Run one write statement. Disabled unless allowWrite is on in the plugin settings; UPDATE/DELETE must have a WHERE clause.": "执行一条写语句。插件设置未开启 allowWrite 时不可用；UPDATE/DELETE 必须带 WHERE 子句。",
 });
 
 /**

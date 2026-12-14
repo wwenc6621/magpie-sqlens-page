@@ -199,7 +199,7 @@ export default function McpServerView({ instanceId = 'mcp-server' }: { instanceI
           {data.tools.map(tool => (
             <li key={tool.name} className="mcp-tool">
               <code className="mcp-tool-name">{tool.name}</code>
-              <span className="mcp-tool-desc" title={tool.description}>{tool.description}</span>
+              <span className="mcp-tool-desc" title={t(tool.description)}>{t(tool.description)}</span>
             </li>
           ))}
         </ul>

@@ -134,6 +134,30 @@ test("React 面板调用键全部收录在统一字典", async () => {
   assert.deepEqual(missing, []);
 });
 
+test("MCP 工具描述在中文环境下均有译文", async () => {
+  const locale = await loadLocaleModule();
+  const sources = [
+    await readFile(new URL("../daemon/src/tools.ts", import.meta.url), "utf8"),
+    await readFile(new URL("../lib/tools.mjs", import.meta.url), "utf8"),
+  ];
+  const descriptions = new Set();
+  for (const source of sources) {
+    for (const [pattern, decode] of [
+      [/name:\s*'[\w]+',\s*description:\s*'((?:[^'\\]|\\.)*)'/gs, raw => raw.replace(/\\'/g, "'").replace(/\\\\/g, "\\")],
+      [/name:\s*"[\w]+",\s*description:\s*"((?:[^"\\]|\\.)*)"/gs, raw => JSON.parse(`"${raw}"`)],
+    ]) {
+      let match;
+      while ((match = pattern.exec(source))) {
+        descriptions.add(decode(match[1]));
+      }
+    }
+  }
+  assert.ok(descriptions.size >= 11);
+  locale.setLocale("zh");
+  const missing = [...descriptions].filter(description => locale.t(description) === description);
+  assert.deepEqual(missing, []);
+});
+
 test("静态外壳接入 data-i18n 并在启动时翻译", () => {
   assert.match(htmlSource, /data-i18n="发送"/);
   assert.match(htmlSource, /data-i18n-placeholder="筛选连接、表与收藏"/);
