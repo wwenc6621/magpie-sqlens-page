@@ -291,6 +291,51 @@
       "\u8FDE\u63A5": "Connections",
       "\u6536\u85CF SQL": "Saved SQL",
       "\u7F16\u8F91\u5668": "Editor",
+      "\u8FDE\u63A5\u4E0E\u7ED3\u6784": "Connections and structure",
+      "\u5237\u65B0\u8FDE\u63A5": "Refresh connections",
+      "\u8BBE\u7F6E": "Settings",
+      "\u6253\u5F00 AI \u5BF9\u8BDD": "Open AI chat",
+      "\u7B5B\u9009\u8FDE\u63A5\u3001\u8868\u4E0E\u6536\u85CF": "Filter connections, tables and saved SQL",
+      "\u62D6\u52A8\u8C03\u6574\u9AD8\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4": "Drag to resize, double-click to reset",
+      "\u8C03\u6574\u8FDE\u63A5\u4E0E Schema \u7684\u9AD8\u5EA6": "Resize connections and schema",
+      "\u8C03\u6574 Schema \u4E0E\u6536\u85CF\u7684\u9AD8\u5EA6": "Resize schema and saved SQL",
+      "\u672A\u8FDE\u63A5": "Not connected",
+      "\u6267\u884C\u4E2D": "Running",
+      "\u5DF2\u8FDE\u63A5": "Connected",
+      "\u672A\u9009\u62E9\u8FDE\u63A5": "No connection selected",
+      "\u5DF2\u53D6\u6D88": "Cancelled",
+      "\u751F\u6210\u6267\u884C\u8BA1\u5212": "Generating query plan",
+      "\u8BA1\u5212\u5DF2\u751F\u6210": "Query plan generated",
+      "\u8BA1\u5212\u5931\u8D25": "Query plan failed",
+      "\u8C03\u6574\u5DE6\u4FA7\u5BBD\u5EA6": "Resize sidebar",
+      "SQL \u7F16\u8F91\u5668\u4E0E\u63A7\u5236\u53F0": "SQL editor and console",
+      "AI \u52A9\u624B": "AI assistant",
+      "\u5386\u53F2\u4F1A\u8BDD": "Chat history",
+      "\u65B0\u5EFA\u4F1A\u8BDD": "New chat",
+      "\u63CF\u8FF0\u8981\u751F\u6210\u7684\u67E5\u8BE2\uFF0CEnter \u53D1\u9001\uFF0CShift+Enter \u6362\u884C": "Describe the query to generate. Enter to send, Shift+Enter for a new line",
+      "\u9009\u62E9\u6A21\u578B": "Select model",
+      "\u53D1\u9001": "Send",
+      "\u6E05\u7A7A\u5386\u53F2\u4F1A\u8BDD": "Clear chat history",
+      "\u5173\u95ED\u5386\u53F2\u4F1A\u8BDD": "Close chat history",
+      "\u62D6\u52A8\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4": "Drag to resize the chat pane, double-click to reset",
+      "\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6": "Resize chat pane",
+      "\u8FD4\u56DE\u884C\u6570\u4E0A\u9650": "Row limit",
+      "\u67E5\u770B\u6267\u884C\u8BA1\u5212": "View query plan",
+      "\u8BA1\u5212": "Plan",
+      "\u6574\u7406\u7F29\u8FDB": "Format indentation",
+      "\u6574\u7406": "Format",
+      "\u6536\u85CF\u5F53\u524D SQL": "Save current SQL",
+      "\u6536\u85CF": "Save",
+      "\u6253\u5F00\u4EEA\u8868\u76D8": "Open dashboard",
+      "\u4EEA\u8868\u76D8": "Dashboard",
+      "\u53D6\u6D88\u5F53\u524D\u67E5\u8BE2": "Cancel current query",
+      "\u8FD0\u884C\u9009\u533A\u6216\u5F53\u524D\u8BED\u53E5\uFF08\u2318\u21B5 \u6216 \u2318R\uFF09\uFF0C\u5168\u90E8\u6267\u884C\uFF08\u21E7\u2318\u21B5\uFF09": "Run selection or current statement (\u2318\u21B5 or \u2318R); run all (\u21E7\u2318\u21B5)",
+      "\u8FD0\u884C": "Run",
+      "SQL \u9875\u7B7E": "SQL tabs",
+      "\u884C 1\uFF0C\u5217 1": "Line 1, Column 1",
+      "\u8C03\u6574\u7F16\u8F91\u5668\u9AD8\u5EA6": "Resize editor",
+      "MCP \u914D\u7F6E": "MCP configuration",
+      "AI \u6D3B\u52A8": "AI activity",
       "\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5": "No connections to import",
       "\u542B\u5BC6\u7801": "Contains password",
       "JSON \u89C6\u56FE\u6309\u5F53\u524D\u9875\u5C55\u793A": "JSON view shows the current page",
@@ -33539,7 +33584,21 @@ ${text2}</tr>
       return;
     }
     dom.globalDot.dataset.state = mode;
-    dom.globalStatus.textContent = text2;
+    dom.globalStatus.textContent = t(text2);
+  }
+  function translateStaticShell() {
+    document.querySelectorAll("[data-i18n]").forEach((node) => {
+      node.textContent = t(node.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+      node.title = t(node.dataset.i18nTitle);
+    });
+    document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
+      node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+      node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
+    });
   }
   function activeConnection() {
     return state.connections.find((item) => item.id === state.activeId) || state.connections.find((item) => item.connected) || null;
@@ -34093,13 +34152,13 @@ ${text2}</tr>
   }
   function updateContext() {
     const conn = activeConnection();
-    const target = conn ? `${conn.type}${state.currentDatabase ? ` \xB7 ${state.currentDatabase}` : ""}` : "\u672A\u9009\u62E9\u8FDE\u63A5";
+    const target = conn ? `${conn.type}${state.currentDatabase ? ` \xB7 ${state.currentDatabase}` : ""}` : t("\u672A\u9009\u62E9\u8FDE\u63A5");
     dom.editorTarget.textContent = target;
     dom.editorDialect.innerHTML = conn ? editorSyntaxBadge(conn) : "";
     if (!conn?.connected) {
       setStatus(state.query.running ? "run" : "idle", state.query.running ? "\u6267\u884C\u4E2D" : "\u672A\u8FDE\u63A5");
     } else if (!state.query.running) {
-      setStatus("ok", `${conn.name} \u5DF2\u8FDE\u63A5`);
+      setStatus("ok", `${conn.name} ${t("\u5DF2\u8FDE\u63A5")}`);
     }
     window.dispatchEvent(new CustomEvent("sqlens:connection-changed"));
   }
@@ -40273,6 +40332,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     wireNativeContextMenuGuard();
     const initial = readInitialTheme();
     setLocale(initial.lang || localeFromHash());
+    translateStaticShell();
     if (!initial.token) {
       toast(t("\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00"), "err");
       setStatus("err", t("\u672A\u6388\u6743"));
@@ -40288,6 +40348,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       applyTheme({ dark: theme2.dark, tokens: theme2.tokens });
       if (theme2.lang) {
         setLocale(theme2.lang);
+        translateStaticShell();
       }
     });
     await waitForWorkbench();

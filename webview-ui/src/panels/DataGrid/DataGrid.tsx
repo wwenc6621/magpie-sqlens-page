@@ -530,9 +530,11 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         setUndoStack([]);
         setRedoStack([]);
         if (nextLoadingRows) {
-          addLog('info', 'Loading table rows...', msg.querySql);
+          addLog('info', t('Loading table rows...'), msg.querySql);
         } else {
-          addLog('success', `Loaded ${r.rows.length.toLocaleString()} row${r.rows.length === 1 ? '' : 's'}`, msg.querySql, r.executionTime);
+          addLog('success', r.rows.length === 1
+            ? t('Loaded {0} row', r.rows.length.toLocaleString())
+            : t('Loaded {0} rows', r.rows.length.toLocaleString()), msg.querySql, r.executionTime);
         }
       } else if (msg.type === 'pageData') {
         setAwaitingInitialResult(false);
@@ -563,10 +565,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         setSelectedRows(new Set());
         setSelectionStart(null);
         setSelectionEnd(null);
-        addLog('success', `Loaded page ${msg.page + 1}: ${r.rows.length.toLocaleString()} row${r.rows.length === 1 ? '' : 's'}`, msg.querySql, r.executionTime);
+        addLog('success', r.rows.length === 1
+          ? t('Loaded page {0}: {1} row', msg.page + 1, r.rows.length.toLocaleString())
+          : t('Loaded page {0}: {1} rows', msg.page + 1, r.rows.length.toLocaleString()), msg.querySql, r.executionTime);
       } else if (msg.type === 'totalRowsCount') {
         setTotalRows(msg.data.totalRows);
-        addLog('info', `Counted ${Number(msg.data.totalRows).toLocaleString()} total row${msg.data.totalRows === 1 ? '' : 's'}`, msg.querySql);
+        addLog('info', t('Counted {0} total rows', Number(msg.data.totalRows).toLocaleString()), msg.querySql);
       } else if (msg.type === 'rowSelected') {
         // Quick View auto-updated by extension, no local state change needed
       } else if (msg.type === 'copyResult') {
@@ -574,14 +578,16 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       } else if (msg.type === 'ddlData') {
         setDdlText(msg.data.ddl || '');
         setDdlLoading(false);
-        addLog('info', 'Loaded table DDL');
+        addLog('info', t('Loaded table DDL'));
       } else if (msg.type === 'previewSQLResult') {
         const sql = msg.data?.sql || '';
         const count = Number(msg.data?.count || 0);
         setSqlPreview({ open: true, loading: false, sql, count });
-        addLog('info', count > 0 ? `Previewed ${count} SQL change${count === 1 ? '' : 's'}` : 'No SQL changes to preview', sql || undefined);
+        addLog('info', count > 0
+          ? (count === 1 ? t('Previewed {0} SQL change', count) : t('Previewed {0} SQL changes', count))
+          : t('No SQL changes to preview'), sql || undefined);
       } else if (msg.type === 'previewSQLError') {
-        const error = msg.data?.message || 'Failed to preview SQL';
+        const error = msg.data?.message || t('Failed to preview SQL');
         setSqlPreview({ open: true, loading: false, sql: '', count: 0, error });
         addLog('error', error, msg.querySql || msg.data?.querySql);
       } else if (msg.type === 'error') {
@@ -1022,8 +1028,8 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     // does not resolve to a single editable table).
     const pendingCount = rows.filter(r => r.status !== 'unchanged').length;
     addLog('info', pendingCount > 0
-      ? `Saving ${pendingCount} change${pendingCount === 1 ? '' : 's'}...`
-      : 'No changes to save');
+      ? (pendingCount === 1 ? t('Saving {0} change...', pendingCount) : t('Saving {0} changes...', pendingCount))
+      : t('No changes to save'));
     post({ type: 'saveChanges', data: { rows: rows.map(r => ({ status: r.status, data: r.data, original: r.original, changedCols: Array.from(r.changedCols) })) } });
   }, [rows]);
 
@@ -1642,7 +1648,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     if (!bounds) return null;
     const text = getSelectionText(fallbackVisIdx, fallbackColIdx);
     const isRange = bounds.startRow !== bounds.endRow || bounds.startCol !== bounds.endCol;
-    void writeClipboard(text, isRange ? 'Copied range' : 'Copied cell');
+    void writeClipboard(text, isRange ? t('Copied range') : t('Copied cell'));
     return text;
   }, [getSelectionBounds, getSelectionText, writeClipboard]);
 
@@ -1723,8 +1729,8 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       }).join('\n');
     }
 
-    const label = rowsData.length === 1 ? 'row' : `${rowsData.length} rows`;
-    void writeClipboard(output, `Copied ${format.toUpperCase()} (${label})`);
+    const label = rowsData.length === 1 ? t('1 row') : t('{0} rows', rowsData.length);
+    void writeClipboard(output, t('Copied {0} ({1})', format.toUpperCase(), label));
   }, [result, pageRows, tableName, visibleColumnIndices, formatDelimitedCell, writeClipboard]);
 
   const copyRowAs = useCallback((format: CopyFormat, visIdx: number) => {
@@ -1736,7 +1742,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     setCsvMenuOpen(false);
     const label = format.toUpperCase();
     if (scope === 'all' && tableName) {
-      showStatus('info', `Copy all ${label} started...`);
+      showStatus('info', t('Copy all {0} started...', label));
       post({
         type: 'copyTableData',
         data: {
@@ -1752,14 +1758,14 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
 
     const items = scope === 'all' ? getAllClientRowsForCopy() : pageRows;
     const text = buildDelimited(items, includeHeader, format);
-    void writeClipboard(text, scope === 'all' ? `Copied all rows as ${label}` : `Copied current page as ${label}`);
+    void writeClipboard(text, scope === 'all' ? t('Copied all rows as {0}', label) : t('Copied current page as {0}', label));
   }, [result, tableName, sortStates, whereFilter, sqlColumnFilters, getAllClientRowsForCopy, pageRows, buildDelimited, writeClipboard]);
 
   // ── Export query results to file ──
   const handleExportResults = useCallback((format: 'csv' | 'json' | 'sql') => {
     if (!result) return;
     setCsvMenuOpen(false);
-    showStatus('info', `Exporting as ${format.toUpperCase()}...`);
+    showStatus('info', t('Exporting as {0}...', format.toUpperCase()));
     post({
       type: 'exportQueryResults',
       data: {
@@ -2153,7 +2159,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     );
   }
   if (!result) return <div className="datagrid-empty"><div className="empty-icon"><Icon name="database" size={40} strokeWidth={1.2} /></div><h3>{t('No Results')}</h3><p className="text-muted">{t('Run a query to see results here')}</p></div>;
-  if (result.columns.length === 0 && !loadingRows) return <div className="datagrid-message"><div className="message-icon"><Icon name="checkCircle" size={36} strokeWidth={1.4} /></div><h3>{result.affectedRows} rows affected</h3><p className="text-muted">{result.executionTime}ms</p></div>;
+  if (result.columns.length === 0 && !loadingRows) return <div className="datagrid-message"><div className="message-icon"><Icon name="checkCircle" size={36} strokeWidth={1.4} /></div><h3>{result.affectedRows === 1 ? t('1 row affected') : t('{0} rows affected', result.affectedRows)}</h3><p className="text-muted">{result.executionTime}ms</p></div>;
 
   const latestLog = logEntries[0];
   const selectedLog = logEntries.find(entry => entry.id === selectedLogId) || latestLog;
@@ -2229,7 +2235,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
               <input
                 type="text"
                 className="where-input"
-                placeholder="e.g. id > 100 AND status = 'active'"
+                placeholder={t("e.g. id > 100 AND status = 'active'")}
                 value={whereFilter}
                 onChange={e => setWhereFilter(e.target.value)}
                 onKeyDown={e => {
@@ -2245,7 +2251,11 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             </div>
           )}
           <span className="row-count">
-            {rowFilterApplying ? t('Searching within the current page...') : `${visibleRowsCount.toLocaleString()} rows`}
+            {rowFilterApplying
+              ? t('Searching within the current page...')
+              : visibleRowsCount === 1
+                ? t('1 row')
+                : t('{0} rows', visibleRowsCount.toLocaleString())}
           </span>
           {aiClient && (
             <span className="ai-result-badge" title={t('Read-only AI query result')}>
@@ -2256,9 +2266,9 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         <div className="toolbar-right">
           {hasChanges && (
             <div className="change-indicator">
-              {changeStats.modified > 0 && <span className="badge badge-modified">{changeStats.modified} modified</span>}
-              {changeStats.added > 0 && <span className="badge badge-added">{changeStats.added} added</span>}
-              {changeStats.deleted > 0 && <span className="badge badge-deleted">{changeStats.deleted} deleted</span>}
+              {changeStats.modified > 0 && <span className="badge badge-modified">{t('{0} modified', changeStats.modified)}</span>}
+              {changeStats.added > 0 && <span className="badge badge-added">{t('{0} added', changeStats.added)}</span>}
+              {changeStats.deleted > 0 && <span className="badge badge-deleted">{t('{0} deleted', changeStats.deleted)}</span>}
             </div>
           )}
           {selectedRow >= 0 && (
@@ -2272,7 +2282,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             <button
               className={`toolbar-btn icon-btn${verticalView ? ' btn-active' : ''}`}
               onClick={() => setVerticalView(v => !v)}
-              title={verticalView ? 'Exit Vertical View' : 'Vertical View (records as columns)'}
+              title={verticalView ? t('Exit Vertical View') : t('Vertical View (records as columns)')}
             ><Icon name="columns" /></button>
           )}
           {!aiClient && (
@@ -2572,7 +2582,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                 {!loadingRows && pageRows.length === 0 ? (
                   <tr>
                     <td className="loading-row" colSpan={visibleColumnCount + (showRowActions ? 2 : 1)}>
-                      No rows
+                      {t('No rows')}
                     </td>
                   </tr>
                 ) : pageRows.map((item, visIdx) => {
@@ -2648,7 +2658,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             <div className="dqv-header">
               <div>
                 <h2>{t('Quick View')}</h2>
-                <span>{quickViewData.columns.length} fields</span>
+                <span>{quickViewData.columns.length === 1 ? t('1 field') : t('{0} fields', quickViewData.columns.length)}</span>
               </div>
               <button onClick={closeQuickView} title={t('Close Quick View')}><Icon name="close" size={13} /></button>
             </div>
@@ -2692,7 +2702,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         <div ref={contextMenuRef} className="context-menu" style={{ left: contextMenu.x, top: contextMenu.y }} onClick={e => e.stopPropagation()}>
           {contextMenu.rowVisIdxs ? (
             <>
-              <div className="context-menu-heading">{contextMenu.rowVisIdxs.length} rows selected</div>
+              <div className="context-menu-heading">{contextMenu.rowVisIdxs.length === 1 ? t('{0} row selected', contextMenu.rowVisIdxs.length) : t('{0} rows selected', contextMenu.rowVisIdxs.length)}</div>
               <div className="context-menu-item" onClick={() => { copyRowsAs('csv', contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="copy" size={13} /> {t('Copy as CSV (with header)')} </div>
               <div className="context-menu-item" onClick={() => { copyRowsAs('tsv', contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="copy" size={13} /> {t('Copy as TSV (with header)')} </div>
               <div className="context-menu-item" onClick={() => { copyRowsAs('json', contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="copy" size={13} /> {t('Copy as JSON')} </div>
@@ -2701,7 +2711,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
               <div className="context-menu-item" onClick={() => { copyRowsAs('insert', contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="copy" size={13} /> {t('Copy as SQL INSERT (batch)')} </div>
               <div className="context-menu-item" onClick={() => { copyRowsAs('update', contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="copy" size={13} /> {t('Copy as SQL UPDATE (batch)')} </div>
               <div className="context-menu-separator" />
-              <div className="context-menu-item context-menu-danger" onClick={() => { deleteRows(contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="close" size={13} /> Delete {contextMenu.rowVisIdxs.length} Rows</div>
+              <div className="context-menu-item context-menu-danger" onClick={() => { deleteRows(contextMenu.rowVisIdxs!); setContextMenu(null); }}><Icon name="close" size={13} /> {t('Delete {0} Rows', contextMenu.rowVisIdxs.length)}</div>
             </>
           ) : (
             <>
@@ -2749,7 +2759,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         <div className="datagrid-pagination">
           <div className="pagination-left">
             {tableName && (
-              <div className="view-toggle" role="group" aria-label="Toggle table or DDL view">
+              <div className="view-toggle" role="group" aria-label={t('Toggle table or DDL view')}>
                 <button className={`view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`} onClick={() => switchViewMode('table')} title={t('Table view')}><Icon name="table" size={13} /></button>
                 <button className={`view-toggle-btn ${viewMode === 'ddl' ? 'active' : ''}`} onClick={() => switchViewMode('ddl')} title={t('DDL view')}>{'{}'}</button>
               </div>
@@ -2768,10 +2778,10 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                     </button>
                   ) : ` / ${totalPages}`}
                   {totalRows !== null
-                    ? ` (${t('{0} rows', totalRows.toLocaleString())})`
+                    ? ` (${totalRows === 1 ? t('1 row') : t('{0} rows', totalRows.toLocaleString())})`
                     : tableName
                       ? <> (<span style={{ cursor: 'pointer', textDecoration: 'underline dotted', color: 'var(--vscode-textLink-foreground)' }} onClick={handleCountRows} title={t('Click to count all records')}>{t('count?')}</span>)</>  
-                      : ` (${t('{0} rows', visibleRowsCount.toLocaleString())})`}
+                      : ` (${visibleRowsCount === 1 ? t('1 row') : t('{0} rows', visibleRowsCount.toLocaleString())})`}
                 </>
               )}
             </span>
@@ -2847,7 +2857,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       <button className={`datagrid-log-strip ${latestLog?.level || 'info'}`} onClick={() => setShowLogDrawer(v => !v)} title={t('Toggle logs')}>
         <span className="log-toggle">{showLogDrawer ? <Icon name="chevronDown" size={12} /> : <Icon name="chevronRight" size={12} />}</span>
         <span className="log-time">{latestLog?.time || '--:--:--'}</span>
-        <span className="log-message">{latestLog?.message || 'No logs yet'}</span>
+        <span className="log-message">{latestLog?.message || t('No logs yet')}</span>
         {latestLog?.executionTime !== undefined && (
           <span className="log-exec-time">{latestLog.executionTime}ms</span>
         )}
@@ -2901,10 +2911,10 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                           const text = selectedLog.query
                             ? `${selectedLog.message}\n\nSQL:\n${selectedLog.query}`
                             : selectedLog.message;
-                          void writeClipboard(text, 'Copied log');
+                          void writeClipboard(text, t('Copied log'));
                         }}
                       >
-                        Copy
+                        {t('Copy')}
                       </button>
                     </div>
                     <pre className="log-detail-message">{selectedLog.message}</pre>
@@ -2914,7 +2924,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
                           <span>SQL</span>
                           <div>
                             <button onClick={() => setExpandedLogQuery(selectedLog.query || '')}>{t('Open')}</button>
-                            <button onClick={() => void writeClipboard(selectedLog.query || '', 'Copied query')}>{t('Copy')}</button>
+                            <button onClick={() => void writeClipboard(selectedLog.query || '', t('Copied query'))}>{t('Copy')}</button>
                           </div>
                         </div>
                         <pre className="log-detail-query-text">{selectedLog.query}</pre>
@@ -2933,7 +2943,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             <div className="dqv-modal-header">
               <div>
                 <strong>{t('Go to Column')}</strong>
-                <span>Row {page * pageSize + columnLocator.rowVisIdx + 1}</span>
+                <span>{t('Row {0}', page * pageSize + columnLocator.rowVisIdx + 1)}</span>
               </div>
               <button onClick={() => setColumnLocator(null)} title={t('Close')}>x</button>
             </div>
@@ -2992,7 +3002,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             </div>
             <pre className="dqv-modal-content">{expandedQuickValue.value}</pre>
             <div className="dqv-modal-actions">
-              <button onClick={() => void writeClipboard(expandedQuickValue.value, 'Copied full value')}>{t('Copy')}</button>
+              <button onClick={() => void writeClipboard(expandedQuickValue.value, t('Copied full value'))}>{t('Copy')}</button>
             </div>
           </div>
         </div>
@@ -3003,7 +3013,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             <div className="dqv-modal-header">
               <div>
                 <strong>{t('Preview SQL')}</strong>
-                <span>{sqlPreview.loading ? 'Generating...' : `${sqlPreview.count} change${sqlPreview.count === 1 ? '' : 's'}`}</span>
+            <span>{sqlPreview.loading ? t('Generating...') : sqlPreview.count === 1 ? t('{0} change', sqlPreview.count) : t('{0} changes', sqlPreview.count)}</span>
               </div>
               <button onClick={() => setSqlPreview(prev => ({ ...prev, open: false }))} title={t('Close')}>x</button>
             </div>
@@ -3013,14 +3023,14 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             ) : sqlPreview.error ? (
               <pre className="dqv-modal-content sql-preview-error">{sqlPreview.error}</pre>
             ) : (
-              <pre className="dqv-modal-content">{sqlPreview.sql || 'No changes to preview.'}</pre>
+              <pre className="dqv-modal-content">{sqlPreview.sql || t('No changes to preview.')}</pre>
             )}
             <div className="dqv-modal-actions">
               <button
                 disabled={sqlPreview.loading || !sqlPreview.sql}
-                onClick={() => void writeClipboard(sqlPreview.sql, 'Copied SQL preview')}
+                onClick={() => void writeClipboard(sqlPreview.sql, t('Copied SQL preview'))}
               >
-                Copy
+                {t('Copy')}
               </button>
             </div>
           </div>
@@ -3038,7 +3048,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
             </div>
             <pre className="dqv-modal-content">{expandedLogQuery}</pre>
             <div className="dqv-modal-actions">
-              <button onClick={() => void writeClipboard(expandedLogQuery, 'Copied query')}>{t('Copy')}</button>
+              <button onClick={() => void writeClipboard(expandedLogQuery, t('Copied query'))}>{t('Copy')}</button>
             </div>
           </div>
         </div>

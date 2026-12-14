@@ -357,7 +357,7 @@ export default function CreateTable({ instanceId = 'default' }: { instanceId?: s
                 <label>{t('Schema')}</label>
                 <input
                   type="text"
-                  placeholder="e.g. public"
+                  placeholder={t('e.g. public')}
                   value={schemaName}
                   onChange={e => setSchemaName(e.target.value)}
                   className="form-input"
@@ -368,7 +368,7 @@ export default function CreateTable({ instanceId = 'default' }: { instanceId?: s
               <label>{t('Table Name')} *</label>
               <input
                 type="text"
-                placeholder="e.g. users"
+                placeholder={t('e.g. users')}
                 value={tableName}
                 onChange={e => setTableName(e.target.value)}
                 className="form-input"
@@ -487,7 +487,7 @@ export default function CreateTable({ instanceId = 'default' }: { instanceId?: s
                         type="text"
                         value={col.comment}
                         onChange={e => handleUpdateColumn(idx, { comment: e.target.value })}
-                        placeholder="column comment"
+                        placeholder={t('column comment')}
                         className="cell-input"
                       />
                     </td>
@@ -562,7 +562,7 @@ export default function CreateTable({ instanceId = 'default' }: { instanceId?: s
                     list="create-table-reference-tables"
                     value={fk.referencedTable}
                     onChange={e => handleUpdateForeignKey(idx, { referencedTable: e.target.value })}
-                    placeholder="schema.table or table"
+                    placeholder={t('schema.table or table')}
                   />
                 </div>
                 <div className="form-item">

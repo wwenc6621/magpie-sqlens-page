@@ -92,13 +92,13 @@ export default function QueryPlanView({ instanceId = 'default' }: { instanceId?:
           <div className="node-type">{type}</div>
           {relName && (
             <div className="node-relation">
-              Table: <strong>{relName}</strong> {alias && alias !== relName ? `(as ${alias})` : ''}
+              {t('Table:')} <strong>{relName}</strong> {alias && alias !== relName ? `(as ${alias})` : ''}
             </div>
           )}
           <div className="node-stats">
-            <span className="stat-badge">Cost: {cost}</span>
-            <span className="stat-badge">Rows: {rows}</span>
-            {loops > 1 && <span className="stat-badge">Loops: {loops}</span>}
+            <span className="stat-badge">{t('Cost:')} {cost}</span>
+            <span className="stat-badge">{t('Rows:')} {rows}</span>
+            {loops > 1 && <span className="stat-badge">{t('Loops:')} {loops}</span>}
           </div>
         </div>
         {plans.length > 0 && (
@@ -198,21 +198,21 @@ export default function QueryPlanView({ instanceId = 'default' }: { instanceId?:
         <div className="header-info">
           <h2><Icon name="search" size={16} /> {t('Query Execution Plan')} </h2>
           <span className="subtitle">
-            Database Type: <strong>{data.driverType.toUpperCase()}</strong>
+            {t('Database Type:')} <strong>{data.driverType.toUpperCase()}</strong>
           </span>
         </div>
         <div className="tab-buttons">
           <button className={viewMode === 'visual' ? 'active' : ''} onClick={() => setViewMode('visual')}>
-            Visual Diagram
+            {t('Visual Diagram')}
           </button>
           <button className={viewMode === 'raw' ? 'active' : ''} onClick={() => setViewMode('raw')}>
-            Raw Plan Output
+            {t('Raw Plan Output')}
           </button>
         </div>
       </header>
 
       <section className="sql-preview">
-        <h4>Target Query:</h4>
+        <h4>{t('Target Query:')}</h4>
         <pre><code>{data.sql}</code></pre>
       </section>
 
@@ -220,9 +220,9 @@ export default function QueryPlanView({ instanceId = 'default' }: { instanceId?:
         {viewMode === 'visual' ? (
           <div className="diagram-canvas">
             <div className="legend">
-              <span className="legend-item"><span className="dot dot-danger"></span> Full Table Scan (Slow)</span>
-              <span className="legend-item"><span className="dot dot-success"></span> Index Scan / Seek (Fast)</span>
-              <span className="legend-item"><span className="dot dot-default"></span> Internal Operations</span>
+              <span className="legend-item"><span className="dot dot-danger"></span> {t('Full Table Scan (Slow)')}</span>
+              <span className="legend-item"><span className="dot dot-success"></span> {t('Index Scan / Seek (Fast)')}</span>
+              <span className="legend-item"><span className="dot dot-default"></span> {t('Internal Operations')}</span>
             </div>
             <div className="tree-container">
               {renderVisualTree()}

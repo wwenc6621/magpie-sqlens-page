@@ -10,6 +10,7 @@ import CreateTable from './panels/CreateTable/CreateTable';
 import SchemaPanel from './panels/Schema/SchemaPanel';
 import ChartView from './panels/Chart/ChartView';
 import DashboardView from './panels/Dashboard/DashboardView';
+import { t } from './i18n';
 
 declare global {
   interface Window {
@@ -44,6 +45,6 @@ export default function App() {
     case 'dashboard':
       return <DashboardView />;
     default:
-      return <div style={{ padding: 20, color: 'var(--vscode-foreground)' }}>Unknown panel: {panelType}</div>;
+      return <div style={{ padding: 20, color: 'var(--vscode-foreground)' }}>{t('Unknown panel:')} {panelType}</div>;
   }
 }
