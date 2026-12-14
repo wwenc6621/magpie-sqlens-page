@@ -651,6 +651,19 @@ export async function initAssistant(hooks) {
     }
   }
 
+  /**
+   * 触发一次发送并兜底展示失败原因。
+   *
+   * 发送入口可能被沙箱宿主拦截表单提交，因此按钮、回车与表单提交统一
+   * 走这里；创建会话等前置请求失败时也必须有提示，不能静默结束。
+   */
+  function requestSend() {
+    void sendMessage().catch(error => {
+      console.error("[sqlens] 发送 AI 消息失败", error);
+      showNotice(error?.message || String(error));
+    });
+  }
+
   /** 发送一条消息并消费流式响应。 */
   async function sendMessage(messageText) {
     const content = String(messageText ?? els.input.value).trim();
@@ -678,6 +691,7 @@ export async function initAssistant(hooks) {
       return;
     }
 
+    console.info("[sqlens] 发送 AI 消息", state.conversation?.id || "draft", model);
     state.sending = true;
     state.controller = new AbortController();
     els.input.value = "";
@@ -1037,19 +1051,21 @@ export async function initAssistant(hooks) {
   function wire() {
     // 生成过程中按钮切换为「停止」；阻止默认提交并中断当前请求。
     els.send.addEventListener("click", event => {
+      event.preventDefault();
       if (state.sending) {
-        event.preventDefault();
         stopGeneration();
+        return;
       }
+      requestSend();
     });
     els.compose.addEventListener("submit", event => {
       event.preventDefault();
-      void sendMessage();
+      requestSend();
     });
     els.input.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        void sendMessage();
+        requestSend();
       }
     });
     els.input.addEventListener("input", () => {
