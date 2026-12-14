@@ -3,6 +3,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -205,6 +206,27 @@ test("PNG 导出拒绝非法内容", async () => {
       }, directory),
       /\.png/,
     );
+  } finally {
+    cleanup();
+  }
+});
+
+/** 复制图片只写入系统剪贴板，不在下载目录留下文件。 */
+test("PNG 复制写入系统剪贴板且不落盘", async () => {
+  if (process.platform !== 'darwin') { return; }
+  const { service, directory, cleanup } = await createContext();
+  try {
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const before = spawnSync('/usr/bin/osascript', ['-e', 'clipboard info'], { encoding: 'utf8' });
+    const file = service.save({ clipboard: true, filename: 'chart.png', base64: dataUrl }, directory);
+    const after = spawnSync('/usr/bin/osascript', ['-e', 'clipboard info'], { encoding: 'utf8' });
+
+    assert.equal(file.copiedToClipboard, true);
+    assert.equal(file.bytes, Buffer.from(dataUrl.split(',')[1], 'base64').length);
+    assert.equal(existsSync(file.path), false);
+    assert.equal(before.status, 0);
+    assert.equal(after.status, 0);
+    assert.match(after.stdout, /PNGf/);
   } finally {
     cleanup();
   }

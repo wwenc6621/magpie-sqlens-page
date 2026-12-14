@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import * as fsModule from 'node:fs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
@@ -11,6 +13,7 @@ export interface ExportRequest {
   text?: unknown;
   base64?: unknown;
   filename?: unknown;
+  clipboard?: unknown;
 }
 
 export interface ExportFile {
@@ -19,6 +22,7 @@ export interface ExportFile {
   directory: string;
   bytes: number;
   rowCount: number;
+  copiedToClipboard?: boolean;
 }
 
 type ExportFormat = 'csv' | 'tsv' | 'json' | 'sql';
@@ -28,6 +32,8 @@ const ALLOWED_EXTENSIONS = new Set(['.csv', '.tsv', '.json', '.xml', '.sql', '.t
 
 /** PNG 文件头，用于拒绝伪装成图片的任意内容。 */
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** macOS 剪贴板图片写入命令，独立于浏览器沙箱权限。 */
+const PNG_COPY_COMMAND = '/usr/bin/osascript';
 
 /** 把单元格值转换为导出文本，对象按 JSON 序列化。 */
 function cellText(value: unknown): string {
@@ -137,6 +143,52 @@ function decodePngDataUrl(value: string): Buffer {
   return buffer;
 }
 
+/**
+ * 把 PNG 数据直接写入 macOS 系统剪贴板。
+ *
+ * 页面运行在受限 iframe 中，clipboard-write 与 execCommand 均可能被拒绝；
+ * daemon 以本机进程身份调用系统命令，保证“复制图片”真正写入剪贴板。
+ *
+ * @param buffer PNG 二进制内容
+ * @returns 是否写入成功；非 macOS 或系统命令失败时返回 false
+ */
+function copyPngToClipboard(buffer: Buffer): boolean {
+  if (process.platform !== 'darwin') { return false; }
+  const tempFile = join(
+    process.env.TMPDIR || '/tmp',
+    `sqlens-clipboard-${process.pid}-${Date.now()}.png`,
+  );
+  writeFileSync(tempFile, buffer, { mode: 0o600 });
+  try {
+    const script = `set the clipboard to (read (POSIX file "${tempFile}") as «class PNGf»)`;
+    execFileSync(PNG_COPY_COMMAND, ['-e', script], { stdio: 'ignore', timeout: 10_000 });
+    return true;
+  } catch (error) {
+    Logger.getInstance().logError(
+      `复制 PNG 到系统剪贴板失败：${error instanceof Error ? error.message : String(error)}`,
+      error,
+    );
+    return false;
+  } finally {
+    try {
+      const { unlinkSync } = requireNodeFs();
+      unlinkSync(tempFile);
+    } catch {
+      /* 临时文件清理失败不影响复制结果 */
+    }
+  }
+}
+
+/**
+ * 返回 Node 文件系统模块，供动态清理临时剪贴板文件。
+ *
+ * 顶层已经导入 mkdirSync 与 writeFileSync，这里只补充 unlinkSync，避免
+ * 改变现有导入结构。
+ */
+function requireNodeFs() {
+  return fsModule;
+}
+
 /** 在目标目录内生成不覆盖已有文件的路径，并以独占方式写入文本或二进制内容。 */
 function writeUnique(
   directory: string,
@@ -179,6 +231,23 @@ export class ExportResultsService {
    * @param directory 目标目录，测试可显式传入；默认使用系统下载目录
    */
   save(input: ExportRequest, directory?: string): ExportFile {
+    const clipboard = input.clipboard === true;
+    if (clipboard && typeof input.base64 === 'string') {
+      const buffer = decodePngDataUrl(input.base64);
+      const copiedToClipboard = copyPngToClipboard(buffer);
+      if (!copiedToClipboard) {
+        throw new Error('当前系统不支持直接复制图片');
+      }
+      this.logger.logInfo(`复制图表 PNG 到系统剪贴板（${buffer.length} 字节）`);
+      return {
+        filename: safeFilename(input.filename || 'chart.png'),
+        path: '',
+        directory: '',
+        bytes: buffer.length,
+        rowCount: 0,
+        copiedToClipboard: true,
+      };
+    }
     const targetDir = directory || process.env.SQLENS_EXPORT_DIR || join(homedir(), 'Downloads');
     mkdirSync(targetDir, { recursive: true });
 
