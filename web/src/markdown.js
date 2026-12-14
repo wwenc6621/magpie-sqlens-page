@@ -7,6 +7,7 @@
 
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { t } from "./locale.js";
 
 marked.setOptions({
   gfm: true,
@@ -73,7 +74,7 @@ export function enhanceMarkdown(root) {
     insert.className = "code-act";
     insert.dataset.action = "insert-code";
     insert.dataset.code = text;
-    insert.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5L3.5 9 7 12.5M13 5.5L16.5 9 13 12.5"/></svg>插入编辑器`;
+    insert.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5L3.5 9 7 12.5M13 5.5L16.5 9 13 12.5"/></svg>${t("插入编辑器")}`;
     head.appendChild(insert);
 
     if (isSql(language, text)) {
@@ -82,7 +83,7 @@ export function enhanceMarkdown(root) {
       run.className = "code-act";
       run.dataset.action = "run-code";
       run.dataset.code = text;
-      run.innerHTML = `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/></svg>运行`;
+      run.innerHTML = `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/></svg>${t("运行")}`;
       head.appendChild(run);
     }
 

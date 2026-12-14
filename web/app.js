@@ -3,6 +3,1265 @@
   var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
+  // web/src/locale.js
+  var SUPPORTED_LOCALES = Object.freeze(["en", "zh"]);
+  var DEFAULT_LOCALE = "en";
+  var currentLocale = DEFAULT_LOCALE;
+  function normalizeLocale(raw) {
+    const text2 = String(raw || "").trim().toLowerCase().replace(/_/g, "-");
+    if (!text2) {
+      return DEFAULT_LOCALE;
+    }
+    if (SUPPORTED_LOCALES.includes(text2)) {
+      return text2;
+    }
+    const base2 = text2.split("-")[0];
+    return SUPPORTED_LOCALES.includes(base2) ? base2 : DEFAULT_LOCALE;
+  }
+  function localeFromHash() {
+    return normalizeLocale(new URLSearchParams(location.hash.replace(/^#/, "")).get("lang"));
+  }
+  function setLocale(locale) {
+    const next = normalizeLocale(locale);
+    if (next !== currentLocale) {
+      console.info("[sqlens] locale changed", currentLocale, next);
+    }
+    currentLocale = next;
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = next;
+    }
+    return next;
+  }
+  var messages = Object.freeze({
+    "Table: ": "\u8868\u540D\uFF1A",
+    "Comment: ": "\u6CE8\u91CA\uFF1A",
+    "View": "\u89C6\u56FE",
+    "Materialized view": "\u7269\u5316\u89C6\u56FE",
+    "External table": "\u5916\u90E8\u8868",
+    "Type: ": "\u7C7B\u578B\uFF1A",
+    "Total rows: ": "\u603B\u8BB0\u5F55\u6570\uFF1A",
+    " (estimated)": "\uFF08\u4F30\u7B97\uFF09",
+    "Columns: ": "\u5B57\u6BB5\uFF1A",
+    "Primary Key": "\u4E3B\u952E",
+    "NOT NULL": "\u975E\u7A7A",
+    "Connections": "\u8FDE\u63A5",
+    "Ungrouped": "\u672A\u5206\u7EC4",
+    " (double-click to connect)": "\uFF08\u53CC\u51FB\u8FDE\u63A5\uFF09",
+    "Edit connection": "\u7F16\u8F91\u8FDE\u63A5",
+    "Copy connection URI": "\u590D\u5236\u8FDE\u63A5 URI",
+    "Delete connection": "\u5220\u9664\u8FDE\u63A5",
+    "Disconnect": "\u65AD\u5F00",
+    "No matching connections": "\u6CA1\u6709\u5339\u914D\u7684\u8FDE\u63A5",
+    'No connections yet. Click "Add connection" in the top right to add one here. Configuration is shared with the VS Code extension:': "\u8FD8\u6CA1\u6709\u8FDE\u63A5\u3002\u70B9\u51FB\u53F3\u4E0A\u89D2\u201C\u65B0\u589E\u8FDE\u63A5\u201D\u5373\u53EF\u5728\u9875\u9762\u5185\u6DFB\u52A0\uFF0C\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528",
+    ".": "\u3002",
+    "Import Connections": "\u5BFC\u5165\u8FDE\u63A5",
+    "Export connections": "\u5BFC\u51FA\u8FDE\u63A5",
+    "New group": "\u65B0\u5EFA\u5206\u7EC4",
+    "Add connection": "\u65B0\u589E\u8FDE\u63A5",
+    "Refresh connections": "\u5237\u65B0\u8FDE\u63A5",
+    "Rename": "\u91CD\u547D\u540D",
+    "Delete": "\u5220\u9664",
+    "Loading saved SQL\u2026": "\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026",
+    "Double-click a connection to view its saved SQL.": "\u53CC\u51FB\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002",
+    "No matching saved SQL": "\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL",
+    '"': "\u300C",
+    '" has no saved SQL. Saved queries are written to': "\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165",
+    ", shared with the VS Code Sqlens extension.": "\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002",
+    "Saved SQL": "\u6536\u85CF SQL",
+    "Refresh saved SQL": "\u5237\u65B0\u6536\u85CF",
+    "Switch current database": "\u5207\u6362\u5F53\u524D\u6570\u636E\u5E93",
+    "Database": "\u6570\u636E\u5E93",
+    "Database list": "\u6570\u636E\u5E93\u5217\u8868",
+    "Double-click a connection to load its schema.": "\u53CC\u51FB\u8FDE\u63A5\u540E\u52A0\u8F7D schema\u3002",
+    "to load the database structure.": "\u540E\u52A0\u8F7D\u6570\u636E\u5E93\u7ED3\u6784\u3002",
+    "No schema to show, or this database does not support schema browsing.": "\u6CA1\u6709\u53EF\u663E\u793A\u7684 schema\uFF0C\u6216\u5F53\u524D\u6570\u636E\u5E93\u6682\u4E0D\u652F\u6301\u7ED3\u6784\u6D4F\u89C8\u3002",
+    "Loading tables\u2026": "\u6B63\u5728\u52A0\u8F7D\u8868\u2026",
+    "No matching tables": "\u6CA1\u6709\u5339\u914D\u7684\u8868",
+    "No tables": "\u6CA1\u6709\u8868",
+    "Insert table name": "\u63D2\u5165\u8868\u540D",
+    "Preview 100 rows": "\u9884\u89C8 100 \u884C",
+    "More table actions": "\u66F4\u591A\u8868\u64CD\u4F5C",
+    "Loading columns\u2026": "\u6B63\u5728\u52A0\u8F7D\u5217\u2026",
+    "New Table": "\u65B0\u5EFA\u8868",
+    "ER diagram": "ER \u56FE",
+    "New database": "\u65B0\u5EFA\u6570\u636E\u5E93",
+    "Scanning keys\u2026": "\u6B63\u5728\u626B\u63CF\u952E\u2026",
+    "No matching keys": "\u6CA1\u6709\u5339\u914D\u7684\u952E",
+    "No keys": "\u6CA1\u6709\u952E",
+    "Load more keys\u2026": "\u52A0\u8F7D\u66F4\u591A\u952E\u2026",
+    "No matching key groups": "\u6CA1\u6709\u5339\u914D\u7684\u952E\u5206\u7EC4",
+    "No key groups are available in the current database.": "\u5F53\u524D\u5E93\u6CA1\u6709\u53EF\u6D4F\u89C8\u7684\u952E\u5206\u7EC4\u3002",
+    "Loading Redis key groups\u2026": "\u6B63\u5728\u8BFB\u53D6 Redis \u952E\u5206\u7EC4\u2026",
+    "Refresh key groups": "\u5237\u65B0\u952E\u5206\u7EC4",
+    "Running": "\u8FD0\u884C\u4E2D",
+    "Not connected": "\u672A\u8FDE\u63A5",
+    "Saved; leave blank to keep unchanged": "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539",
+    "Not set": "\u672A\u8BBE\u7F6E",
+    "Close": "\u5173\u95ED",
+    "Enable TLS": "\u542F\u7528 TLS",
+    "Skip TLS verification": "\u8DF3\u8FC7\u8BC1\u4E66\u6821\u9A8C",
+    "Use HTTPS": "\u4F7F\u7528 HTTPS",
+    "Encrypt connection": "\u52A0\u5BC6\u8FDE\u63A5",
+    "Trust server certificate": "\u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66",
+    "Clear saved password": "\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u5BC6\u7801",
+    "SSH tunnel": "SSH \u96A7\u9053",
+    "Clear saved SSH password": "\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684 SSH \u5BC6\u7801",
+    "Clear saved passphrase": "\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u79C1\u94A5\u53E3\u4EE4",
+    "Connection settings are shared with the VS Code extension:": "\u8FDE\u63A5\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528",
+    ". Passwords are not filled back into the page.": "\uFF0C\u5BC6\u7801\u4E0D\u4F1A\u56DE\u586B\u5230\u9875\u9762\u3002",
+    "Test connection": "\u6D4B\u8BD5\u8FDE\u63A5",
+    "Cancel": "\u53D6\u6D88",
+    "Save": "\u4FDD\u5B58",
+    "Name": "\u540D\u79F0",
+    "e.g. Production orders": "\u4F8B\u5982\uFF1A\u751F\u4EA7\u8BA2\u5355\u5E93",
+    "Type": "\u7C7B\u578B",
+    "Group": "\u5206\u7EC4",
+    "Color": "\u989C\u8272",
+    "Host": "\u4E3B\u673A",
+    "Port": "\u7AEF\u53E3",
+    "Username": "\u7528\u6237\u540D",
+    "Password": "\u5BC6\u7801",
+    "Default database": "\u9ED8\u8BA4\u6570\u636E\u5E93",
+    "SSL Mode": "SSL \u6A21\u5F0F",
+    "Disabled": "\u7981\u7528",
+    "Prefer": "\u4F18\u5148",
+    "Required": "\u5FC5\u9700",
+    "Verify CA": "\u9A8C\u8BC1 CA",
+    "Full verification": "\u5B8C\u6574\u6821\u9A8C",
+    "Database File": "\u6570\u636E\u5E93\u6587\u4EF6",
+    "Redis mode": "Redis \u6A21\u5F0F",
+    "Standalone": "\u5355\u673A",
+    "Cluster": "\u96C6\u7FA4",
+    "Sentinel": "\u54E8\u5175",
+    "Cluster/Sentinel nodes (one host:port per line)": "\u96C6\u7FA4/\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C host:port\uFF09",
+    "Sentinel master name": "\u54E8\u5175\u4E3B\u8282\u70B9\u540D\u79F0",
+    "Connection string (optional)": "\u8FDE\u63A5\u5B57\u7B26\u4E32\uFF08\u53EF\u9009\uFF09",
+    "Auth source (optional)": "\u8BA4\u8BC1\u6E90\uFF08\u53EF\u9009\uFF09",
+    "Cloud ID (optional)": "Cloud ID\uFF08\u53EF\u9009\uFF09",
+    "API key (optional)": "API Key\uFF08\u53EF\u9009\uFF09",
+    "Authentication": "\u8BA4\u8BC1\u65B9\u5F0F",
+    "SQL Server authentication": "SQL Server \u8EAB\u4EFD\u9A8C\u8BC1",
+    "Azure AD (service principal)": "Azure AD\uFF08\u670D\u52A1\u4E3B\u4F53\uFF09",
+    "Domain (NTLM)": "\u57DF\uFF08NTLM\uFF09",
+    "Client ID (Azure AD)": "\u5BA2\u6237\u7AEF ID\uFF08Azure AD\uFF09",
+    "Tenant ID (Azure AD)": "\u79DF\u6237 ID\uFF08Azure AD\uFF09",
+    "Client secret (Azure AD)": "\u5BA2\u6237\u7AEF\u5BC6\u94A5\uFF08Azure AD\uFF09",
+    "Enable SSH tunnel": "\u542F\u7528 SSH \u96A7\u9053",
+    "SSH Host": "SSH \u4E3B\u673A",
+    "Jump host": "\u8DF3\u677F\u673A\u5730\u5740",
+    "SSH Port": "SSH \u7AEF\u53E3",
+    "SSH Username": "SSH \u7528\u6237\u540D",
+    "Private Key": "\u79C1\u94A5",
+    "SSH Password": "SSH \u5BC6\u7801",
+    "Private Key Path": "\u79C1\u94A5\u8DEF\u5F84",
+    "Key passphrase": "\u79C1\u94A5\u53E3\u4EE4",
+    "Testing...": "\u6D4B\u8BD5\u4E2D\u2026",
+    "Connected": "\u8FDE\u63A5\u6210\u529F",
+    "Connection failed": "\u8FDE\u63A5\u5931\u8D25",
+    "Connection name is required": "\u8FDE\u63A5\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A",
+    "Connection saved, but reconnecting failed: ": "\u8FDE\u63A5\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u91CD\u65B0\u8FDE\u63A5\u5931\u8D25\uFF1A",
+    "Connection updated": "\u8FDE\u63A5\u5DF2\u66F4\u65B0",
+    "Connection added": "\u8FDE\u63A5\u5DF2\u65B0\u589E",
+    'Delete "': "\u786E\u5B9A\u5220\u9664\u300C",
+    '"? This only removes the connection settings and does not modify the database.': "\u300D\uFF1F\u8BE5\u64CD\u4F5C\u53EA\u5220\u9664\u8FDE\u63A5\u914D\u7F6E\uFF0C\u4E0D\u4F1A\u4FEE\u6539\u6570\u636E\u5E93\u3002",
+    "Connection deleted": "\u8FDE\u63A5\u5DF2\u5220\u9664",
+    "Group name": "\u5206\u7EC4\u540D\u79F0",
+    "e.g. Production": "\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883",
+    "Create": "\u521B\u5EFA",
+    "Group already exists": "\u5206\u7EC4\u5DF2\u5B58\u5728",
+    'Created group "': "\u5DF2\u521B\u5EFA\u5206\u7EC4\u300C",
+    "Contains password": "\u542B\u5BC6\u7801",
+    "Source: ": "\u6765\u6E90\uFF1A",
+    "\xB7": "\xB7 \u5171",
+    "items": "\u6761",
+    "Selected:": "\u5DF2\u9009",
+    "Back": "\u4E0A\u4E00\u6B65",
+    "Import": "\u5BFC\u5165",
+    "warnings": "\u6761\u8B66\u544A",
+    "No connections to import": "\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5",
+    "Ignored": "\u5DF2\u5FFD\u7565",
+    "records": "\u6761\u8BB0\u5F55",
+    "Supports Sqlens JSON, connection URIs, CSV / TSV, .env, Spring configuration, and exports from DBeaver, DataGrip, Navicat and TablePlus.": "\u652F\u6301 sqlens JSON\u3001\u8FDE\u63A5 URI\u3001CSV / TSV\u3001.env\u3001Spring \u914D\u7F6E\u4EE5\u53CA DBeaver\u3001DataGrip\u3001Navicat\u3001TablePlus \u5BFC\u51FA\u6587\u4EF6\u3002",
+    "Choose file": "\u9009\u62E9\u6587\u4EF6",
+    "or paste connection details": "\u6216\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9",
+    "Example: mysql://user@host:3306/db&#10;or DATABASE_URL=postgres://host/db": "\u793A\u4F8B\uFF1Amysql://user@host:3306/db&#10;\u6216 DATABASE_URL=postgres://host/db",
+    "Default group (optional)": "\u9ED8\u8BA4\u5206\u7EC4\uFF08\u53EF\u9009\uFF09",
+    "Leave blank to use the group from the file": "\u7559\u7A7A\u5219\u6CBF\u7528\u6587\u4EF6\u4E2D\u7684\u5206\u7EC4",
+    "Preview": "\u9884\u89C8",
+    "Content loaded. Review it below.": "\u5DF2\u8BFB\u53D6\u5185\u5BB9\uFF0C\u53EF\u5728\u4E0B\u65B9\u6838\u5BF9",
+    "No file selected": "\u672A\u9009\u62E9\u6587\u4EF6",
+    "Loaded": "\u5DF2\u8BFB\u53D6",
+    "Paste connection details or choose a file first": "\u8BF7\u5148\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9\u6216\u9009\u62E9\u6587\u4EF6",
+    "Select at least one connection": "\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u6761\u8FDE\u63A5",
+    "Imported": "\u5DF2\u5BFC\u5165",
+    "connections": "\u6761\u8FDE\u63A5",
+    "No connections to export": "\u8FD8\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u8FDE\u63A5",
+    "Export as Sqlens JSON for import on another machine or in the VS Code extension.": "\u5BFC\u51FA\u4E3A sqlens JSON\uFF0C\u53EF\u5728\u5176\u4ED6\u673A\u5668\u6216 VS Code \u6269\u5C55\u4E2D\u5BFC\u5165\u3002",
+    "Include passwords and SSH credentials (stored in plain text; use with care)": "\u5305\u542B\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF08\u660E\u6587\u4FDD\u5B58\uFF0C\u8BF7\u8C28\u614E\u4F7F\u7528\uFF09",
+    "Export": "\u5BFC\u51FA",
+    "The export will contain database passwords and SSH credentials. Anyone with the file can read them.": "\u5BFC\u51FA\u6587\u4EF6\u4F1A\u5305\u542B\u6570\u636E\u5E93\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF0C\u4EFB\u4F55\u62FF\u5230\u6587\u4EF6\u7684\u4EBA\u90FD\u80FD\u8BFB\u53D6\u3002",
+    "Include plaintext passwords": "\u786E\u8BA4\u5305\u542B\u660E\u6587\u5BC6\u7801",
+    "Plaintext credential export enabled": "\u5DF2\u542F\u7528\u660E\u6587\u51ED\u636E\u5BFC\u51FA",
+    "Exported": "\u5DF2\u5BFC\u51FA",
+    "connections to": "\u6761\u8FDE\u63A5\u5230",
+    "Downloads": "\u4E0B\u8F7D\u76EE\u5F55",
+    '" URI': "\u300D\u7684 URI",
+    "Copy failed. Check clipboard permissions.": "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650",
+    "Connecting to": "\u6B63\u5728\u8FDE\u63A5",
+    "Connecting": "\u8FDE\u63A5\u4E2D",
+    "Open table": "\u6253\u5F00\u8868",
+    "View structure": "\u67E5\u770B\u7ED3\u6784",
+    "View DDL": "\u67E5\u770B DDL",
+    "Copy CREATE statement": "\u590D\u5236\u5EFA\u8868\u8BED\u53E5",
+    "Generate test data": "\u751F\u6210\u6D4B\u8BD5\u6570\u636E",
+    "Export data": "\u5BFC\u51FA\u6570\u636E",
+    "Import data": "\u5BFC\u5165\u6570\u636E",
+    "Duplicate table": "\u590D\u5236\u8868",
+    "Truncate table": "\u6E05\u7A7A\u8868",
+    "Drop table": "\u5220\u9664\u8868",
+    "Table Name": "\u8868\u540D",
+    "content": "\u5185\u5BB9",
+    "Nothing to copy: ": "\u6CA1\u6709\u53EF\u590D\u5236\u7684",
+    "Copied": "\u5DF2\u590D\u5236",
+    "Close Others": "\u5173\u95ED\u5176\u4ED6",
+    "Close All": "\u5173\u95ED\u5168\u90E8",
+    "Save current SQL": "\u6536\u85CF\u5F53\u524D SQL",
+    "Expand / collapse": "\u5C55\u5F00 / \u6536\u8D77",
+    "Rename group": "\u91CD\u547D\u540D\u5206\u7EC4",
+    "Delete group": "\u5220\u9664\u5206\u7EC4",
+    "Open": "\u6253\u5F00",
+    "Copy SQL": "\u590D\u5236 SQL",
+    "Copy column name": "\u590D\u5236\u5217\u540D",
+    "Copy table.column": "\u590D\u5236\u8868\u540D.\u5217\u540D",
+    "Insert column name": "\u63D2\u5165\u5217\u540D",
+    "Open key": "\u6253\u5F00\u952E\u503C",
+    "Copy key name": "\u590D\u5236\u952E\u540D",
+    "Copy table name": "\u590D\u5236\u8868\u540D",
+    "Refresh tables": "\u5237\u65B0\u8868",
+    "View ER diagram": "\u67E5\u770B ER \u56FE",
+    "Refresh schema": "\u5237\u65B0 Schema",
+    "Saved SQL refreshed": "\u6536\u85CF\u5DF2\u5237\u65B0",
+    "Connection refreshed": "\u8FDE\u63A5\u5DF2\u5237\u65B0",
+    "Redis key groups refreshed": "Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0",
+    "Saved SQL no longer exists; it may have been deleted in another editor": "\u6536\u85CF SQL \u4E0D\u5B58\u5728\uFF0C\u53EF\u80FD\u5DF2\u88AB\u5176\u4ED6\u7F16\u8F91\u5668\u5220\u9664",
+    "Column": "\u5217",
+    "table.column": "\u8868\u540D.\u5217\u540D",
+    "Schema refreshed": "Schema \u5DF2\u5237\u65B0",
+    "Key": "\u952E",
+    'Group renamed to "': "\u5206\u7EC4\u5DF2\u91CD\u547D\u540D\u4E3A\u300C",
+    'Delete group "': "\u786E\u5B9A\u5220\u9664\u5206\u7EC4\u300C",
+    '"?': "\u300D\uFF1F\u7EC4\u5185",
+    'connections will move to "Ungrouped". The connection settings are kept.': "\u4E2A\u8FDE\u63A5\u5C06\u79FB\u52A8\u5230\u201C\u672A\u5206\u7EC4\u201D\uFF0C\u8FDE\u63A5\u914D\u7F6E\u672C\u8EAB\u4E0D\u4F1A\u5220\u9664\u3002",
+    'Delete empty group "': "\u786E\u5B9A\u5220\u9664\u7A7A\u5206\u7EC4\u300C",
+    "Group deleted": "\u5206\u7EC4\u5DF2\u5220\u9664",
+    "Select and connect a database first": "\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93",
+    "Structure \xB7": "\u8868\u7ED3\u6784 \xB7",
+    "does not support ER diagrams. Choose a relational database.": "\u8FDE\u63A5\u4E0D\u652F\u6301 ER \u56FE\uFF0C\u8BF7\u9009\u62E9\u5173\u7CFB\u578B\u6570\u636E\u5E93",
+    "ER diagram \xB7": "ER \u56FE \xB7",
+    "MCP configuration": "MCP \u914D\u7F6E",
+    "AI activity": "AI \u6D3B\u52A8",
+    "The driver did not return a CREATE statement": "\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5",
+    "CREATE statement": "\u5EFA\u8868\u8BED\u53E5",
+    "Rows to generate (1\u20131000)": "\u751F\u6210\u884C\u6570\uFF081\u20131000\uFF09",
+    "Generate": "\u751F\u6210",
+    "Enter an integer from 1 to 1000": "\u8BF7\u8F93\u5165 1 \u5230 1000 \u4E4B\u95F4\u7684\u6574\u6570",
+    "Generated": "\u5DF2\u751F\u6210",
+    "INSERT statements": "\u6761 INSERT \u8BED\u53E5",
+    "Export data \xB7": "\u5BFC\u51FA\u6570\u636E \xB7",
+    "Export the entire table, regardless of the result preview row limit.": "\u5BFC\u51FA\u6574\u8868\u6570\u636E\uFF0C\u4E0D\u53D7\u7ED3\u679C\u96C6\u9884\u89C8\u884C\u6570\u9650\u5236\u3002",
+    "Export format": "\u5BFC\u51FA\u683C\u5F0F",
+    "SQL (INSERT statements)": "SQL\uFF08INSERT \u8BED\u53E5\uFF09",
+    "Exporting\u2026": "\u5BFC\u51FA\u4E2D\u2026",
+    "rows to": "\u884C\u5230",
+    "CSV requires a header row and at least one data row": "CSV \u81F3\u5C11\u9700\u8981\u8868\u5934\u884C\u548C\u4E00\u884C\u6570\u636E",
+    "CSV header cannot be empty": "CSV \u8868\u5934\u4E0D\u80FD\u4E3A\u7A7A",
+    "CSV has no data rows to import": "CSV \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u884C",
+    "Invalid JSON file format": "JSON \u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E",
+    "JSON file must be an array of objects": "JSON \u6587\u4EF6\u5FC5\u987B\u662F\u5BF9\u8C61\u6570\u7EC4",
+    "JSON has no object rows to import": "JSON \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u5BF9\u8C61\u884C",
+    "Import data \xB7": "\u5BFC\u5165\u6570\u636E \xB7",
+    "Supports CSV (first row is the header) and JSON (array of objects). Data is submitted in batches of 100 rows.": "\u652F\u6301 CSV\uFF08\u9996\u884C\u4E3A\u8868\u5934\uFF09\u4E0E JSON\uFF08\u5BF9\u8C61\u6570\u7EC4\uFF09\u3002\u6570\u636E\u6309\u6BCF\u6279 100 \u884C\u63D0\u4EA4\u3002",
+    "Total": "\u5171",
+    "rows \xB7": "\u884C \xB7",
+    "columns: ": "\u5217\uFF1A",
+    "Importing\u2026": "\u5BFC\u5165\u4E2D\u2026",
+    "Importing": "\u6B63\u5728\u5BFC\u5165",
+    "rows\u2026": "\u884C\u2026",
+    "rows;": "\u884C\uFF0C\u5269\u4F59",
+    "rows remaining to retry": "\u884C\u5F85\u91CD\u8BD5",
+    "Import complete.": "\u5BFC\u5165\u5B8C\u6210\uFF0C",
+    "batches failed": "\u4E2A\u6279\u6B21\u5931\u8D25",
+    "Retry": "\u91CD\u8BD5",
+    "rows": "\u884C",
+    "Import failed": "\u5BFC\u5165\u5931\u8D25",
+    "Rename Table": "\u91CD\u547D\u540D\u8868",
+    "New Table Name": "\u65B0\u8868\u540D",
+    "Copy": "\u590D\u5236",
+    "New table name must differ from the original": "\u65B0\u8868\u540D\u4E0E\u539F\u8868\u540D\u76F8\u540C",
+    "Copied as": "\u5DF2\u590D\u5236\u4E3A",
+    "Renamed to": "\u5DF2\u91CD\u547D\u540D\u4E3A",
+    'Delete table "': "\u786E\u5B9A\u5220\u9664\u8868\u300C",
+    '"? This action cannot be undone.': "\u300D\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002",
+    'Clear all data from table "': "\u786E\u5B9A\u6E05\u7A7A\u8868\u300C",
+    "Clear": "\u6E05\u7A7A",
+    "Dropped table": "\u5DF2\u5220\u9664\u8868",
+    "Cleared table": "\u5DF2\u6E05\u7A7A\u8868",
+    "Nullable": "\u5141\u8BB8 NULL",
+    "Null": "\u7A7A",
+    "Default": "\u9ED8\u8BA4\u503C",
+    "Auto Increment": "\u81EA\u589E",
+    "Comment": "\u6CE8\u91CA",
+    "Delete this column": "\u5220\u9664\u8BE5\u5217",
+    "Creating tables in the page is not supported yet": "\u6682\u4E0D\u652F\u6301\u9875\u9762\u5EFA\u8868",
+    "Table Comment": "\u8868\u6CE8\u91CA",
+    "Optional, MySQL only": "\u53EF\u9009\uFF0C\u4EC5 MySQL \u751F\u6548",
+    "Column definitions": "\u5217\u5B9A\u4E49",
+    "Add Column": "\u6DFB\u52A0\u5217",
+    "Keep at least one column": "\u81F3\u5C11\u4FDD\u7559\u4E00\u5217",
+    "Table name is required": "\u8868\u540D\u4E0D\u80FD\u4E3A\u7A7A",
+    "Define at least one column": "\u81F3\u5C11\u586B\u5199\u4E00\u5217",
+    "Created table": "\u5DF2\u521B\u5EFA\u8868",
+    "Creating databases in the page is not supported": "\u4E0D\u652F\u6301\u5728\u9875\u9762\u65B0\u5EFA\u6570\u636E\u5E93",
+    "Database name": "\u6570\u636E\u5E93\u540D\u79F0",
+    "e.g. orders": "\u4F8B\u5982\uFF1Aorders",
+    "Created database": "\u5DF2\u521B\u5EFA\u6570\u636E\u5E93",
+    "Untitled": "\u672A\u547D\u540D",
+    "Close Tab": "\u5173\u95ED\u9875\u7B7E",
+    "SQL is empty": "SQL \u4E3A\u7A7A",
+    "Confirm write statement": "\u786E\u8BA4\u6267\u884C\u5199\u8BED\u53E5",
+    'Current connection is "': "\u5F53\u524D\u8FDE\u63A5\u4E3A\u300C",
+    '". The following statement modifies data or structure:': "\u300D\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F1A\u4FEE\u6539\u6570\u636E\u6216\u7ED3\u6784\uFF1A",
+    "Execute": "\u6267\u884C",
+    "Auto-save failed: ": "\u81EA\u52A8\u6536\u85CF\u5931\u8D25\uFF1A",
+    "Running\u2026": "\u6267\u884C\u4E2D\u2026",
+    "Executing query": "\u67E5\u8BE2\u6267\u884C\u4E2D",
+    "rows affected \xB7": "\u884C\u53D7\u5F71\u54CD \xB7",
+    "\xB7 truncated": "\xB7 \u5DF2\u622A\u65AD",
+    "Query completed": "\u67E5\u8BE2\u5B8C\u6210",
+    "Query failed: ": "\u67E5\u8BE2\u5931\u8D25\uFF1A",
+    "Query failed": "\u6267\u884C\u5931\u8D25",
+    "Cancelled": "\u5DF2\u53D6\u6D88",
+    "Generating query plan\u2026": "\u751F\u6210\u6267\u884C\u8BA1\u5212\u2026",
+    "Generating query plan": "\u751F\u6210\u6267\u884C\u8BA1\u5212",
+    "Query Plan": "\u6267\u884C\u8BA1\u5212",
+    "Query plan generated": "\u8BA1\u5212\u5DF2\u751F\u6210",
+    "Query plan failed": "\u8BA1\u5212\u5931\u8D25",
+    "Failed to generate query plan: ": "\u751F\u6210\u6267\u884C\u8BA1\u5212\u5931\u8D25\uFF1A",
+    "contains": "\u5305\u542B",
+    "equals": "\u7B49\u4E8E",
+    "not equals": "\u4E0D\u7B49\u4E8E",
+    "greater than": "\u5927\u4E8E",
+    "greater than or equal": "\u5927\u4E8E\u7B49\u4E8E",
+    "less than": "\u5C0F\u4E8E",
+    "less than or equal": "\u5C0F\u4E8E\u7B49\u4E8E",
+    "starts with": "\u4EE5\u2026\u5F00\u59CB",
+    "ends with": "\u4EE5\u2026\u7ED3\u675F",
+    "regex": "\u6B63\u5219",
+    "empty string": "\u7A7A\u5B57\u7B26\u4E32",
+    "non-empty string": "\u975E\u7A7A\u5B57\u7B26\u4E32",
+    "is null": "\u4E3A NULL",
+    "not NULL": "\u975E NULL",
+    "Discarded unsaved changes": "\u5DF2\u653E\u5F03\u672A\u4FDD\u5B58\u7684\u4FEE\u6539",
+    "Added a row. Double-click a cell to enter data.": "\u5DF2\u65B0\u589E\u4E00\u884C\uFF0C\u53CC\u51FB\u5355\u5143\u683C\u586B\u5199\u6570\u636E",
+    "No changes to save": "\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u66F4\u6539",
+    "Change preview": "\u53D8\u66F4\u9884\u89C8",
+    "-- No executable statements": "-- \u6CA1\u6709\u53EF\u6267\u884C\u7684\u8BED\u53E5",
+    "Preview SQL": "\u9884\u89C8 SQL",
+    "Saved": "\u5DF2\u4FDD\u5B58",
+    "changes": "\u5904\u53D8\u66F4",
+    "Clear logs": "\u6E05\u7A7A\u65E5\u5FD7",
+    "Clear execution history": "\u6E05\u7A7A\u6267\u884C\u5386\u53F2",
+    "Clear results": "\u6E05\u7A7A\u7ED3\u679C",
+    "Show columns": "\u663E\u793A\u5217",
+    "Show all": "\u5168\u90E8\u663E\u793A",
+    "CSV file": "CSV \u6587\u4EF6",
+    "TSV file": "TSV \u6587\u4EF6",
+    "JSON file": "JSON \u6587\u4EF6",
+    "SQL script": "SQL \u811A\u672C",
+    "XML file": "XML \u6587\u4EF6",
+    "Export current filtered results": "\u5BFC\u51FA\u5F53\u524D\u7B5B\u9009\u7ED3\u679C",
+    "CSV (with header)": "CSV\uFF08\u542B\u8868\u5934\uFF09",
+    "CSV (no header)": "CSV\uFF08\u65E0\u8868\u5934\uFF09",
+    "TSV (with header)": "TSV\uFF08\u542B\u8868\u5934\uFF09",
+    "TSV (no header)": "TSV\uFF08\u65E0\u8868\u5934\uFF09",
+    "UPDATE statements": "UPDATE \u8BED\u53E5",
+    "Copy current filtered results": "\u590D\u5236\u5F53\u524D\u7B5B\u9009\u7ED3\u679C",
+    "Enable to edit cells by double-clicking": "\u5F00\u542F\u540E\u53EF\u53CC\u51FB\u5355\u5143\u683C\u7F16\u8F91",
+    "Edit mode": "\u7F16\u8F91\u6A21\u5F0F",
+    "Add a row at the end of the results": "\u5728\u7ED3\u679C\u672B\u5C3E\u65B0\u589E\u4E00\u884C",
+    "Add row": "\u65B0\u589E\u884C",
+    "Mark selected rows for deletion": "\u6807\u8BB0\u9009\u4E2D\u884C\u5F85\u5220\u9664",
+    "Delete row": "\u5220\u9664\u884C",
+    "Undo": "\u64A4\u9500",
+    "Redo": "\u91CD\u505A",
+    "Preview SQL to execute": "\u9884\u89C8\u5C06\u8981\u6267\u884C\u7684 SQL",
+    "Save all changes": "\u4FDD\u5B58\u5168\u90E8\u53D8\u66F4",
+    "Discard all unsaved changes": "\u653E\u5F03\u5168\u90E8\u672A\u4FDD\u5B58\u4FEE\u6539",
+    "Discard": "\u653E\u5F03",
+    "Rows affected": "\u884C\u53D7\u5F71\u54CD",
+    "Results truncated": "\u7ED3\u679C\u5DF2\u622A\u65AD",
+    "Matched": "\u5339\u914D",
+    "Results": "\u7ED3\u679C",
+    "Filter results": "\u7B5B\u9009\u7ED3\u679C",
+    "Filter by column": "\u6309\u5217\u7B5B\u9009",
+    "Column filters": "\u5217\u7B5B\u9009",
+    "Result view": "\u7ED3\u679C\u89C6\u56FE",
+    "Table view": "\u8868\u683C\u89C6\u56FE",
+    "Table": "\u8868",
+    "JSON view": "JSON \u89C6\u56FE",
+    "Columns": "\u5217",
+    "Clear column filters": "\u6E05\u9664\u5217\u7B5B\u9009",
+    "Statement completed": "\u8BED\u53E5\u6267\u884C\u5B8C\u6210",
+    "rows affected.": "\u884C\u53D7\u5F71\u54CD\u3002",
+    "No result set returned.": "\u6CA1\u6709\u8FD4\u56DE\u7ED3\u679C\u96C6\u3002",
+    "Results were truncated by LIMIT. Adjust the row limit above the editor.": "\u7ED3\u679C\u5DF2\u6309 LIMIT \u622A\u65AD\uFF0C\u53EF\u5728\u7F16\u8F91\u5668\u4E0A\u65B9\u8C03\u6574\u884C\u6570\u4E0A\u9650\u3002",
+    "Filter type": "\u7B5B\u9009\u65B9\u5F0F",
+    "Enter filter value": "\u8F93\u5165\u7B5B\u9009\u503C",
+    "No value needed": "\u65E0\u9700\u8F93\u5165",
+    "Sort by": "\u6309",
+    "sort; Shift-click to add multi-column sort": "\u6392\u5E8F\uFF1BShift \u70B9\u51FB\u8FFD\u52A0\u591A\u5217\u6392\u5E8F",
+    "Open row details": "\u6253\u5F00\u884C\u8BE6\u60C5",
+    "No matching rows": "\u6CA1\u6709\u5339\u914D\u7684\u6570\u636E\u884C",
+    "Copy row as JSON": "\u590D\u5236\u6574\u884C JSON",
+    "Close row details": "\u5173\u95ED\u884C\u8BE6\u60C5",
+    "Filter field": "\u7B5B\u9009\u5B57\u6BB5",
+    "Copy field value": "\u590D\u5236\u5B57\u6BB5\u503C",
+    "No matching fields": "\u6CA1\u6709\u5339\u914D\u7684\u5B57\u6BB5",
+    "All columns are hidden": "\u6240\u6709\u5217\u5DF2\u9690\u85CF",
+    'Re-select the fields to show in the "Columns" menu.': "\u5728\u201C\u5217\u201D\u83DC\u5355\u4E2D\u91CD\u65B0\u52FE\u9009\u9700\u8981\u5C55\u793A\u7684\u5B57\u6BB5\u3002",
+    "Showing": "\u663E\u793A",
+    "Per page": "\u6BCF\u9875",
+    "Previous page": "\u4E0A\u4E00\u9875",
+    "Next page": "\u4E0B\u4E00\u9875",
+    "JSON view shows the current page": "JSON \u89C6\u56FE\u6309\u5F53\u524D\u9875\u5C55\u793A",
+    "Failed to save execution history": "\u6267\u884C\u5386\u53F2\u4FDD\u5B58\u5931\u8D25",
+    "No execution history yet": "\u6682\u65E0\u6267\u884C\u5386\u53F2",
+    "Each SQL execution records the statement, duration, and row count here.": "\u6BCF\u6B21\u6267\u884C SQL \u540E\u4F1A\u8BB0\u5F55\u8BED\u53E5\u3001\u8017\u65F6\u4E0E\u7ED3\u679C\u884C\u6570\u3002",
+    "Load into editor": "\u8F7D\u5165\u5230\u7F16\u8F91\u5668",
+    "Run again": "\u91CD\u65B0\u6267\u884C",
+    "Failed": "\u5931\u8D25",
+    "No logs yet": "\u6682\u65E0\u65E5\u5FD7",
+    "Connection, query, and error messages appear here.": "\u8FDE\u63A5\u3001\u67E5\u8BE2\u4E0E\u9519\u8BEF\u4FE1\u606F\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002",
+    "Session expired": "\u4F1A\u8BDD\u5DF2\u5931\u6548",
+    "The page token has expired. Reopen Sqlens from the Magpie sidebar.": "\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens",
+    'Opened saved SQL "': "\u5DF2\u6253\u5F00\u6536\u85CF\u300C",
+    'This saved query belongs to "': "\u8BE5\u6536\u85CF\u5C5E\u4E8E\u300C",
+    '". Connect first before running it.': "\u300D\uFF0C\u8FD0\u884C\u524D\u8BF7\u5148\u8FDE\u63A5",
+    "Select a connection first": "\u8BF7\u5148\u9009\u62E9\u8FDE\u63A5",
+    "There is no SQL to save": "\u5F53\u524D\u6CA1\u6709\u53EF\u6536\u85CF\u7684 SQL",
+    'Save to "': "\u4FDD\u5B58\u5230\u300C",
+    "Saved query name": "\u6536\u85CF\u540D\u79F0",
+    'Saved "': "\u5DF2\u6536\u85CF\u300C",
+    "Rename saved query": "\u91CD\u547D\u540D\u6536\u85CF",
+    "Saved query renamed": "\u6536\u85CF\u5DF2\u91CD\u547D\u540D",
+    "Delete saved query": "\u5220\u9664\u6536\u85CF",
+    '"? The shared saved-query file will also be deleted.': "\u300D\uFF1F\u5171\u4EAB\u6536\u85CF\u6587\u4EF6\u4F1A\u4E00\u5E76\u5220\u9664\u3002",
+    "Saved query deleted": "\u6536\u85CF\u5DF2\u5220\u9664",
+    "OK": "\u786E\u5B9A",
+    "Settings": "\u8BBE\u7F6E",
+    "AI tools are read-only by default; manual execution in the page is still governed by safe mode. Write statements are disabled by default; preview-related settings take effect immediately on open connections after saving.": "AI \u5DE5\u5177\u9ED8\u8BA4\u53EA\u8BFB\uFF1B\u9875\u9762\u624B\u52A8\u6267\u884C\u4ECD\u53D7\u5B89\u5168\u6A21\u5F0F\u7EA6\u675F\u3002\u5199\u8BED\u53E5\u9ED8\u8BA4\u5173\u95ED\uFF0C\u9884\u89C8\u7C7B\u53C2\u6570\u4FDD\u5B58\u540E\u7ACB\u5373\u4F5C\u7528\u4E8E\u5DF2\u6253\u5F00\u7684\u8FDE\u63A5\u3002",
+    "Connection file: ": "\u8FDE\u63A5\u6587\u4EF6\uFF1A",
+    "Extension settings: ": "\u63D2\u4EF6\u8BBE\u7F6E\uFF1A",
+    "AI read-only": "AI \u53EA\u8BFB",
+    "Tools may only run read-only statements such as SELECT.": "\u5DE5\u5177\u53EA\u5141\u8BB8\u6267\u884C SELECT \u7B49\u53EA\u8BFB\u8BED\u53E5\u3002",
+    "Allow write statements": "\u5141\u8BB8\u5199\u8BED\u53E5",
+    "Allow tools to run INSERT, UPDATE, and DELETE; UPDATE/DELETE must include WHERE.": "\u5141\u8BB8\u5DE5\u5177\u6267\u884C INSERT\u3001UPDATE\u3001DELETE\uFF1BUPDATE/DELETE \u5FC5\u987B\u5E26 WHERE\u3002",
+    "Allow DDL": "\u5141\u8BB8 DDL",
+    "Allow tools to run structural changes such as CREATE, ALTER, and DROP.": "\u5141\u8BB8\u5DE5\u5177\u6267\u884C CREATE\u3001ALTER\u3001DROP \u7B49\u7ED3\u6784\u53D8\u66F4\u3002",
+    "Mask sensitive columns": "\u63A9\u7801\u654F\u611F\u5217",
+    "Columns such as passwords and tokens in tool results are replaced with masks.": "\u5DE5\u5177\u7ED3\u679C\u4E2D\u7684\u5BC6\u7801\u3001token \u7B49\u5217\u81EA\u52A8\u66FF\u6362\u4E3A\u63A9\u7801\u3002",
+    "Page safe mode": "\u9875\u9762\u5B89\u5168\u6A21\u5F0F",
+    "Require confirmation before executing write statements or structural changes in the page.": "\u9875\u9762\u6267\u884C\u5199\u8BED\u53E5\u6216\u7ED3\u6784\u53D8\u66F4\u524D\u8981\u6C42\u4E8C\u6B21\u786E\u8BA4\u3002",
+    "Auto-save SQL": "\u81EA\u52A8\u6536\u85CF SQL",
+    "Write the current SQL to the saved-query directory before each run; identical SQL on the same connection is not saved twice.": "\u6BCF\u6B21\u8FD0\u884C\u524D\u628A\u5F53\u524D SQL \u5199\u5165\u6536\u85CF\u76EE\u5F55\uFF1B\u540C\u4E00\u8FDE\u63A5\u4E0B\u76F8\u540C SQL \u4E0D\u91CD\u590D\u4FDD\u5B58\u3002",
+    "Auto-uppercase keywords": "\u81EA\u52A8\u5927\u5199\u5173\u952E\u5B57",
+    "Uppercase the SQL keyword just typed after a space, parenthesis, or comma.": "\u8F93\u5165\u7A7A\u683C\u3001\u62EC\u53F7\u6216\u9017\u53F7\u540E\uFF0C\u628A\u521A\u8F93\u5165\u7684 SQL \u5173\u952E\u5B57\u8F6C\u4E3A\u5927\u5199\u3002",
+    "Default row limit": "\u9ED8\u8BA4\u884C\u6570\u4E0A\u9650",
+    "Default maximum rows returned by tools and queries.": "\u5DE5\u5177\u4E0E\u67E5\u8BE2\u7684\u9ED8\u8BA4\u6700\u5927\u8FD4\u56DE\u884C\u6570\u3002",
+    "Query timeout (ms)": "\u67E5\u8BE2\u8D85\u65F6\uFF08\u6BEB\u79D2\uFF09",
+    "Cancel the query after this time. Minimum 1000.": "\u8D85\u8FC7\u8BE5\u65F6\u95F4\u540E\u53D6\u6D88\u67E5\u8BE2\uFF0C\u6700\u5C0F 1000\u3002",
+    "Result rows per page": "\u7ED3\u679C\u6BCF\u9875\u884C\u6570",
+    "Default rows per page in the result grid. Minimum 10.": "\u7ED3\u679C\u8868\u683C\u9ED8\u8BA4\u6BCF\u9875\u5C55\u793A\u7684\u884C\u6570\uFF0C\u6700\u5C0F 10\u3002",
+    "Redis scan batch size": "Redis \u626B\u63CF\u6279\u91CF",
+    "Number of keys per SCAN when browsing Redis.": "Redis \u6D4F\u89C8\u952E\u65F6\u6BCF\u6279 SCAN \u7684\u6570\u91CF\u3002",
+    "Redis value preview bytes": "Redis \u503C\u9884\u89C8\u5B57\u8282",
+    "Maximum bytes of a Redis string value shown in results.": "Redis \u5B57\u7B26\u4E32\u503C\u5728\u7ED3\u679C\u4E2D\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002",
+    "ClickHouse string preview": "ClickHouse \u5B57\u7B26\u4E32\u9884\u89C8",
+    "Maximum bytes of a ClickHouse string column shown.": "ClickHouse \u5B57\u7B26\u4E32\u5217\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002",
+    "AI allowed connections": "AI \u53EF\u7528\u8FDE\u63A5",
+    "Limit AI access by connection ID or name; leave blank to allow all connections.": "\u6309\u8FDE\u63A5 id \u6216\u540D\u79F0\u9650\u5236 AI \u8BBF\u95EE\uFF1B\u7559\u7A7A\u8868\u793A\u5141\u8BB8\u5168\u90E8\u8FDE\u63A5\u3002",
+    "e.g. prod-mysql, test-db": "\u4F8B\u5982 prod-mysql, \u6D4B\u8BD5\u5E93",
+    "AI blocked tables": "AI \u7981\u6B62\u8868",
+    "Block AI queries by bare table name or schema.table; leave blank for no restriction.": "\u6309\u88F8\u8868\u540D\u6216 schema.table \u62E6\u622A AI \u67E5\u8BE2\uFF1B\u7559\u7A7A\u8868\u793A\u4E0D\u9650\u5236\u3002",
+    "e.g. users, public.orders": "\u4F8B\u5982 users, public.orders",
+    "Settings saved": "\u8BBE\u7F6E\u5DF2\u4FDD\u5B58",
+    "Inserted into editor": "\u5DF2\u63D2\u5165\u7F16\u8F91\u5668",
+    "Loading\u2026": "\u52A0\u8F7D\u4E2D\u2026",
+    "Load failed": "\u52A0\u8F7D\u5931\u8D25",
+    "-- No primary key detected. The statements below use the first column to locate rows; verify before executing.": "-- \u672A\u8BC6\u522B\u4E3B\u952E\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F7F\u7528\u7B2C\u4E00\u5217\u4F5C\u4E3A\u5B9A\u4F4D\u6761\u4EF6\uFF0C\u8BF7\u6267\u884C\u524D\u6838\u5BF9\u3002",
+    "No results to copy": "\u6CA1\u6709\u53EF\u590D\u5236\u7684\u7ED3\u679C",
+    "No results to export": "\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u7ED3\u679C",
+    "to": "\u5230",
+    "Exited edit mode. Unsaved changes are kept.": "\u5DF2\u9000\u51FA\u7F16\u8F91\u6A21\u5F0F\uFF0C\u672A\u4FDD\u5B58\u7684\u4FEE\u6539\u4ECD\u4FDD\u7559",
+    "Select a row first": "\u8BF7\u5148\u9009\u4E2D\u4E00\u884C",
+    "row JSON": "\u884C JSON",
+    "Field value": "\u5B57\u6BB5\u503C",
+    ",": "\uFF0C",
+    "AI generated": "AI \u751F\u6210",
+    "Loading": "\u52A0\u8F7D\u4E2D",
+    "Enable Sqlens and choose a model on the Magpie Agents page": "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B",
+    "Connect to a database before sending": "\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93\u540E\u518D\u53D1\u9001",
+    "Open AI chat": "\u6253\u5F00 AI \u5BF9\u8BDD",
+    "Hide AI chat": "\u9690\u85CF AI \u5BF9\u8BDD",
+    "The window is narrow, so the chat panel was collapsed automatically": "\u7A97\u53E3\u8F83\u7A84\uFF0C\u5BF9\u8BDD\u680F\u5DF2\u81EA\u52A8\u6298\u53E0",
+    "No model configured": "\u672A\u914D\u7F6E\u6A21\u578B",
+    "Select model": "\u9009\u62E9\u6A21\u578B",
+    "Stop": "\u505C\u6B62",
+    "Send": "\u53D1\u9001",
+    "Stop generating": "\u505C\u6B62\u751F\u6210",
+    "Connect to a database first": "\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93",
+    "Insert": "\u63D2\u5165",
+    "Collapse": "\u6536\u8D77",
+    "Show all (": "\u5C55\u5F00\u5168\u90E8\uFF08",
+    ")": "\uFF09",
+    "You": "\u4F60",
+    "Describe what you want to query": "\u63CF\u8FF0\u8981\u67E5\u8BE2\u7684\u5185\u5BB9",
+    'You can say "count orders from the last 7 days" or paste SQL for AI to rewrite. Generated statements are previewed before you insert them into the editor.': "\u53EF\u4EE5\u76F4\u63A5\u8BF4\u300C\u7EDF\u8BA1\u6700\u8FD1 7 \u5929\u8BA2\u5355\u91CF\u300D\uFF0C\u6216\u7C98\u8D34\u4E00\u6BB5 SQL \u8BA9 AI \u6539\u5199\u3002\u751F\u6210\u7684\u8BED\u53E5\u4F1A\u5148\u9884\u89C8\uFF0C\u518D\u7531\u4F60\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+    "List tables in the current database": "\u5217\u51FA\u5F53\u524D\u5E93\u4E2D\u7684\u8868",
+    "Generate a daily count query": "\u751F\u6210\u6309\u5929\u7EDF\u8BA1 SQL",
+    "Review current SQL": "\u68C0\u67E5\u5F53\u524D SQL",
+    "New chat": "\u65B0\u4F1A\u8BDD",
+    "Choose a model for Sqlens on the Magpie Agents page first": "\u8BF7\u5148\u5728 magpie Agents \u9875\u9762\u4E3A Sqlens \u9009\u62E9\u6A21\u578B",
+    "Chat failed": "\u5BF9\u8BDD\u5931\u8D25",
+    "The model returned no content. Try again.": "\u6A21\u578B\u6CA1\u6709\u8FD4\u56DE\u5185\u5BB9\uFF0C\u8BF7\u91CD\u8BD5",
+    "Generation stopped": "\u5DF2\u505C\u6B62\u751F\u6210",
+    "Failed to load chat history: ": "\u5386\u53F2\u4F1A\u8BDD\u8BFB\u53D6\u5931\u8D25\uFF1A",
+    "Loading chat history\u2026": "\u6B63\u5728\u52A0\u8F7D\u5386\u53F2\u4F1A\u8BDD\u2026",
+    "No chat history yet. Send your first message and the conversation will appear here.": "\u8FD8\u6CA1\u6709\u5386\u53F2\u4F1A\u8BDD\u3002\u53D1\u9001\u7B2C\u4E00\u6761\u6D88\u606F\u540E\uFF0C\u4F1A\u8BDD\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002",
+    "Rename chat": "\u91CD\u547D\u540D\u4F1A\u8BDD",
+    "Delete chat": "\u5220\u9664\u4F1A\u8BDD",
+    "Load more": "\u52A0\u8F7D\u66F4\u591A",
+    "The chat does not exist or has been deleted": "\u4F1A\u8BDD\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664",
+    "Chat title": "\u4F1A\u8BDD\u6807\u9898",
+    "Chat renamed": "\u4F1A\u8BDD\u5DF2\u91CD\u547D\u540D",
+    '"? This cannot be undone.': "\u300D\uFF1F\u5220\u9664\u540E\u65E0\u6CD5\u6062\u590D\u3002",
+    "Chat deleted": "\u4F1A\u8BDD\u5DF2\u5220\u9664",
+    "Clear chat history": "\u6E05\u7A7A\u5386\u53F2\u4F1A\u8BDD",
+    "Clear all chat history? This cannot be undone.": "\u786E\u5B9A\u6E05\u7A7A\u5168\u90E8\u5386\u53F2\u4F1A\u8BDD\uFF1F\u6E05\u7A7A\u540E\u65E0\u6CD5\u6062\u590D\u3002",
+    "Cleared": "\u5DF2\u6E05\u7A7A",
+    "chats": "\u4E2A\u4F1A\u8BDD",
+    "Inserted": "\u5DF2\u63D2\u5165",
+    "Generated content": "\u751F\u6210\u5185\u5BB9",
+    "New chat created": "\u5DF2\u65B0\u5EFA\u4F1A\u8BDD",
+    "Failed to load chat: ": "\u4F1A\u8BDD\u52A0\u8F7D\u5931\u8D25\uFF1A",
+    "Failed to load chat configuration. Make sure the Magpie service is running, then refresh the page.": "\u5BF9\u8BDD\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4 magpie \u670D\u52A1\u6B63\u5E38\u540E\u5237\u65B0\u9875\u9762",
+    "Query results": "\u67E5\u8BE2\u7ED3\u679C",
+    "Query": "\u67E5\u8BE2",
+    "Chart": "\u56FE\u8868",
+    "Chart \xB7": "\u56FE\u8868 \xB7",
+    "Dashboard": "\u4EEA\u8868\u76D8",
+    "Failed to load ER diagram: ": "\u52A0\u8F7D ER \u56FE\u5931\u8D25\uFF1A",
+    "The current results contain no data to visualize": "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u53EF\u89C6\u5316\u7684\u6570\u636E",
+    "Failed to read table structure: ": "\u8BFB\u53D6\u8868\u7ED3\u6784\u5931\u8D25\uFF1A",
+    "The current tab is missing connection information": "\u5F53\u524D\u9875\u7B7E\u7F3A\u5C11\u8FDE\u63A5\u4FE1\u606F",
+    "Structure updated": "\u7ED3\u6784\u5DF2\u66F4\u65B0",
+    "Failed to change structure: ": "\u7ED3\u6784\u53D8\u66F4\u5931\u8D25\uFF1A",
+    "Failed to read MCP configuration: ": "\u8BFB\u53D6 MCP \u914D\u7F6E\u5931\u8D25\uFF1A",
+    "Failed to read AI activity: ": "\u8BFB\u53D6 AI \u6D3B\u52A8\u5931\u8D25\uFF1A",
+    "AI activity cleared": "AI \u6D3B\u52A8\u5DF2\u6E05\u7A7A",
+    "Failed to clear AI activity: ": "\u6E05\u7A7A AI \u6D3B\u52A8\u5931\u8D25\uFF1A",
+    "MCP configuration copied to clipboard": "MCP \u914D\u7F6E\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F",
+    "Manual copy window opened. Press \u2318C to copy.": "\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236",
+    "Failed to copy MCP configuration: ": "\u590D\u5236 MCP \u914D\u7F6E\u5931\u8D25\uFF1A",
+    "MCP access policy updated": "MCP \u8BBF\u95EE\u7B56\u7565\u5DF2\u66F4\u65B0",
+    "Failed to update MCP policy: ": "\u66F4\u65B0 MCP \u7B56\u7565\u5931\u8D25\uFF1A",
+    "Failed to read dashboards: ": "\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A",
+    "Failed to delete card: ": "\u5220\u9664\u5361\u7247\u5931\u8D25\uFF1A",
+    "Added to dashboard": "\u5DF2\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8",
+    "The current tab has no query to add": "\u5F53\u524D\u9875\u7B7E\u6CA1\u6709\u53EF\u6DFB\u52A0\u7684\u67E5\u8BE2",
+    "The page overlay is unavailable": "\u9875\u9762\u5F39\u5C42\u4E0D\u53EF\u7528",
+    "Add to Dashboard": "\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8",
+    "Choose an existing dashboard or create a new one.": "\u9009\u62E9\u5DF2\u6709\u4EEA\u8868\u76D8\uFF0C\u6216\u65B0\u5EFA\u4E00\u4E2A\u3002",
+    "New dashboard\u2026": "\u65B0\u5EFA\u4EEA\u8868\u76D8\u2026",
+    "Failed to add: ": "\u6DFB\u52A0\u5931\u8D25\uFF1A",
+    "New dashboard": "\u65B0\u5EFA\u4EEA\u8868\u76D8",
+    "Create and add": "\u521B\u5EFA\u5E76\u6DFB\u52A0",
+    "The server did not return a dashboard": "\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u4EEA\u8868\u76D8",
+    "Failed to create dashboard: ": "\u65B0\u5EFA\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A",
+    "Copy manually": "\u624B\u52A8\u590D\u5236",
+    "The browser sandbox prevents direct clipboard access. The content is selected; press ": "\u5F53\u524D\u9875\u9762\u53D7\u6D4F\u89C8\u5668\u6C99\u7BB1\u9650\u5236\uFF0C\u65E0\u6CD5\u76F4\u63A5\u5199\u5165\u526A\u8D34\u677F\u3002\u5185\u5BB9\u5DF2\u5168\u9009\uFF0C\u8BF7\u6309",
+    "(Windows: ": "\uFF08Windows \u4E3A",
+    ") to copy.": "\uFF09\u590D\u5236\u3002",
+    "The image is empty and cannot be exported": "\u56FE\u7247\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u5BFC\u51FA",
+    "Image": "\u56FE\u7247",
+    "Failed to export image: ": "\u5BFC\u51FA\u56FE\u7247\u5931\u8D25\uFF1A",
+    "The current results have no table name to page": "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u7FFB\u9875\u7684\u8868\u540D",
+    "The current results have no table name to copy": "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u590D\u5236\u7684\u8868\u540D",
+    "Failed to read table list: ": "\u8BFB\u53D6\u8868\u5217\u8868\u5931\u8D25\uFF1A",
+    "MCP endpoint": "MCP \u7AEF\u70B9",
+    "MCP endpoint copied": "MCP \u7AEF\u70B9\u5DF2\u590D\u5236",
+    "This call has no separate result tab. See the activity log for the SQL.": "\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E\uFF0CSQL \u89C1\u6D3B\u52A8\u8BB0\u5F55",
+    "This call has no separate result tab": "\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E",
+    "The server did not return a data stream": "\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u6570\u636E\u6D41",
+    "Insert into editor": "\u63D2\u5165\u7F16\u8F91\u5668",
+    "Run": "\u8FD0\u884C",
+    '". The following statement modifies data or structure:\n': "\u300D\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F1A\u4FEE\u6539\u6570\u636E\u6216\u7ED3\u6784\uFF1A\\n",
+    "No connection selected": "\u672A\u9009\u62E9\u8FDE\u63A5",
+    "No official syntax examples": "\u6682\u65E0\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B",
+    "View official syntax examples": "\u67E5\u770B\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B",
+    "New query": "\u65B0\u5EFA\u67E5\u8BE2",
+    "Missing page token. Reopen from the Magpie sidebar.": "\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00",
+    "Unauthorized": "\u672A\u6388\u6743",
+    "Auto Approve": "\u81EA\u52A8\u6279\u51C6",
+    "Shared with other windows/IDEs": "\u591A\u7A97\u53E3/IDE \u5171\u7528",
+    "Another VS Code window or IDE already started this server; all instances share it.": "\u8BE5\u670D\u52A1\u5DF2\u7531\u5176\u4ED6 VS Code \u7A97\u53E3\u6216 IDE \u542F\u52A8\uFF0C\u6240\u6709\u5B9E\u4F8B\u5171\u7528\u8FD9\u4E00\u4E2A\u670D\u52A1\u3002",
+    "Another VS Code window or IDE already started this server; every instance shares it.": "\u8BE5\u670D\u52A1\u5DF2\u7531\u5176\u4ED6 VS Code \u7A97\u53E3\u6216 IDE \u542F\u52A8\uFF0C\u6240\u6709\u5B9E\u4F8B\u5171\u7528\u8FD9\u4E00\u4E2A\u670D\u52A1\u3002",
+    "The server is owned by another window/IDE and cannot be stopped from here.": "\u8BE5\u670D\u52A1\u7531\u5176\u4ED6\u7A97\u53E3/IDE \u542F\u52A8\uFF0C\u65E0\u6CD5\u5728\u6B64\u505C\u6B62\u3002",
+    "Confirm writes": "\u5199\u64CD\u4F5C\u9700\u786E\u8BA4",
+    "Switch to Read & Write first to enable writes": "\u5148\u5207\u6362\u5230\u300C\u8BFB\u5199\u300D\u6A21\u5F0F\u624D\u80FD\u5F00\u542F\u5199\u64CD\u4F5C",
+    "Writes execute without confirmation": "\u5199\u64CD\u4F5C\u65E0\u9700\u786E\u8BA4\uFF0C\u76F4\u63A5\u6267\u884C",
+    "Every write asks for confirmation": "\u6BCF\u6B21\u5199\u64CD\u4F5C\u90FD\u9700\u8981\u786E\u8BA4",
+    "Auto-approve is on: AI writes (INSERT/UPDATE/DELETE/CREATE/ALTER) run without confirmation. DROP and TRUNCATE are still blocked.": "\u81EA\u52A8\u6279\u51C6\u5DF2\u5F00\u542F\uFF1AAI \u7684\u5199\u64CD\u4F5C\uFF08INSERT/UPDATE/DELETE/CREATE/ALTER\uFF09\u5C06\u4E0D\u518D\u8BE2\u95EE\u800C\u76F4\u63A5\u6267\u884C\u3002DROP \u4E0E TRUNCATE \u4ECD\u88AB\u7981\u6B62\u3002",
+    "Where to show write confirmations": "\u5199\u786E\u8BA4\u63D0\u793A\u7684\u663E\u793A\u4F4D\u7F6E",
+    "In AI Activity panel": "\u5728 AI Activity \u9762\u677F",
+    "System notification bar": "\u7CFB\u7EDF\u901A\u77E5\u680F",
+    "MCP Config": "MCP \u914D\u7F6E",
+    "Write permissions": "\u5199\u6743\u9650",
+    "Allow writes": "\u5141\u8BB8\u5199\u64CD\u4F5C",
+    "Allow AI to run INSERT/UPDATE/DELETE": "\u5141\u8BB8 AI \u6267\u884C INSERT/UPDATE/DELETE",
+    "Allow AI to run CREATE/ALTER": "\u5141\u8BB8 AI \u6267\u884C CREATE/ALTER",
+    "DROP and TRUNCATE are always blocked.": "DROP \u4E0E TRUNCATE \u59CB\u7EC8\u7981\u6B62\u3002",
+    "Turning on writes or DDL also switches the access mode to Read & Write.": "\u5F00\u542F\u5199\u64CD\u4F5C\u6216 DDL \u65F6\uFF0C\u8BBF\u95EE\u6A21\u5F0F\u4F1A\u81EA\u52A8\u5207\u6362\u4E3A\u8BFB\u5199\u3002",
+    "Scope": "\u8BBF\u95EE\u8303\u56F4",
+    "Allowed connections": "\u5141\u8BB8\u7684\u8FDE\u63A5",
+    "Blocked tables": "\u7981\u6B62\u7684\u8868",
+    "Max rows": "\u884C\u6570\u4E0A\u9650",
+    "Config source": "\u914D\u7F6E\u6765\u6E90",
+    "Library config": "Library \u914D\u7F6E",
+    "Default endpoint": "\u9ED8\u8BA4\u7AEF\u70B9",
+    "No restriction": "\u4E0D\u9650\u5236",
+    "No token": "\u65E0\u4EE4\u724C",
+    "Tools": "\u5DE5\u5177",
+    "Failed to load MCP configuration": "MCP \u914D\u7F6E\u52A0\u8F7D\u5931\u8D25",
+    "Preparing data grid": "\u6B63\u5728\u51C6\u5907\u6570\u636E\u8868\u683C",
+    "No Results": "\u65E0\u7ED3\u679C",
+    "Run a query to see results here": "\u8FD0\u884C\u67E5\u8BE2\u540E\u7ED3\u679C\u5C06\u663E\u793A\u5728\u8FD9\u91CC",
+    "Copy failed": "\u590D\u5236\u5931\u8D25",
+    "Copy cell value": "\u590D\u5236\u5355\u5143\u683C\u503C",
+    "Copy selected range": "\u590D\u5236\u9009\u4E2D\u533A\u57DF",
+    "Close Quick View": "\u5173\u95ED\u5FEB\u901F\u67E5\u770B",
+    "Hide Quick View": "\u9690\u85CF\u5FEB\u901F\u67E5\u770B",
+    "Quick View Row": "\u5FEB\u901F\u67E5\u770B\u884C",
+    "Copy Row": "\u590D\u5236\u884C",
+    "Copy Column Name": "\u590D\u5236\u5217\u540D",
+    "Data grid error": "\u6570\u636E\u8868\u683C\u9519\u8BEF",
+    "Export as CSV": "\u5BFC\u51FA\u4E3A CSV",
+    "Export as JSON": "\u5BFC\u51FA\u4E3A JSON",
+    "Export as SQL INSERT": "\u5BFC\u51FA\u4E3A SQL INSERT",
+    "Export Results": "\u5BFC\u51FA\u7ED3\u679C",
+    "Search": "\u641C\u7D22",
+    "All": "\u5168\u90E8",
+    "Filtered": "\u5DF2\u7B5B\u9009",
+    "Selected": "\u5DF2\u9009\u4E2D",
+    "row": "\u884C",
+    "NULL": "NULL",
+    "NULL values": "NULL \u503C",
+    "Filter by value...": "\u6309\u503C\u7B5B\u9009\u2026",
+    "of": "/",
+    "First page": "\u7B2C\u4E00\u9875",
+    "Last page": "\u6700\u540E\u4E00\u9875",
+    "Refresh": "\u5237\u65B0",
+    "Refresh data": "\u5237\u65B0\u6570\u636E",
+    "Insert Row": "\u63D2\u5165\u884C",
+    "Delete Row(s)": "\u5220\u9664\u884C",
+    "Apply Changes": "\u5E94\u7528\u66F4\u6539",
+    "Discard Changes": "\u653E\u5F03\u66F4\u6539",
+    "Add filter": "\u6DFB\u52A0\u7B5B\u9009",
+    "Clear filters": "\u6E05\u9664\u7B5B\u9009",
+    "Sort ascending": "\u5347\u5E8F\u6392\u5E8F",
+    "Sort descending": "\u964D\u5E8F\u6392\u5E8F",
+    "No filters applied": "\u672A\u5E94\u7528\u7B5B\u9009",
+    "Are you sure you want to delete the selected row(s)?": "\u786E\u5B9A\u8981\u5220\u9664\u9009\u4E2D\u7684\u884C\u5417\uFF1F",
+    "Confirm": "\u786E\u8BA4",
+    "Edit": "\u7F16\u8F91",
+    "Error": "\u9519\u8BEF",
+    "Create New Table": "\u65B0\u5EFA\u6570\u636E\u8868",
+    "Configure structure visually": "\u53EF\u89C6\u5316\u914D\u7F6E\u8868\u7ED3\u6784",
+    "Default Value": "\u9ED8\u8BA4\u503C",
+    "Actions": "\u64CD\u4F5C",
+    "Generated SQL Preview": "\u751F\u6210\u7684 SQL \u9884\u89C8",
+    "Create Table": "\u521B\u5EFA\u8868",
+    "Unique": "\u552F\u4E00",
+    "Add Index": "\u6DFB\u52A0\u7D22\u5F15",
+    "Indexes": "\u7D22\u5F15",
+    "Foreign Keys": "\u5916\u952E",
+    "Table Options": "\u8868\u9009\u9879",
+    "Engine": "\u5B58\u50A8\u5F15\u64CE",
+    "Charset": "\u5B57\u7B26\u96C6",
+    "Collation": "\u6392\u5E8F\u89C4\u5219",
+    "Quick View": "\u5FEB\u901F\u67E5\u770B",
+    "Copy JSON": "\u590D\u5236 JSON",
+    "Copy CSV": "\u590D\u5236 CSV",
+    "Copy TSV": "\u590D\u5236 TSV",
+    "Value": "\u503C",
+    "Filter fields...": "\u7B5B\u9009\u5B57\u6BB5\u2026",
+    "AI wants to modify data": "AI \u60F3\u8981\u4FEE\u6539\u6570\u636E",
+    "Allow": "\u5141\u8BB8",
+    "Deny": "\u62D2\u7EDD",
+    "AI Activity": "AI \u6D3B\u52A8",
+    "No activity yet": "\u6682\u65E0\u6D3B\u52A8\u8BB0\u5F55",
+    "Read": "\u8BFB",
+    "Write": "\u5199",
+    "Pending": "\u5F85\u786E\u8BA4",
+    "Allowed": "\u5DF2\u5141\u8BB8",
+    "Denied": "\u5DF2\u62D2\u7EDD",
+    "Statements": "\u8BED\u53E5",
+    "Statement": "\u8BED\u53E5",
+    "Connection": "\u8FDE\u63A5",
+    "Rows": "\u884C\u6570",
+    "Duration": "\u8017\u65F6",
+    "Time": "\u65F6\u95F4",
+    "e.g. id > 100 AND status = 'active'": "\u4F8B\u5982\uFF1Aid > 100 AND status = 'active'",
+    "e.g. public": "\u4F8B\u5982 public",
+    "e.g. users": "\u4F8B\u5982 users",
+    "column comment": "\u5217\u6CE8\u91CA",
+    "Toggle table or DDL view": "\u5207\u6362\u8868\u683C\u6216 DDL \u89C6\u56FE",
+    "Row {0}": "\u7B2C {0} \u884C",
+    "1 row": "1 \u884C",
+    "1 field": "1 \u4E2A\u5B57\u6BB5",
+    "{0} row": "{0} \u884C",
+    "{0} field": "{0} \u4E2A\u5B57\u6BB5",
+    "{0} row selected": "\u5DF2\u9009\u4E2D {0} \u884C",
+    "{0} change": "{0} \u5904\u66F4\u6539",
+    "No changes to preview.": "\u6CA1\u6709\u53EF\u9884\u89C8\u7684\u66F4\u6539\u3002",
+    "{0} fields": "{0} \u4E2A\u5B57\u6BB5",
+    "{0} rows selected": "\u5DF2\u9009\u4E2D {0} \u884C",
+    "Delete {0} Rows": "\u5220\u9664 {0} \u884C",
+    "{0} changes": "{0} \u5904\u66F4\u6539",
+    "{0} modified": "\u4FEE\u6539 {0} \u884C",
+    "{0} added": "\u65B0\u589E {0} \u884C",
+    "{0} deleted": "\u5220\u9664 {0} \u884C",
+    "Exit Vertical View": "\u9000\u51FA\u7EB5\u5411\u89C6\u56FE",
+    "Vertical View (records as columns)": "\u7EB5\u5411\u89C6\u56FE\uFF08\u8BB0\u5F55\u6309\u5217\u5C55\u793A\uFF09",
+    "Generating...": "\u751F\u6210\u4E2D\u2026",
+    "Loading table rows...": "\u6B63\u5728\u52A0\u8F7D\u8868\u6570\u636E\u2026",
+    "Loaded {0} row": "\u5DF2\u52A0\u8F7D {0} \u884C",
+    "Loaded {0} rows": "\u5DF2\u52A0\u8F7D {0} \u884C",
+    "Loaded page {0}: {1} row": "\u5DF2\u52A0\u8F7D\u7B2C {0} \u9875\uFF1A{1} \u884C",
+    "Loaded page {0}: {1} rows": "\u5DF2\u52A0\u8F7D\u7B2C {0} \u9875\uFF1A{1} \u884C",
+    "Counted {0} total rows": "\u5DF2\u7EDF\u8BA1\u5171 {0} \u884C",
+    "Loaded table DDL": "\u5DF2\u52A0\u8F7D\u5EFA\u8868\u8BED\u53E5",
+    "Previewed {0} SQL change": "\u5DF2\u9884\u89C8 {0} \u6761 SQL \u53D8\u66F4",
+    "Previewed {0} SQL changes": "\u5DF2\u9884\u89C8 {0} \u6761 SQL \u53D8\u66F4",
+    "No SQL changes to preview": "\u6CA1\u6709\u53EF\u9884\u89C8\u7684 SQL \u53D8\u66F4",
+    "Failed to preview SQL": "SQL \u9884\u89C8\u5931\u8D25",
+    "Saving {0} change...": "\u6B63\u5728\u4FDD\u5B58 {0} \u5904\u66F4\u6539\u2026",
+    "Saving {0} changes...": "\u6B63\u5728\u4FDD\u5B58 {0} \u5904\u66F4\u6539\u2026",
+    "Copy all {0} started...": "\u5DF2\u5F00\u59CB\u590D\u5236\u5168\u90E8 {0}",
+    "Exporting as {0}...": "\u6B63\u5728\u5BFC\u51FA\u4E3A {0}\u2026",
+    "No changes detected.": "\u672A\u68C0\u6D4B\u5230\u66F4\u6539\u3002",
+    "DDL Copied!": "DDL \u5DF2\u590D\u5236\uFF01",
+    "Copied value": "\u5DF2\u590D\u5236\u503C",
+    "Copied {0}": "\u5DF2\u590D\u5236 {0}",
+    "Copied full value": "\u5DF2\u590D\u5236\u5B8C\u6574\u503C",
+    "Copied range": "\u5DF2\u590D\u5236\u9009\u533A",
+    "Copied cell": "\u5DF2\u590D\u5236\u5355\u5143\u683C",
+    "Copied {0} ({1})": "\u5DF2\u590D\u5236 {0}\uFF08{1}\uFF09",
+    "Copied all rows as {0}": "\u5DF2\u5C06\u5168\u90E8\u884C\u590D\u5236\u4E3A {0}",
+    "Copied current page as {0}": "\u5DF2\u5C06\u5F53\u524D\u9875\u590D\u5236\u4E3A {0}",
+    "Copied log": "\u5DF2\u590D\u5236\u65E5\u5FD7",
+    "Copied query": "\u5DF2\u590D\u5236\u67E5\u8BE2",
+    "Copied SQL preview": "\u5DF2\u590D\u5236 SQL \u9884\u89C8",
+    "expires in {0}s": "{0} \u79D2\u540E\u8FC7\u671F",
+    "{0} entry \xB7 click a row to expand SQL": "{0} \u6761\u8BB0\u5F55 \xB7 \u70B9\u51FB\u884C\u5C55\u5F00 SQL",
+    "{0} entries \xB7 click a row to expand SQL": "{0} \u6761\u8BB0\u5F55 \xB7 \u70B9\u51FB\u884C\u5C55\u5F00 SQL",
+    "Connect your AI assistant to the Sqlens MCP server (Sqlens: Register MCP Server to AI Assistants) and its database calls will appear here.": "\u5C06 AI \u52A9\u624B\u8FDE\u63A5\u5230 Sqlens MCP \u670D\u52A1\uFF08Sqlens\uFF1A\u5C06 MCP \u670D\u52A1\u6CE8\u518C\u5230 AI \u52A9\u624B\uFF09\u540E\uFF0C\u5176\u6570\u636E\u5E93\u8C03\u7528\u5C06\u663E\u793A\u5728\u8FD9\u91CC\u3002",
+    "Auto refresh": "\u81EA\u52A8\u5237\u65B0",
+    "Detail": "\u8BE6\u60C5",
+    "Edit Connection": "\u7F16\u8F91\u8FDE\u63A5",
+    "Test": "\u6D4B\u8BD5",
+    "General": "\u5E38\u89C4",
+    "Advanced": "\u9AD8\u7EA7",
+    "Connection Name": "\u8FDE\u63A5\u540D\u79F0",
+    "Database Type": "\u6570\u636E\u5E93\u7C7B\u578B",
+    "Show password": "\u663E\u793A\u5BC6\u7801",
+    "Hide password": "\u9690\u85CF\u5BC6\u7801",
+    "Use SSH Tunnel": "\u4F7F\u7528 SSH \u96A7\u9053",
+    "Import from SSH Config (~/.ssh/config)": "\u4ECE SSH \u914D\u7F6E\u5BFC\u5165\uFF08~/.ssh/config\uFF09",
+    "-- Manual Configuration --": "-- \u624B\u52A8\u914D\u7F6E --",
+    "Auth Method": "\u8BA4\u8BC1\u65B9\u5F0F",
+    "SSH Agent": "SSH \u4EE3\u7406",
+    "Passphrase (optional)": "\u79C1\u94A5\u53E3\u4EE4\uFF08\u53EF\u9009\uFF09",
+    "CA Certificate": "CA \u8BC1\u4E66",
+    "Client Certificate": "\u5BA2\u6237\u7AEF\u8BC1\u4E66",
+    "Client Key": "\u5BA2\u6237\u7AEF\u5BC6\u94A5",
+    "Color Label": "\u989C\u8272\u6807\u7B7E",
+    "Tags (comma-separated)": "\u6807\u7B7E\uFF08\u9017\u53F7\u5206\u9694\uFF09",
+    "CREATE TABLE DDL": "CREATE TABLE DDL",
+    "Character Set": "\u5B57\u7B26\u96C6",
+    "Constraint Name": "\u7EA6\u675F\u540D",
+    "Generate CREATE INDEX DDL": "\u751F\u6210 CREATE INDEX DDL",
+    "Generate Charset SQL": "\u751F\u6210\u5B57\u7B26\u96C6 SQL",
+    "Generate Foreign Key SQL": "\u751F\u6210\u5916\u952E SQL",
+    "Generate Rename SQL": "\u751F\u6210\u91CD\u547D\u540D SQL",
+    "Index Name": "\u7D22\u5F15\u540D",
+    "No tables to diagram": "\u6CA1\u6709\u53EF\u751F\u6210 ER \u56FE\u7684\u8868",
+    "On Delete": "\u5220\u9664\u65F6",
+    "On Update": "\u66F4\u65B0\u65F6",
+    "Options": "\u9009\u9879",
+    "Referenced Columns": "\u5F15\u7528\u5217",
+    "Referenced Table": "\u5F15\u7528\u8868",
+    "Table Charset": "\u8868\u5B57\u7B26\u96C6",
+    "Copy the diagram to the clipboard as a PNG": "\u5C06 ER \u56FE\u4EE5 PNG \u590D\u5236\u5230\u526A\u8D34\u677F",
+    "Could not build the ER diagram": "\u65E0\u6CD5\u751F\u6210 ER \u56FE",
+    "Double-click to edit": "\u53CC\u51FB\u7F16\u8F91",
+    "Drop foreign key": "\u5220\u9664\u5916\u952E",
+    "Edit foreign key": "\u7F16\u8F91\u5916\u952E",
+    "Generated ALTER TABLE DDL Preview": "\u751F\u6210\u7684 ALTER TABLE DDL \u9884\u89C8",
+    "Generating ER Diagram...": "\u6B63\u5728\u751F\u6210 ER \u56FE\u2026",
+    "Loading structure...": "\u6B63\u5728\u52A0\u8F7D\u7ED3\u6784\u2026",
+    "Move down": "\u4E0B\u79FB",
+    "Move up": "\u4E0A\u79FB",
+    "No columns.": "\u6CA1\u6709\u5217\u3002",
+    "No foreign keys defined.": "\u672A\u5B9A\u4E49\u5916\u952E\u3002",
+    "PK": "\u4E3B\u952E",
+    "Primary key": "\u4E3B\u952E",
+    "Save the diagram as a PNG file": "\u5C06 ER \u56FE\u4FDD\u5B58\u4E3A PNG \u6587\u4EF6",
+    "The current database has no tables yet.": "\u5F53\u524D\u6570\u636E\u5E93\u8FD8\u6CA1\u6709\u8868\u3002",
+    "Nothing open yet": "\u8FD8\u6CA1\u6709\u6253\u5F00\u7684\u5185\u5BB9",
+    "Open a table or run a query to get started": "\u6253\u5F00\u4E00\u5F20\u8868\u6216\u8FD0\u884C\u4E00\u4E2A\u67E5\u8BE2\u5373\u53EF\u5F00\u59CB",
+    "Redis Mode": "Redis \u6A21\u5F0F",
+    "Cluster Nodes (one host:port per line)": "\u96C6\u7FA4\u8282\u70B9\uFF08\u6BCF\u884C\u4E00\u4E2A host:port\uFF09",
+    "Sentinel Nodes (one host:port per line)": "\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C\u4E00\u4E2A host:port\uFF09",
+    "Master Name": "\u4E3B\u8282\u70B9\u540D\u79F0",
+    "DB Index": "\u6570\u636E\u5E93\u7D22\u5F15",
+    "Access Mode: Read-only": "\u8BBF\u95EE\u6A21\u5F0F\uFF1A\u53EA\u8BFB",
+    "Access Mode: Read & Write": "\u8BBF\u95EE\u6A21\u5F0F\uFF1A\u8BFB\u5199",
+    "Endpoint & Token": "\u7AEF\u70B9\u4E0E\u4EE4\u724C",
+    "Copy Endpoint": "\u590D\u5236\u7AEF\u70B9",
+    "Copy MCP Config": "\u590D\u5236 MCP \u914D\u7F6E",
+    "Copy full MCP config JSON (endpoint + bearer token)": "\u590D\u5236\u5B8C\u6574 MCP \u914D\u7F6E JSON\uFF08\u7AEF\u70B9 + bearer \u4EE4\u724C\uFF09",
+    "Double-click Name / Type / Default / Comment to edit inline. Nullable toggles directly. Apply changes with Generate SQL / Execute above.": "\u53CC\u51FB\u201C\u540D\u79F0 / \u7C7B\u578B / \u9ED8\u8BA4\u503C / \u6CE8\u91CA\u201D\u53EF\u5C31\u5730\u7F16\u8F91\uFF0C\u53EF\u7A7A\u5217\u53EF\u76F4\u63A5\u5207\u6362\u3002\u6539\u5B8C\u540E\u7528\u4E0A\u65B9\u7684\u201C\u751F\u6210 SQL / \u6267\u884C\u201D\u5E94\u7528\u3002",
+    "Searching within the current page...": "\u6B63\u5728\u5F53\u524D\u9875\u5185\u641C\u7D22\u2026",
+    "SQL Server TLS": "SQL Server TLS",
+    "Encrypt connection (required by Azure SQL)": "\u52A0\u5BC6\u8FDE\u63A5\uFF08Azure SQL \u5FC5\u9700\uFF09",
+    "Trust server certificate (self-signed)": "\u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66\uFF08\u81EA\u7B7E\uFF09",
+    "Connection String (optional)": "\u8FDE\u63A5\u4E32\uFF08\u53EF\u9009\uFF09",
+    "Overrides host/port above (Atlas SRV supported).": "\u5C06\u8986\u76D6\u4E0A\u65B9\u4E3B\u673A/\u7AEF\u53E3\uFF08\u652F\u6301 Atlas SRV\uFF09\u3002",
+    "SQL Server Authentication": "SQL Server \u8BA4\u8BC1",
+    "Windows (NTLM)": "Windows (NTLM)",
+    "Domain": "\u57DF",
+    "Client ID": "\u5BA2\u6237\u7AEF ID",
+    "Tenant ID": "\u79DF\u6237 ID",
+    "Client Secret": "\u5BA2\u6237\u7AEF\u5BC6\u94A5",
+    "Elastic Cloud deployment id; replaces host/port.": "Elastic Cloud \u90E8\u7F72 ID\uFF1B\u5C06\u66FF\u4EE3\u4E3B\u673A/\u7AEF\u53E3\u3002",
+    "SQLite Operation": "SQLite \u64CD\u4F5C",
+    "Operation": "\u64CD\u4F5C",
+    "Table Structure": "\u8868\u7ED3\u6784",
+    "Extra": "\u989D\u5916\u4FE1\u606F",
+    "Length": "\u957F\u5EA6",
+    "No columns": "\u6CA1\u6709\u5217",
+    "Primary key columns are not nullable": "\u4E3B\u952E\u5217\u4E0D\u5141\u8BB8\u4E3A NULL",
+    "Toggle nullable": "\u5207\u6362\u662F\u5426\u5141\u8BB8 NULL",
+    "Default Schema": "\u9ED8\u8BA4 Schema",
+    "Table comment \u2014 click to edit": "\u8868\u6CE8\u91CA \u2014 \u70B9\u51FB\u7F16\u8F91",
+    "Edit the table comment, apply with Generate SQL": "\u7F16\u8F91\u8868\u6CE8\u91CA\u540E\uFF0C\u901A\u8FC7\u201C\u751F\u6210 SQL\u201D\u5E94\u7528",
+    "Table comments are not supported for SQLite": "SQLite \u4E0D\u652F\u6301\u8868\u6CE8\u91CA",
+    "column_name": "column_name",
+    "type": "type",
+    "Remove row": "\u79FB\u9664\u884C",
+    "Drop column": "\u5220\u9664\u5217",
+    "Index Columns:": "\u7D22\u5F15\u5217\uFF1A",
+    "Changing table charset is only supported for MySQL/MariaDB tables.": "\u4EC5 MySQL/MariaDB \u8868\u652F\u6301\u4FEE\u6539\u5B57\u7B26\u96C6\u3002",
+    "Add Foreign Key": "\u6DFB\u52A0\u5916\u952E",
+    "Edit Foreign Key": "\u7F16\u8F91\u5916\u952E",
+    "Local Columns:": "\u672C\u5730\u5217\uFF1A",
+    "schema.table or table": "schema.table \u6216 table",
+    "id, other_id": "id, other_id",
+    "Review the generated statements. You can edit them before applying.": "\u8BF7\u68C0\u67E5\u751F\u6210\u7684\u8BED\u53E5\uFF0C\u53EF\u5728\u6267\u884C\u524D\u4FEE\u6539\u3002",
+    "Table:": "\u8868\uFF1A",
+    "Cost:": "\u6210\u672C\uFF1A",
+    "Rows:": "\u884C\u6570\uFF1A",
+    "Loops:": "\u5FAA\u73AF\u6B21\u6570\uFF1A",
+    "Database Type:": "\u6570\u636E\u5E93\u7C7B\u578B\uFF1A",
+    "Visual Diagram": "\u53EF\u89C6\u5316\u56FE",
+    "Raw Plan Output": "\u539F\u59CB\u8BA1\u5212\u8F93\u51FA",
+    "Target Query:": "\u76EE\u6807\u67E5\u8BE2\uFF1A",
+    "Full Table Scan (Slow)": "\u5168\u8868\u626B\u63CF\uFF08\u6162\uFF09",
+    "Index Scan / Seek (Fast)": "\u7D22\u5F15\u626B\u63CF / \u67E5\u627E\uFF08\u5FEB\uFF09",
+    "Internal Operations": "\u5185\u90E8\u64CD\u4F5C",
+    "Drag tables to rearrange. Lines indicate foreign key relationships.": "\u62D6\u52A8\u8868\u53EF\u8C03\u6574\u4F4D\u7F6E\uFF0C\u8FDE\u7EBF\u8868\u793A\u5916\u952E\u5173\u7CFB\u3002",
+    "Unknown panel:": "\u672A\u77E5\u9762\u677F\uFF1A",
+    "CSV \xB7 Current page with header": "CSV \xB7 \u5F53\u524D\u9875\u542B\u8868\u5934",
+    "CSV \xB7 All rows with header": "CSV \xB7 \u5168\u90E8\u884C\u542B\u8868\u5934",
+    "TSV \xB7 Current page with header": "TSV \xB7 \u5F53\u524D\u9875\u542B\u8868\u5934",
+    "TSV \xB7 All rows with header": "TSV \xB7 \u5168\u90E8\u884C\u542B\u8868\u5934",
+    "Copy as CSV / TSV": "\u590D\u5236\u4E3A CSV / TSV",
+    "Page {0}": "\u7B2C {0} \u9875",
+    "{0} rows": "{0} \u884C",
+    "count?": "\u7EDF\u8BA1?",
+    "Generate CREATE TABLE SQL": "\u751F\u6210 CREATE TABLE SQL",
+    "Please enter a table name": "\u8BF7\u8F93\u5165\u8868\u540D",
+    "AI": "\u81EA\u589E",
+    "Copy DDL": "\u590D\u5236 DDL",
+    "Copy as CSV (with header)": "\u590D\u5236\u4E3A CSV\uFF08\u542B\u8868\u5934\uFF09",
+    "Copy as JSON": "\u590D\u5236\u4E3A JSON",
+    "Copy as SQL INSERT": "\u590D\u5236\u4E3A SQL INSERT",
+    "Copy as SQL INSERT (batch)": "\u590D\u5236\u4E3A SQL INSERT\uFF08\u6279\u91CF\uFF09",
+    "Copy as SQL UPDATE": "\u590D\u5236\u4E3A SQL UPDATE",
+    "Copy as SQL UPDATE (batch)": "\u590D\u5236\u4E3A SQL UPDATE\uFF08\u6279\u91CF\uFF09",
+    "Copy as TSV (with header)": "\u590D\u5236\u4E3A TSV\uFF08\u542B\u8868\u5934\uFF09",
+    "Copy as XML": "\u590D\u5236\u4E3A XML",
+    "Copy image": "\u590D\u5236\u56FE\u7247",
+    "Delete Row": "\u5220\u9664\u884C",
+    "Duplicate Row": "\u590D\u5236\u884C",
+    "Entity Relationship Diagram": "\u5B9E\u4F53\u5173\u7CFB\u56FE",
+    "Execute ALTER SQL": "\u6267\u884C ALTER SQL",
+    "Execute CREATE TABLE": "\u6267\u884C CREATE TABLE",
+    "Export PNG": "\u5BFC\u51FA PNG",
+    "Generate SQL": "\u751F\u6210 SQL",
+    "Generating SQL preview...": "\u6B63\u5728\u751F\u6210 SQL \u9884\u89C8\u2026",
+    "Loading rows...": "\u6B63\u5728\u52A0\u8F7D\u884C\u2026",
+    "Query Execution Plan": "\u67E5\u8BE2\u6267\u884C\u8BA1\u5212",
+    "Show comments": "\u663E\u793A\u6CE8\u91CA",
+    "Show types": "\u663E\u793A\u7C7B\u578B",
+    "Show table and column comments": "\u663E\u793A\u8868\u4E0E\u5B57\u6BB5\u6CE8\u91CA",
+    "Switch back to column types": "\u5207\u56DE\u5B57\u6BB5\u7C7B\u578B",
+    "Double-click a table in the Schema view, or run a query.": "\u5728\u7ED3\u6784\u89C6\u56FE\u4E2D\u53CC\u51FB\u8868\uFF0C\u6216\u8FD0\u884C\u4E00\u4E2A\u67E5\u8BE2\u3002",
+    "Filter...": "\u7B5B\u9009\u2026",
+    "Clear all": "\u5168\u90E8\u6E05\u9664",
+    "No AI activity yet.": "\u6682\u65E0 AI \u6D3B\u52A8\u8BB0\u5F55\u3002",
+    "Preferred": "\u9996\u9009",
+    "Stopped": "\u5DF2\u505C\u6B62",
+    "MCP server is disabled in settings (sqlens.mcp.enabled). You can still start it manually below.": "MCP \u670D\u52A1\u5668\u5DF2\u5728\u8BBE\u7F6E\u4E2D\u7981\u7528\uFF08sqlens.mcp.enabled\uFF09\u3002\u4F60\u4ECD\u53EF\u5728\u4E0B\u65B9\u624B\u52A8\u542F\u52A8\u3002",
+    "Endpoint": "\u7AEF\u70B9",
+    "Start the server to expose the endpoint.": "\u542F\u52A8\u670D\u52A1\u5668\u540E\u5C06\u663E\u793A\u7AEF\u70B9\u5730\u5740\u3002",
+    "Bound to 127.0.0.1 only \u2014 not reachable from other machines.": "\u4EC5\u7ED1\u5B9A 127.0.0.1\uFF0C\u5176\u4ED6\u673A\u5668\u65E0\u6CD5\u8BBF\u95EE\u3002",
+    "This config goes through the magpie gateway; the VS Code extension connects directly to 127.0.0.1:37421. Both expose the same tools.": "\u6B64\u5904\u914D\u7F6E\u7ECF magpie \u7F51\u5173\u8F6C\u53D1\uFF1BVS Code \u7248\u76F4\u8FDE 127.0.0.1:37421\u3002\u4E24\u8005\u5DE5\u5177\u96C6\u4E00\u81F4\uFF0C\u4EFB\u9009\u5176\u4E00\u5373\u53EF\u3002",
+    "Bearer Token": "Bearer \u4EE4\u724C",
+    "Reveal": "\u663E\u793A",
+    "Copy Config": "\u590D\u5236\u914D\u7F6E",
+    "Regenerate": "\u91CD\u65B0\u751F\u6210",
+    "Shown only in this panel. Regenerating invalidates previously registered assistants.": "\u4EC5\u5728\u5F53\u524D\u9762\u677F\u663E\u793A\u3002\u91CD\u65B0\u751F\u6210\u4F1A\u4F7F\u4E4B\u524D\u6CE8\u518C\u7684 AI \u52A9\u624B\u5931\u6548\u3002",
+    "Access Mode": "\u8BBF\u95EE\u6A21\u5F0F",
+    "Read Only": "\u53EA\u8BFB",
+    "Read & Write": "\u53EF\u8BFB\u5199",
+    "AI can only run read queries": "AI \u53EA\u80FD\u6267\u884C\u53EA\u8BFB\u67E5\u8BE2",
+    "Write mode": "\u5199\u5165\u6A21\u5F0F",
+    "Stop Server": "\u505C\u6B62\u670D\u52A1\u5668",
+    "Start Server": "\u542F\u52A8\u670D\u52A1\u5668",
+    "Register to Assistant...": "\u6CE8\u518C\u5230 AI \u52A9\u624B\u2026",
+    "Registered Assistants": "\u5DF2\u6CE8\u518C\u7684 AI \u52A9\u624B",
+    "Register more": "\u6CE8\u518C\u66F4\u591A",
+    "No assistants detected.": "\u672A\u68C0\u6D4B\u5230 AI \u52A9\u624B\u3002",
+    "Registered": "\u5DF2\u6CE8\u518C",
+    "Not registered": "\u672A\u6CE8\u518C",
+    "View AI Activity": "\u67E5\u770B AI \u6D3B\u52A8",
+    "Open the AI Activity panel to confirm or inspect AI queries.": "\u6253\u5F00 AI \u6D3B\u52A8\u9762\u677F\u53EF\u786E\u8BA4\u6216\u67E5\u770B AI \u7684\u67E5\u8BE2\u3002",
+    "{0} calls": "{0} \u6B21\u8C03\u7528",
+    "{0} pending": "{0} \u5F85\u786E\u8BA4",
+    "Verify Full": "\u5B8C\u5168\u9A8C\u8BC1",
+    "None": "\u65E0",
+    "Red": "\u7EA2\u8272",
+    "Orange": "\u6A59\u8272",
+    "Yellow": "\u9EC4\u8272",
+    "Green": "\u7EFF\u8272",
+    "Blue": "\u84DD\u8272",
+    "Purple": "\u7D2B\u8272",
+    "New Connection": "\u65B0\u5EFA\u8FDE\u63A5",
+    "SSH": "SSH",
+    "SSL": "SSL",
+    "My Database": "\u6211\u7684\u6570\u636E\u5E93",
+    "Production, Staging, Local...": "\u751F\u4EA7\u3001\u6D4B\u8BD5\u3001\u672C\u5730\u2026",
+    "Type...": "\u7C7B\u578B\u2026",
+    "Schema": "\u7ED3\u6784",
+    "Table Collation": "\u8868\u6392\u5E8F\u89C4\u5219",
+    "Leave blank to auto-generate": "\u7559\u7A7A\u5219\u81EA\u52A8\u751F\u6210",
+    "contains / LIKE": "\u5305\u542B / LIKE",
+    "empty string or null": "\u7A7A\u5B57\u7B26\u4E32\u6216 NULL",
+    "not empty": "\u975E\u7A7A",
+    "is not null": "\u4E0D\u4E3A NULL",
+    "Loading...": "\u52A0\u8F7D\u4E2D\u2026",
+    "Reload (Ctrl+R)": "\u5237\u65B0\uFF08Ctrl+R\uFF09",
+    "Filter with WHERE SQL": "\u4F7F\u7528 WHERE SQL \u7B5B\u9009",
+    "Go to Column (locate column on current row)": "\u8DF3\u8F6C\u5230\u5217\uFF08\u5B9A\u4F4D\u5F53\u524D\u884C\u4E2D\u7684\u5217\uFF09",
+    "Select all (Ctrl+A)": "\u5168\u9009\uFF08Ctrl+A\uFF09",
+    "Filter rows...": "\u7B5B\u9009\u884C\u2026",
+    "Match case": "\u533A\u5206\u5927\u5C0F\u5199",
+    "Use regular expression": "\u4F7F\u7528\u6B63\u5219\u8868\u8FBE\u5F0F",
+    "Apply WHERE filter": "\u5E94\u7528 WHERE \u7B5B\u9009",
+    "Clear WHERE filter": "\u6E05\u9664 WHERE \u7B5B\u9009",
+    "Add Row": "\u6DFB\u52A0\u884C",
+    "Copy / Export data": "\u590D\u5236 / \u5BFC\u51FA\u6570\u636E",
+    "Undo (Ctrl+Z)": "\u64A4\u9500\uFF08Ctrl+Z\uFF09",
+    "Redo (Ctrl+Shift+Z)": "\u91CD\u505A\uFF08Ctrl+Shift+Z\uFF09",
+    "Save Changes": "\u4FDD\u5B58\u66F4\u6539",
+    "Loading DDL...": "\u6B63\u5728\u52A0\u8F7D DDL\u2026",
+    "No DDL available": "\u6CA1\u6709\u53EF\u7528\u7684 DDL",
+    "Field": "\u5B57\u6BB5",
+    "No rows": "\u65E0\u884C",
+    "Duplicate": "\u590D\u5236\u884C",
+    "Drag to resize": "\u62D6\u52A8\u8C03\u6574\u5BBD\u5EA6",
+    "Drag to resize column": "\u62D6\u52A8\u8C03\u6574\u5217\u5BBD",
+    "Click to view full value": "\u70B9\u51FB\u67E5\u770B\u5B8C\u6574\u503C",
+    "Copy value": "\u590D\u5236\u503C",
+    "DDL view": "DDL \u89C6\u56FE",
+    "Recount rows and total pages": "\u91CD\u65B0\u7EDF\u8BA1\u884C\u6570\u4E0E\u603B\u9875\u6570",
+    "Click to count all records": "\u70B9\u51FB\u7EDF\u8BA1\u5168\u90E8\u8BB0\u5F55\u6570",
+    "Show per-row action buttons (Quick View / Duplicate)": "\u663E\u793A\u884C\u64CD\u4F5C\u6309\u94AE\uFF08\u5FEB\u901F\u67E5\u770B / \u590D\u5236\u884C\uFF09",
+    "Row action buttons": "\u884C\u64CD\u4F5C\u6309\u94AE",
+    "Apply automatically next time": "\u4E0B\u6B21\u81EA\u52A8\u5E94\u7528",
+    "Reset": "\u91CD\u7F6E",
+    "Toggle logs": "\u663E\u793A/\u9690\u85CF\u65E5\u5FD7",
+    "Open query": "\u6253\u5F00\u67E5\u8BE2",
+    "Go to Column": "\u8DF3\u8F6C\u5230\u5217",
+    "Filter columns...": "\u7B5B\u9009\u5217\u2026",
+    "No matching columns": "\u6CA1\u6709\u5339\u914D\u7684\u5217",
+    "Select a log entry...": "\u9009\u62E9\u4E00\u6761\u65E5\u5FD7\u2026",
+    "Copy log entry": "\u590D\u5236\u65E5\u5FD7\u6761\u76EE",
+    "Analyzing Query Execution Plan...": "\u6B63\u5728\u5206\u6790\u67E5\u8BE2\u6267\u884C\u8BA1\u5212\u2026",
+    "Copy all as JSON": "\u5168\u90E8\u590D\u5236\u4E3A JSON",
+    "Copy all as CSV": "\u5168\u90E8\u590D\u5236\u4E3A CSV",
+    "Copy all as TSV": "\u5168\u90E8\u590D\u5236\u4E3A TSV",
+    "Index name": "\u7D22\u5F15\u540D",
+    "Filter Tables & Views": "\u7B5B\u9009\u8868\u4E0E\u89C6\u56FE",
+    "Filter tables...": "\u7B5B\u9009\u8868\u2026",
+    "Loading table list...": "\u6B63\u5728\u52A0\u8F7D\u8868\u5217\u8868\u2026",
+    "No active connection": "\u6CA1\u6709\u6D3B\u52A8\u8FDE\u63A5",
+    "Connect to a database to browse its tables.": "\u8FDE\u63A5\u4E00\u4E2A\u6570\u636E\u5E93\u540E\u5373\u53EF\u6D4F\u89C8\u5176\u4E2D\u7684\u8868\u3002",
+    "No matches": "\u6CA1\u6709\u5339\u914D\u9879",
+    "Collapse all": "\u5168\u90E8\u6298\u53E0",
+    "Open Table": "\u6253\u5F00\u8868",
+    "Open Key": "\u6253\u5F00\u952E",
+    "View Structure": "\u67E5\u770B\u7ED3\u6784",
+    "Show DDL": "\u67E5\u770B DDL",
+    "Copy CREATE TABLE": "\u590D\u5236 CREATE TABLE",
+    "Generate Test Data": "\u751F\u6210\u6D4B\u8BD5\u6570\u636E",
+    "Export Data": "\u5BFC\u51FA\u6570\u636E",
+    "Import Data": "\u5BFC\u5165\u6570\u636E",
+    "Rename to...": "\u91CD\u547D\u540D\u4E3A\u2026",
+    "Truncate Table": "\u6E05\u7A7A\u8868",
+    "Drop Table": "\u5220\u9664\u8868",
+    "Table name cannot be empty.": "\u8868\u540D\u4E0D\u80FD\u4E3A\u7A7A\u3002",
+    "Enter a different name.": "\u8BF7\u8F93\u5165\u4E00\u4E2A\u4E0D\u540C\u7684\u540D\u79F0\u3002",
+    "Use letters, digits, underscore or $ only.": "\u53EA\u80FD\u4F7F\u7528\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u6216 $\u3002",
+    "{0} of {1}": "{0} / {1}",
+    "Size": "\u5927\u5C0F",
+    "Foreign Key": "\u5916\u952E",
+    "YES": "\u662F",
+    "NO": "\u5426",
+    "TTL": "TTL",
+    "Double-click to open the table": "\u53CC\u51FB\u6253\u5F00\u6570\u636E\u8868",
+    "Double-click to open entries": "\u53CC\u51FB\u6253\u5F00\u5185\u5BB9",
+    "Copy Table": "\u590D\u5236\u8868",
+    "Choose a file or drag it here": "\u9009\u62E9\u6587\u4EF6\u6216\u62D6\u62FD\u5230\u6B64\u5904",
+    "Supported formats": "\u652F\u6301\u683C\u5F0F",
+    "Or paste content (URIs, JSON, table rows, .env\u2026)": "\u6216\u7C98\u8D34\u5185\u5BB9\uFF08\u8FDE\u63A5 URI\u3001JSON\u3001\u8868\u683C\u884C\u3001.env\u2026\uFF09",
+    "Import into group": "\u5BFC\u5165\u5230\u5206\u7EC4",
+    "leave empty for default group": "\u7559\u7A7A\u4F7F\u7528\u9ED8\u8BA4\u5206\u7EC4",
+    "Read clipboard": "\u8BFB\u53D6\u526A\u8D34\u677F",
+    "Parsing\u2026": "\u89E3\u6790\u4E2D\u2026",
+    "Next: Preview": "\u4E0B\u4E00\u6B65\uFF1A\u9884\u89C8",
+    "Preview connections": "\u9884\u89C8\u8FDE\u63A5",
+    "Source": "\u6765\u6E90",
+    "found": "\u6761",
+    "selected": "\u5DF2\u9009\u62E9",
+    "Passwords will be imported empty when unavailable": "\u65E0\u6CD5\u83B7\u53D6\u7684\u5BC6\u7801\u5C06\u4EE5\u7A7A\u503C\u5BFC\u5165\uFF0C\u8FDE\u63A5\u524D\u8BF7\u624B\u52A8\u8865\u9F50",
+    "Import complete": "\u5BFC\u5165\u5B8C\u6210",
+    "connection imported": "\u4E2A\u8FDE\u63A5\u5DF2\u5BFC\u5165",
+    "connections imported": "\u4E2A\u8FDE\u63A5\u5DF2\u5BFC\u5165",
+    "Import more": "\u7EE7\u7EED\u5BFC\u5165",
+    "Visualize": "\u53EF\u89C6\u5316",
+    "Bar": "\u67F1\u72B6\u56FE",
+    "Line": "\u6298\u7EBF\u56FE",
+    "Pie": "\u997C\u56FE",
+    "Dimension": "\u7EF4\u5EA6",
+    "Values": "\u6570\u503C",
+    "(row index)": "\uFF08\u884C\u53F7\uFF09",
+    "Preparing chart": "\u6B63\u5728\u51C6\u5907\u56FE\u8868",
+    "No numeric column to visualize": "\u6CA1\u6709\u53EF\u7528\u4E8E\u56FE\u8868\u7684\u6570\u503C\u5217",
+    "Showing first {0} rows": "\u4EC5\u5C55\u793A\u524D {0} \u884C",
+    "Open in grid": "\u5728\u8868\u683C\u4E2D\u6253\u5F00",
+    "Read-only AI query result": "AI \u67E5\u8BE2\u7ED3\u679C\uFF08\u53EA\u8BFB\uFF09",
+    "Save as query": "\u4FDD\u5B58\u4E3A\u67E5\u8BE2",
+    "No widgets yet": "\u8FD8\u6CA1\u6709\u5361\u7247",
+    'Run a query, then use "Add to Dashboard" to add a card here.': "\u8FD0\u884C\u4E00\u4E2A\u67E5\u8BE2\u540E\uFF0C\u7528\u300C\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8\u300D\u5728\u8FD9\u91CC\u6DFB\u52A0\u5361\u7247\u3002",
+    "Remove": "\u79FB\u9664",
+    "Executing...": "\u6B63\u5728\u6267\u884C\u2026",
+    "Query executed": "\u6267\u884C\u6210\u529F",
+    "1 row affected": "\u5F71\u54CD 1 \u884C",
+    "{0} rows affected": "\u5F71\u54CD {0} \u884C",
+    "{0}ms": "{0}ms",
+    "Error message": "\u9519\u8BEF\u4FE1\u606F",
+    "Server messages": "\u670D\u52A1\u7AEF\u6D88\u606F",
+    "Executed statement": "\u6267\u884C\u7684\u8BED\u53E5",
+    "Query Result": "\u67E5\u8BE2\u7ED3\u679C",
+    "Structure: {0}": "\u8868\u7ED3\u6784 \xB7 {0}",
+    "ER Diagram": "ER \u56FE",
+    "ER Diagram: {0}": "ER \u56FE \xB7 {0}",
+    "Chart \xB7 {0}": "\u56FE\u8868 \xB7 {0}",
+    "Nothing to visualize here.": "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u53EF\u89C6\u5316\u7684\u6570\u636E",
+    "Nothing to add to a dashboard from this tab.": "\u5F53\u524D\u9875\u7B7E\u6CA1\u6709\u53EF\u6DFB\u52A0\u7684\u67E5\u8BE2",
+    "Modal is unavailable": "\u9875\u9762\u5F39\u5C42\u4E0D\u53EF\u7528",
+    "New Dashboard\u2026": "\u65B0\u5EFA\u4EEA\u8868\u76D8\u2026",
+    "New Dashboard": "\u65B0\u5EFA\u4EEA\u8868\u76D8",
+    "Create and Add": "\u521B\u5EFA\u5E76\u6DFB\u52A0",
+    "Nothing to export": "\u56FE\u7247\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u5BFC\u51FA",
+    "Exported {0} to {1}": "\u5DF2\u5BFC\u51FA {0} \u5230 {1}",
+    "Image export failed: {0}": "\u5BFC\u51FA\u56FE\u7247\u5931\u8D25\uFF1A{0}",
+    "image": "\u56FE\u7247",
+    "query result": "\u67E5\u8BE2\u7ED3\u679C",
+    "Connect": "\u8FDE\u63A5",
+    "Connect to {0} to load the database structure.": "\u8FDE\u63A5 {0} \u540E\u52A0\u8F7D\u6570\u636E\u5E93\u7ED3\u6784\u3002",
+    "{0} connections": "{0} \u4E2A\u8FDE\u63A5",
+    "Row": "\u884C",
+    "Result": "\u7ED3\u679C",
+    "Ln": "\u884C",
+    "Col": "\u5217",
+    "Missing page token. Reopen the page from the Magpie sidebar.": "\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00",
+    "Editor": "\u7F16\u8F91\u5668",
+    "Connections and structure": "\u8FDE\u63A5\u4E0E\u7ED3\u6784",
+    "Filter connections, tables and saved SQL": "\u7B5B\u9009\u8FDE\u63A5\u3001\u8868\u4E0E\u6536\u85CF",
+    "Drag to resize, double-click to reset": "\u62D6\u52A8\u8C03\u6574\u9AD8\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4",
+    "Resize connections and schema": "\u8C03\u6574\u8FDE\u63A5\u4E0E Schema \u7684\u9AD8\u5EA6",
+    "Resize schema and saved SQL": "\u8C03\u6574 Schema \u4E0E\u6536\u85CF\u7684\u9AD8\u5EA6",
+    "Resize sidebar": "\u8C03\u6574\u5DE6\u4FA7\u5BBD\u5EA6",
+    "SQL editor and console": "SQL \u7F16\u8F91\u5668\u4E0E\u63A7\u5236\u53F0",
+    "AI assistant": "AI \u52A9\u624B",
+    "Chat history": "\u5386\u53F2\u4F1A\u8BDD",
+    "Describe the query to generate. Enter to send, Shift+Enter for a new line": "\u63CF\u8FF0\u8981\u751F\u6210\u7684\u67E5\u8BE2\uFF0CEnter \u53D1\u9001\uFF0CShift+Enter \u6362\u884C",
+    "Close chat history": "\u5173\u95ED\u5386\u53F2\u4F1A\u8BDD",
+    "Drag to resize the chat pane, double-click to reset": "\u62D6\u52A8\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4",
+    "Resize chat pane": "\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6",
+    "Row limit": "\u8FD4\u56DE\u884C\u6570\u4E0A\u9650",
+    "View query plan": "\u67E5\u770B\u6267\u884C\u8BA1\u5212",
+    "Plan": "\u8BA1\u5212",
+    "Format indentation": "\u6574\u7406\u7F29\u8FDB",
+    "Format": "\u6574\u7406",
+    "Open dashboard": "\u6253\u5F00\u4EEA\u8868\u76D8",
+    "Cancel current query": "\u53D6\u6D88\u5F53\u524D\u67E5\u8BE2",
+    "Run selection or current statement (\u2318\u21B5 or \u2318R); run all (\u21E7\u2318\u21B5)": "\u8FD0\u884C\u9009\u533A\u6216\u5F53\u524D\u8BED\u53E5\uFF08\u2318\u21B5 \u6216 \u2318R\uFF09\uFF0C\u5168\u90E8\u6267\u884C\uFF08\u21E7\u2318\u21B5\uFF09",
+    "SQL tabs": "SQL \u9875\u7B7E",
+    "Line 1, Column 1": "\u884C 1\uFF0C\u5217 1",
+    "Resize editor": "\u8C03\u6574\u7F16\u8F91\u5668\u9AD8\u5EA6",
+    "No results yet": "\u8FD8\u6CA1\u6709\u7ED3\u679C",
+    "History": "\u5386\u53F2",
+    "Logs": "\u65E5\u5FD7",
+    "New connection": "\u65B0\u5EFA\u8FDE\u63A5",
+    "View indexes": "\u67E5\u770B\u7D22\u5F15",
+    "Close Other Tabs": "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E",
+    "Close All Tabs": "\u5173\u95ED\u6240\u6709\u6807\u7B7E",
+    "Use the Cancel button at the top right of the editor.": "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002",
+    "Press \u2318\u21B5 or \u2318R in the editor to run SQL.": "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u6216 \u2318R \u8FD0\u884C SQL\u3002",
+    "Redis CLI": "Redis \u547D\u4EE4\u884C",
+    "Compatible with redis-cli, one command per line. Click an example to insert it into the editor.": "\u4E0E redis-cli \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+    "Connectivity": "\u8FDE\u901A\u6027",
+    "Browse string keys": "\u6D4F\u89C8\u5B57\u7B26\u4E32\u952E",
+    "Read string": "\u8BFB\u53D6\u5B57\u7B26\u4E32",
+    "Read hash": "\u8BFB\u53D6\u54C8\u5E0C",
+    "Read list": "\u8BFB\u53D6\u5217\u8868",
+    "Read set": "\u8BFB\u53D6\u96C6\u5408",
+    "Read sorted set": "\u8BFB\u53D6\u6709\u5E8F\u96C6\u5408",
+    "View stream information": "\u67E5\u770B\u6D41\u4FE1\u606F",
+    "View key type and TTL": "\u67E5\u770B\u952E\u7C7B\u578B\u4E0E TTL",
+    "Write string": "\u5199\u5165\u5B57\u7B26\u4E32",
+    "Append string": "\u8FFD\u52A0\u5B57\u7B26\u4E32",
+    "Write hash field": "\u5199\u5165\u54C8\u5E0C\u5B57\u6BB5",
+    "Write list": "\u5199\u5165\u5217\u8868",
+    "Add to set": "\u52A0\u5165\u96C6\u5408",
+    "Add to sorted set": "\u52A0\u5165\u6709\u5E8F\u96C6\u5408",
+    "Delete key": "\u5220\u9664\u952E",
+    "Set expiration": "\u8BBE\u7F6E\u8FC7\u671F\u65F6\u95F4",
+    "Elasticsearch Console": "Elasticsearch Console",
+    "Compatible with Kibana Console. Click an example to insert it into the editor.": "\u4E0E Kibana Console \u4E00\u81F4\uFF0C\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+    "Cluster health": "\u96C6\u7FA4\u5065\u5EB7\u68C0\u67E5",
+    "View mappings": "\u67E5\u770B\u6620\u5C04",
+    "Search documents": "\u641C\u7D22\u6587\u6863",
+    "Index document": "\u5199\u5165\u6587\u6863",
+    "Bulk index documents": "\u6279\u91CF\u5199\u5165\u6587\u6863",
+    "MongoDB Shell": "MongoDB Shell",
+    "Compatible with mongosh, one command per line. Click an example to insert it into the editor.": "\u4E0E mongosh \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+    "Switch database": "\u5207\u6362\u6570\u636E\u5E93",
+    "List collections": "\u67E5\u770B\u96C6\u5408",
+    "Find documents": "\u67E5\u8BE2\u6587\u6863",
+    "Find one document": "\u67E5\u8BE2\u5355\u4E2A\u6587\u6863",
+    "Aggregate documents": "\u805A\u5408\u67E5\u8BE2",
+    "Update one document": "\u66F4\u65B0\u6587\u6863",
+    "Update many documents": "\u6279\u91CF\u66F4\u65B0\u6587\u6863",
+    "Replace one document": "\u66FF\u6362\u6587\u6863",
+    "Delete one document": "\u5220\u9664\u6587\u6863",
+    "Delete many documents": "\u6279\u91CF\u5220\u9664\u6587\u6863",
+    "ClickHouse SQL": "ClickHouse SQL",
+    "Compatible with clickhouse-client, one statement per line. Click an example to insert it into the editor.": "\u4E0E clickhouse-client \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761 SQL\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002",
+    "Show databases": "\u67E5\u770B\u6570\u636E\u5E93",
+    "Show tables": "\u67E5\u770B\u6570\u636E\u8868",
+    "Show create table": "\u67E5\u770B\u5EFA\u8868\u8BED\u53E5",
+    "Describe table": "\u67E5\u770B\u5B57\u6BB5\u7ED3\u6784",
+    "Query data": "\u67E5\u8BE2\u6570\u636E",
+    "Insert data": "\u63D2\u5165\u6570\u636E",
+    "Append to stream": "\u5199\u5165\u6D41",
+    "Compatible with Kibana Dev Tools: the first line is METHOD /path, followed by a blank line and a JSON body.": "\u4E0E Kibana Dev Tools \u4E00\u81F4\uFF0C\u7B2C\u4E00\u884C\u4E3A METHOD /path\uFF0C\u7A7A\u884C\u540E\u4E3A JSON \u8BF7\u6C42\u4F53\u3002",
+    "Create index": "\u521B\u5EFA\u7D22\u5F15",
+    "Conditional search": "\u6761\u4EF6\u641C\u7D22",
+    "View mapping": "\u67E5\u770B Mapping",
+    "Count documents": "\u7EDF\u8BA1\u6587\u6863",
+    "Distinct query": "\u53BB\u91CD\u67E5\u8BE2",
+    "Count rows": "\u7EDF\u8BA1\u884C\u6570"
+  });
+  var sourceAliases = Object.freeze({
+    "\u3002": ".",
+    "\u300C": '"',
+    "\u6267\u884C\u4E2D": "Running",
+    "\u6821\u9A8C CA": "Verify CA",
+    "\u300D": '"',
+    "\u5DF2\u8FDE\u63A5": "Connected",
+    "\u65AD\u5F00\u8FDE\u63A5": "Disconnect",
+    "\u5217\u540D": "Column",
+    "\u952E\u540D": "Key",
+    "\u300D\uFF1F": '"?',
+    "\u672C\u6B21\u5DF2\u5BFC\u5165": "Imported",
+    "\u884C": "Ln",
+    "\u300D\u7684\u5168\u90E8\u6570\u636E\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002": '"? This action cannot be undone.',
+    "\u53EF\u7A7A": "Nullable",
+    "\u67E5\u8BE2\u5931\u8D25": "Query failed",
+    "\u524D\u7F00": "starts with",
+    "\u540E\u7F00": "ends with",
+    "\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4": "No changes to save",
+    "INSERT \u8BED\u53E5": "INSERT statements",
+    "\u8868\u683C": "Table",
+    "\u5217": "Col",
+    "\u6E05\u7A7A\u5217\u7B5B\u9009": "Clear column filters",
+    "\u6536\u85CF": "Save",
+    "\uFF0C": ", ",
+    "\uFF09": ")",
+    "\u8FD4\u56DE": "Back",
+    "\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00": "Missing page token. Reopen the page from the Magpie sidebar.",
+    "\u65B0\u5EFA\u4F1A\u8BDD": "New chat",
+    "\u65B0\u5EFA\u8FDE\u63A5": "New connection",
+    "\u5173\u95ED\u5176\u4ED6\u9875\u7B7E": "Close Other Tabs",
+    "\u5173\u95ED\u6240\u6709\u9875\u7B7E": "Close All Tabs",
+    "\u6B63\u5728\u6267\u884C\u67E5\u8BE2": "Executing query",
+    "\u5199\u5165\u96C6\u5408": "Add to set",
+    "\u5199\u5165\u6709\u5E8F\u96C6\u5408": "Add to sorted set"
+  });
+  var sourceToEnglish = /* @__PURE__ */ new Map();
+  for (const [english, chinese] of Object.entries(messages)) {
+    if (/[\u3400-\u9fff]/.test(chinese) && !sourceToEnglish.has(chinese)) {
+      sourceToEnglish.set(chinese, english);
+    }
+  }
+  for (const [chinese, english] of Object.entries(sourceAliases)) {
+    sourceToEnglish.set(chinese, english);
+  }
+  function t(key, ...args) {
+    const source = String(key ?? "");
+    let text2 = currentLocale === "zh" ? messages[source] ?? source : sourceToEnglish.get(source) ?? source;
+    args.forEach((arg, index) => {
+      text2 = text2.split(`{${index}}`).join(String(arg));
+    });
+    return text2;
+  }
+
   // web/src/api.js
   var pageToken = "";
   var unauthorizedHandler = null;
@@ -13,7 +1272,7 @@
   }
   var UnauthorizedError = class extends Error {
     constructor() {
-      super("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens");
+      super(t("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens"));
       this.name = "UnauthorizedError";
     }
   };
@@ -117,7 +1376,7 @@
       throw await toError(response);
     }
     if (!response.body) {
-      throw new Error("\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u6570\u636E\u6D41");
+      throw new Error(t("\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u6570\u636E\u6D41"));
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -252,245 +1511,6 @@
     } catch {
     }
   }
-
-  // web/src/locale.js
-  var SUPPORTED_LOCALES = Object.freeze(["en", "zh"]);
-  var DEFAULT_LOCALE = "en";
-  var currentLocale = DEFAULT_LOCALE;
-  function normalizeLocale(raw) {
-    const text2 = String(raw || "").trim().toLowerCase().replace(/_/g, "-");
-    if (!text2) {
-      return DEFAULT_LOCALE;
-    }
-    if (SUPPORTED_LOCALES.includes(text2)) {
-      return text2;
-    }
-    const base2 = text2.split("-")[0];
-    return SUPPORTED_LOCALES.includes(base2) ? base2 : DEFAULT_LOCALE;
-  }
-  function localeFromHash() {
-    return normalizeLocale(new URLSearchParams(location.hash.replace(/^#/, "")).get("lang"));
-  }
-  function getLocale() {
-    return currentLocale;
-  }
-  function setLocale(locale2) {
-    const next = normalizeLocale(locale2);
-    if (next !== currentLocale) {
-      console.info("[sqlens] locale changed", currentLocale, next);
-    }
-    currentLocale = next;
-    document.documentElement.lang = next;
-    return next;
-  }
-  function t(key) {
-    return translations[currentLocale]?.[key] ?? key;
-  }
-  var translations = {
-    en: {
-      "\u8FDE\u63A5": "Connections",
-      "\u6536\u85CF SQL": "Saved SQL",
-      "\u7F16\u8F91\u5668": "Editor",
-      "\u8FDE\u63A5\u4E0E\u7ED3\u6784": "Connections and structure",
-      "\u5237\u65B0\u8FDE\u63A5": "Refresh connections",
-      "\u8BBE\u7F6E": "Settings",
-      "\u6253\u5F00 AI \u5BF9\u8BDD": "Open AI chat",
-      "\u7B5B\u9009\u8FDE\u63A5\u3001\u8868\u4E0E\u6536\u85CF": "Filter connections, tables and saved SQL",
-      "\u62D6\u52A8\u8C03\u6574\u9AD8\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4": "Drag to resize, double-click to reset",
-      "\u8C03\u6574\u8FDE\u63A5\u4E0E Schema \u7684\u9AD8\u5EA6": "Resize connections and schema",
-      "\u8C03\u6574 Schema \u4E0E\u6536\u85CF\u7684\u9AD8\u5EA6": "Resize schema and saved SQL",
-      "\u672A\u8FDE\u63A5": "Not connected",
-      "\u6267\u884C\u4E2D": "Running",
-      "\u5DF2\u8FDE\u63A5": "Connected",
-      "\u672A\u9009\u62E9\u8FDE\u63A5": "No connection selected",
-      "\u5DF2\u53D6\u6D88": "Cancelled",
-      "\u751F\u6210\u6267\u884C\u8BA1\u5212": "Generating query plan",
-      "\u8BA1\u5212\u5DF2\u751F\u6210": "Query plan generated",
-      "\u8BA1\u5212\u5931\u8D25": "Query plan failed",
-      "\u8C03\u6574\u5DE6\u4FA7\u5BBD\u5EA6": "Resize sidebar",
-      "SQL \u7F16\u8F91\u5668\u4E0E\u63A7\u5236\u53F0": "SQL editor and console",
-      "AI \u52A9\u624B": "AI assistant",
-      "\u5386\u53F2\u4F1A\u8BDD": "Chat history",
-      "\u65B0\u5EFA\u4F1A\u8BDD": "New chat",
-      "\u63CF\u8FF0\u8981\u751F\u6210\u7684\u67E5\u8BE2\uFF0CEnter \u53D1\u9001\uFF0CShift+Enter \u6362\u884C": "Describe the query to generate. Enter to send, Shift+Enter for a new line",
-      "\u9009\u62E9\u6A21\u578B": "Select model",
-      "\u53D1\u9001": "Send",
-      "\u6E05\u7A7A\u5386\u53F2\u4F1A\u8BDD": "Clear chat history",
-      "\u5173\u95ED\u5386\u53F2\u4F1A\u8BDD": "Close chat history",
-      "\u62D6\u52A8\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4": "Drag to resize the chat pane, double-click to reset",
-      "\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6": "Resize chat pane",
-      "\u8FD4\u56DE\u884C\u6570\u4E0A\u9650": "Row limit",
-      "\u67E5\u770B\u6267\u884C\u8BA1\u5212": "View query plan",
-      "\u8BA1\u5212": "Plan",
-      "\u6574\u7406\u7F29\u8FDB": "Format indentation",
-      "\u6574\u7406": "Format",
-      "\u6536\u85CF\u5F53\u524D SQL": "Save current SQL",
-      "\u6536\u85CF": "Save",
-      "\u6253\u5F00\u4EEA\u8868\u76D8": "Open dashboard",
-      "\u4EEA\u8868\u76D8": "Dashboard",
-      "\u53D6\u6D88\u5F53\u524D\u67E5\u8BE2": "Cancel current query",
-      "\u8FD0\u884C\u9009\u533A\u6216\u5F53\u524D\u8BED\u53E5\uFF08\u2318\u21B5 \u6216 \u2318R\uFF09\uFF0C\u5168\u90E8\u6267\u884C\uFF08\u21E7\u2318\u21B5\uFF09": "Run selection or current statement (\u2318\u21B5 or \u2318R); run all (\u21E7\u2318\u21B5)",
-      "\u8FD0\u884C": "Run",
-      "SQL \u9875\u7B7E": "SQL tabs",
-      "\u884C 1\uFF0C\u5217 1": "Line 1, Column 1",
-      "\u8C03\u6574\u7F16\u8F91\u5668\u9AD8\u5EA6": "Resize editor",
-      "MCP \u914D\u7F6E": "MCP configuration",
-      "AI \u6D3B\u52A8": "AI activity",
-      "\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5": "No connections to import",
-      "\u542B\u5BC6\u7801": "Contains password",
-      "JSON \u89C6\u56FE\u6309\u5F53\u524D\u9875\u5C55\u793A": "JSON view shows the current page",
-      "\u65B0\u5EFA\u67E5\u8BE2": "New query",
-      "\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93": "Select and connect a database first",
-      "\u8BF7\u5148\u9009\u62E9\u8FDE\u63A5": "Select a connection first",
-      "\u7F3A\u5C11\u9875\u9762\u4EE4\u724C\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00": "Missing page token. Reopen the page from the Magpie sidebar.",
-      "\u672A\u6388\u6743": "Unauthorized",
-      "\u52A0\u8F7D\u4E2D": "Loading",
-      "\u52A0\u8F7D\u4E2D\u2026": "Loading\u2026",
-      "\u8FDE\u63A5\u6210\u529F": "Connected",
-      "\u8FDE\u63A5\u5931\u8D25": "Connection failed",
-      "\u8FDE\u63A5\u4E2D": "Connecting",
-      "\u8FDE\u63A5\u5DF2\u66F4\u65B0": "Connection updated",
-      "\u8FDE\u63A5\u5DF2\u5220\u9664": "Connection deleted",
-      "\u8FDE\u63A5\u5DF2\u5237\u65B0": "Connection refreshed",
-      "\u8FDE\u63A5\u5DF2\u65B0\u589E": "Connection added",
-      "\u67E5\u8BE2\u5931\u8D25": "Query failed",
-      "\u67E5\u8BE2\u5B8C\u6210": "Query completed",
-      "\u67E5\u8BE2\u6267\u884C\u4E2D": "Executing query",
-      "\u8FD8\u6CA1\u6709\u7ED3\u679C": "No results yet",
-      "\u7ED3\u679C": "Results",
-      "\u5386\u53F2": "History",
-      "\u65E5\u5FD7": "Logs",
-      "\u7B5B\u9009\u7ED3\u679C": "Filter results",
-      "\u8868\u683C\u89C6\u56FE": "Table view",
-      "JSON \u89C6\u56FE": "JSON view",
-      "\u6E05\u7A7A\u7ED3\u679C": "Clear results",
-      "\u6E05\u7A7A\u65E5\u5FD7": "Clear logs",
-      "\u6E05\u7A7A\u6267\u884C\u5386\u53F2": "Clear execution history",
-      "\u5173\u95ED": "Close",
-      "\u786E\u5B9A": "OK",
-      "\u53D6\u6D88": "Cancel",
-      "\u4FDD\u5B58": "Save",
-      "\u5220\u9664": "Delete",
-      "\u590D\u5236": "Copy",
-      "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650": "Copy failed. Check clipboard permissions.",
-      "\u5BFC\u51FA": "Export",
-      "\u5BFC\u5165": "Import",
-      "\u540D\u79F0": "Name",
-      "\u7C7B\u578B": "Type",
-      "\u4E3B\u673A": "Host",
-      "\u7AEF\u53E3": "Port",
-      "\u7528\u6237\u540D": "Username",
-      "\u5BC6\u7801": "Password",
-      "\u9ED8\u8BA4\u6570\u636E\u5E93": "Default database",
-      "\u6D4B\u8BD5\u8FDE\u63A5": "Test connection",
-      "\u65B0\u5EFA\u8FDE\u63A5": "New connection",
-      "\u7F16\u8F91\u8FDE\u63A5": "Edit connection",
-      "\u5220\u9664\u8FDE\u63A5": "Delete connection",
-      "\u65AD\u5F00\u8FDE\u63A5": "Disconnect",
-      "\u6253\u5F00": "Open",
-      "\u6253\u5F00\u8868": "Open table",
-      "\u6253\u5F00\u952E\u503C": "Open key",
-      "\u67E5\u770B\u7ED3\u6784": "View structure",
-      "\u67E5\u770B DDL": "View DDL",
-      "\u67E5\u770B\u7D22\u5F15": "View indexes",
-      "\u67E5\u770B ER \u56FE": "View ER diagram",
-      "\u590D\u5236 SQL": "Copy SQL",
-      "\u590D\u5236\u8868\u540D": "Copy table name",
-      "\u590D\u5236\u5217\u540D": "Copy column name",
-      "\u751F\u6210\u6D4B\u8BD5\u6570\u636E": "Generate test data",
-      "\u5BFC\u51FA\u6570\u636E": "Export data",
-      "\u5BFC\u5165\u6570\u636E": "Import data",
-      "\u91CD\u547D\u540D": "Rename",
-      "\u590D\u5236\u8868": "Duplicate table",
-      "\u6E05\u7A7A\u8868": "Truncate table",
-      "\u5220\u9664\u8868": "Drop table",
-      "\u5173\u95ED\u5176\u4ED6\u6807\u7B7E": "Close Other Tabs",
-      "\u5173\u95ED\u6240\u6709\u6807\u7B7E": "Close All Tabs",
-      "\u5173\u95ED\u5176\u4ED6": "Close Others",
-      "\u5173\u95ED\u5168\u90E8": "Close All",
-      "\u5173\u95ED\u9875\u7B7E": "Close Tab",
-      "\u5173\u95ED\u5176\u4ED6\u9875\u7B7E": "Close Other Tabs",
-      "\u5173\u95ED\u6240\u6709\u9875\u7B7E": "Close All Tabs",
-      "\u884C": "Ln",
-      "\u5217": "Col",
-      "\u6682\u65E0\u5B98\u65B9\u8BED\u6CD5\u6837\u4F8B": "No official syntax examples",
-      "\u6B63\u5728\u6267\u884C\u67E5\u8BE2": "Executing query",
-      "\u53EF\u4EE5\u70B9\u51FB\u7F16\u8F91\u5668\u53F3\u4E0A\u89D2\u7684\u53D6\u6D88\u6309\u94AE\u3002": "Use the Cancel button at the top right of the editor.",
-      "\u5728\u7F16\u8F91\u5668\u4E2D\u6309 \u2318\u21B5 \u6216 \u2318R \u8FD0\u884C SQL\u3002": "Press \u2318\u21B5 or \u2318R in the editor to run SQL.",
-      "\u4F1A\u8BDD\u5DF2\u5931\u6548": "Session expired",
-      "Redis \u547D\u4EE4\u884C": "Redis CLI",
-      "\u4E0E redis-cli \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with redis-cli, one command per line. Click an example to insert it into the editor.",
-      "\u8FDE\u901A\u6027": "Connectivity",
-      "\u6D4F\u89C8\u5B57\u7B26\u4E32\u952E": "Browse string keys",
-      "\u8BFB\u53D6\u5B57\u7B26\u4E32": "Read string",
-      "\u8BFB\u53D6\u54C8\u5E0C": "Read hash",
-      "\u8BFB\u53D6\u5217\u8868": "Read list",
-      "\u8BFB\u53D6\u96C6\u5408": "Read set",
-      "\u8BFB\u53D6\u6709\u5E8F\u96C6\u5408": "Read sorted set",
-      "\u67E5\u770B\u6D41\u4FE1\u606F": "View stream information",
-      "\u67E5\u770B\u952E\u7C7B\u578B\u4E0E TTL": "View key type and TTL",
-      "\u63D2\u5165": "Insert",
-      "\u5199\u5165\u5B57\u7B26\u4E32": "Write string",
-      "\u8FFD\u52A0\u5B57\u7B26\u4E32": "Append string",
-      "\u5199\u5165\u54C8\u5E0C\u5B57\u6BB5": "Write hash field",
-      "\u5199\u5165\u5217\u8868": "Write list",
-      "\u52A0\u5165\u96C6\u5408": "Add to set",
-      "\u52A0\u5165\u6709\u5E8F\u96C6\u5408": "Add to sorted set",
-      "\u5220\u9664\u952E": "Delete key",
-      "\u8BBE\u7F6E\u8FC7\u671F\u65F6\u95F4": "Set expiration",
-      "Elasticsearch Console": "Elasticsearch Console",
-      "\u4E0E Kibana Console \u4E00\u81F4\uFF0C\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with Kibana Console. Click an example to insert it into the editor.",
-      "\u96C6\u7FA4\u5065\u5EB7\u68C0\u67E5": "Cluster health",
-      "\u67E5\u770B\u6620\u5C04": "View mappings",
-      "\u641C\u7D22\u6587\u6863": "Search documents",
-      "\u5199\u5165\u6587\u6863": "Index document",
-      "\u6279\u91CF\u5199\u5165\u6587\u6863": "Bulk index documents",
-      "MongoDB Shell": "MongoDB Shell",
-      "\u4E0E mongosh \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761\u547D\u4EE4\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with mongosh, one command per line. Click an example to insert it into the editor.",
-      "\u5207\u6362\u6570\u636E\u5E93": "Switch database",
-      "\u67E5\u770B\u96C6\u5408": "List collections",
-      "\u67E5\u8BE2\u6587\u6863": "Find documents",
-      "\u67E5\u8BE2\u5355\u4E2A\u6587\u6863": "Find one document",
-      "\u805A\u5408\u67E5\u8BE2": "Aggregate documents",
-      "\u66F4\u65B0\u6587\u6863": "Update one document",
-      "\u6279\u91CF\u66F4\u65B0\u6587\u6863": "Update many documents",
-      "\u66FF\u6362\u6587\u6863": "Replace one document",
-      "\u5220\u9664\u6587\u6863": "Delete one document",
-      "\u6279\u91CF\u5220\u9664\u6587\u6863": "Delete many documents",
-      "ClickHouse SQL": "ClickHouse SQL",
-      "\u4E0E clickhouse-client \u4E00\u81F4\uFF0C\u6BCF\u884C\u4E00\u6761 SQL\u3002\u70B9\u51FB\u793A\u4F8B\u63D2\u5165\u7F16\u8F91\u5668\u3002": "Compatible with clickhouse-client, one statement per line. Click an example to insert it into the editor.",
-      "\u67E5\u770B\u6570\u636E\u5E93": "Show databases",
-      "\u67E5\u770B\u6570\u636E\u8868": "Show tables",
-      "\u67E5\u770B\u5EFA\u8868\u8BED\u53E5": "Show create table",
-      "\u67E5\u770B\u5B57\u6BB5\u7ED3\u6784": "Describe table",
-      "\u67E5\u8BE2\u6570\u636E": "Query data",
-      "\u63D2\u5165\u6570\u636E": "Insert data",
-      "Redis \u6A21\u5F0F": "Redis mode",
-      "\u5355\u673A": "Standalone",
-      "\u96C6\u7FA4": "Cluster",
-      "\u54E8\u5175": "Sentinel",
-      "\u96C6\u7FA4/\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C host:port\uFF09": "Cluster/Sentinel nodes (one host:port per line)",
-      "\u54E8\u5175\u4E3B\u8282\u70B9\u540D\u79F0": "Sentinel master name",
-      "\u542F\u7528 TLS": "Enable TLS",
-      "\u8FDE\u63A5\u5B57\u7B26\u4E32\uFF08\u53EF\u9009\uFF09": "Connection string (optional)",
-      "\u8BA4\u8BC1\u6E90\uFF08\u53EF\u9009\uFF09": "Auth source (optional)",
-      "Cloud ID\uFF08\u53EF\u9009\uFF09": "Cloud ID (optional)",
-      "API Key\uFF08\u53EF\u9009\uFF09": "API key (optional)",
-      "\u8DF3\u8FC7\u8BC1\u4E66\u6821\u9A8C": "Skip TLS verification",
-      "\u4F7F\u7528 HTTPS": "Use HTTPS",
-      "\u8BA4\u8BC1\u65B9\u5F0F": "Authentication",
-      "SQL Server \u8EAB\u4EFD\u9A8C\u8BC1": "SQL Server authentication",
-      "Windows\uFF08NTLM\uFF09": "Windows (NTLM)",
-      "Azure AD\uFF08\u670D\u52A1\u4E3B\u4F53\uFF09": "Azure AD (service principal)",
-      "\u57DF\uFF08NTLM\uFF09": "Domain (NTLM)",
-      "\u5BA2\u6237\u7AEF ID\uFF08Azure AD\uFF09": "Client ID (Azure AD)",
-      "\u79DF\u6237 ID\uFF08Azure AD\uFF09": "Tenant ID (Azure AD)",
-      "\u5BA2\u6237\u7AEF\u5BC6\u94A5\uFF08Azure AD\uFF09": "Client secret (Azure AD)",
-      "\u52A0\u5BC6\u8FDE\u63A5": "Encrypt connection",
-      "\u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66": "Trust server certificate"
-    },
-    zh: {}
-  };
 
   // node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
@@ -30862,7 +31882,7 @@ ${text2}</tr>
       insert2.className = "code-act";
       insert2.dataset.action = "insert-code";
       insert2.dataset.code = text2;
-      insert2.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5L3.5 9 7 12.5M13 5.5L16.5 9 13 12.5"/></svg>\u63D2\u5165\u7F16\u8F91\u5668`;
+      insert2.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5L3.5 9 7 12.5M13 5.5L16.5 9 13 12.5"/></svg>${t("\u63D2\u5165\u7F16\u8F91\u5668")}`;
       head.appendChild(insert2);
       if (isSql(language2, text2)) {
         const run = document.createElement("button");
@@ -30870,7 +31890,7 @@ ${text2}</tr>
         run.className = "code-act";
         run.dataset.action = "run-code";
         run.dataset.code = text2;
-        run.innerHTML = `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/></svg>\u8FD0\u884C`;
+        run.innerHTML = `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/></svg>${t("\u8FD0\u884C")}`;
         head.appendChild(run);
       }
       pre.parentNode.insertBefore(card, pre);
@@ -30890,8 +31910,12 @@ ${text2}</tr>
   var HISTORY_PAGE = 50;
   var CONFIG_POLL_MS = 3e4;
   var CONFIG_STALE_MS = 5e3;
-  var DISABLED_NOTICE = "\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B";
-  var CONNECTION_NOTICE = "\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93\u540E\u518D\u53D1\u9001";
+  function disabledNotice() {
+    return t("\u8BF7\u5230 magpie Agents \u9875\u9762\u542F\u7528 Sqlens \u5E76\u9009\u62E9\u6A21\u578B");
+  }
+  function connectionNotice() {
+    return t("\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93\u540E\u518D\u53D1\u9001");
+  }
   var SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
   var COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
   function readStorage(key) {
@@ -31003,11 +32027,11 @@ ${text2}</tr>
       els.row.classList.toggle("assistant-collapsed", collapsed);
       if (els.toggleButton) {
         els.toggleButton.setAttribute("aria-pressed", collapsed ? "false" : "true");
-        els.toggleButton.title = collapsed ? "\u6253\u5F00 AI \u5BF9\u8BDD" : "\u9690\u85CF AI \u5BF9\u8BDD";
+        els.toggleButton.title = collapsed ? t("\u6253\u5F00 AI \u5BF9\u8BDD") : t("\u9690\u85CF AI \u5BF9\u8BDD");
         els.toggleButton.setAttribute("aria-label", els.toggleButton.title);
       }
       if (narrow && collapsed) {
-        els.pane.title = "\u7A97\u53E3\u8F83\u7A84\uFF0C\u5BF9\u8BDD\u680F\u5DF2\u81EA\u52A8\u6298\u53E0";
+        els.pane.title = t("\u7A97\u53E3\u8F83\u7A84\uFF0C\u5BF9\u8BDD\u680F\u5DF2\u81EA\u52A8\u6298\u53E0");
       } else {
         els.pane.removeAttribute("title");
       }
@@ -31068,7 +32092,7 @@ ${text2}</tr>
       els.model.innerHTML = "";
       if (!models.length) {
         const option = document.createElement("option");
-        option.textContent = "\u672A\u914D\u7F6E\u6A21\u578B";
+        option.textContent = t("\u672A\u914D\u7F6E\u6A21\u578B");
         option.value = "";
         els.model.appendChild(option);
         els.model.disabled = true;
@@ -31088,7 +32112,7 @@ ${text2}</tr>
       if (state2.conversation && state2.conversation.model !== selected) {
         state2.conversation.model = selected;
       }
-      els.model.title = els.model.options[els.model.selectedIndex]?.textContent || "\u9009\u62E9\u6A21\u578B";
+      els.model.title = els.model.options[els.model.selectedIndex]?.textContent || t("\u9009\u62E9\u6A21\u578B");
     }
     function applyConfig(config2, force = false) {
       const enabled = Boolean(config2?.enabled);
@@ -31097,7 +32121,7 @@ ${text2}</tr>
       state2.enabled = enabled;
       state2.models = models;
       if (changed || force) {
-        showNotice(enabled ? "" : config2?.notice || DISABLED_NOTICE);
+        showNotice(enabled ? "" : config2?.notice || disabledNotice());
         renderModels();
         updateComposer();
       }
@@ -31133,13 +32157,13 @@ ${text2}</tr>
     }
     function updateComposer() {
       const connected = isDatabaseConnected();
-      if (connected && els.notice.textContent === CONNECTION_NOTICE) {
+      if (connected && els.notice.textContent === connectionNotice()) {
         showNotice("");
       }
       const canSend = state2.enabled && connected;
       els.send.disabled = state2.sending ? !state2.enabled : !canSend;
-      els.send.textContent = state2.sending ? "\u505C\u6B62" : "\u53D1\u9001";
-      els.send.title = state2.sending ? "\u505C\u6B62\u751F\u6210" : connected ? "\u53D1\u9001" : "\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93";
+      els.send.textContent = state2.sending ? t("\u505C\u6B62") : t("\u53D1\u9001");
+      els.send.title = state2.sending ? t("\u505C\u6B62\u751F\u6210") : connected ? t("\u53D1\u9001") : t("\u8BF7\u5148\u8FDE\u63A5\u6570\u636E\u5E93");
       els.send.classList.toggle("stop", state2.sending);
       els.input.disabled = !state2.enabled;
       els.model.disabled = !state2.enabled || !state2.models.length;
@@ -31158,7 +32182,7 @@ ${text2}</tr>
       for (const card of root.querySelectorAll(".code-card")) {
         const insert2 = card.querySelector('[data-action="insert-code"]');
         if (insert2) {
-          insert2.innerHTML = `${SPARK_ICON}<span>\u63D2\u5165</span>`;
+          insert2.innerHTML = `${SPARK_ICON}<span>${t("\u63D2\u5165")}</span>`;
         }
         const pre = card.querySelector("pre");
         const source = insert2?.dataset.code || pre?.textContent || code || "";
@@ -31172,9 +32196,9 @@ ${text2}</tr>
           continue;
         }
         if (!head.querySelector('[data-action="copy-code"]')) {
-          const copy = codeButton("copy-code", "\u590D\u5236");
+          const copy = codeButton("copy-code", t("\u590D\u5236"));
           copy.dataset.code = source;
-          copy.innerHTML = `${COPY_ICON}<span>\u590D\u5236</span>`;
+          copy.innerHTML = `${COPY_ICON}<span>${t("\u590D\u5236")}</span>`;
           head.appendChild(copy);
         }
       }
@@ -31215,7 +32239,7 @@ ${text2}</tr>
         }
         wrap.classList.toggle("expanded", expanded);
         wrap.classList.toggle("collapsed", !expanded && wrap.dataset.overflow === "1");
-        toggle.textContent = expanded ? "\u6536\u8D77" : `\u5C55\u5F00\u5168\u90E8\uFF08${tools.length}\uFF09`;
+        toggle.textContent = expanded ? t("\u6536\u8D77") : `${t("\u5C55\u5F00\u5168\u90E8\uFF08")}${tools.length}${t("\uFF09")}`;
         console.info("[sqlens] AI \u5DE5\u5177\u6807\u7B7E", expanded ? "\u5C55\u5F00" : "\u6298\u53E0", tools.length);
       });
       wrap.appendChild(strip);
@@ -31243,7 +32267,7 @@ ${text2}</tr>
         const expanded = wrap.dataset.expanded === "1";
         wrap.classList.toggle("expanded", expanded);
         wrap.classList.toggle("collapsed", !expanded);
-        toggle.textContent = expanded ? "\u6536\u8D77" : `\u5C55\u5F00\u5168\u90E8\uFF08${strip.children.length}\uFF09`;
+        toggle.textContent = expanded ? t("\u6536\u8D77") : `${t("\u5C55\u5F00\u5168\u90E8\uFF08")}${strip.children.length}${t("\uFF09")}`;
       }
     }
     function messageNode(message) {
@@ -31251,7 +32275,7 @@ ${text2}</tr>
       node.className = `assistant-msg ${message.role}`;
       const role = document.createElement("div");
       role.className = "assistant-role";
-      role.textContent = message.role === "user" ? "\u4F60" : "Sqlens AI";
+      role.textContent = message.role === "user" ? t("\u4F60") : "Sqlens AI";
       node.appendChild(role);
       const bubble = document.createElement("div");
       bubble.className = "assistant-bubble";
@@ -31295,12 +32319,12 @@ ${text2}</tr>
       empty2.className = "assistant-empty";
       empty2.innerHTML = `
       <div class="assistant-empty-icon">${SPARK_ICON}</div>
-      <b>\u63CF\u8FF0\u8981\u67E5\u8BE2\u7684\u5185\u5BB9</b>
-      <span>\u53EF\u4EE5\u76F4\u63A5\u8BF4\u300C\u7EDF\u8BA1\u6700\u8FD1 7 \u5929\u8BA2\u5355\u91CF\u300D\uFF0C\u6216\u7C98\u8D34\u4E00\u6BB5 SQL \u8BA9 AI \u6539\u5199\u3002\u751F\u6210\u7684\u8BED\u53E5\u4F1A\u5148\u9884\u89C8\uFF0C\u518D\u7531\u4F60\u63D2\u5165\u7F16\u8F91\u5668\u3002</span>
+      <b>${t("\u63CF\u8FF0\u8981\u67E5\u8BE2\u7684\u5185\u5BB9")}</b>
+      <span>${t("\u53EF\u4EE5\u76F4\u63A5\u8BF4\u300C\u7EDF\u8BA1\u6700\u8FD1 7 \u5929\u8BA2\u5355\u91CF\u300D\uFF0C\u6216\u7C98\u8D34\u4E00\u6BB5 SQL \u8BA9 AI \u6539\u5199\u3002\u751F\u6210\u7684\u8BED\u53E5\u4F1A\u5148\u9884\u89C8\uFF0C\u518D\u7531\u4F60\u63D2\u5165\u7F16\u8F91\u5668\u3002")}</span>
       <div class="assistant-samples">
-        <button type="button" data-sample="\u5217\u51FA\u5F53\u524D\u5E93\u4E2D\u6709\u54EA\u4E9B\u8868\uFF0C\u5E76\u8BF4\u660E\u4E3B\u8981\u7528\u9014">\u5217\u51FA\u5F53\u524D\u5E93\u4E2D\u7684\u8868</button>
-        <button type="button" data-sample="\u4E3A\u8BA2\u5355\u8868\u751F\u6210\u6700\u8FD1 7 \u5929\u7684\u6309\u5929\u7EDF\u8BA1 SQL">\u751F\u6210\u6309\u5929\u7EDF\u8BA1 SQL</button>
-        <button type="button" data-sample="\u68C0\u67E5\u5F53\u524D\u7F16\u8F91\u5668\u4E2D\u7684 SQL \u662F\u5426\u6709\u6027\u80FD\u95EE\u9898">\u68C0\u67E5\u5F53\u524D SQL</button>
+        <button type="button" data-sample="\u5217\u51FA\u5F53\u524D\u5E93\u4E2D\u6709\u54EA\u4E9B\u8868\uFF0C\u5E76\u8BF4\u660E\u4E3B\u8981\u7528\u9014">${t("\u5217\u51FA\u5F53\u524D\u5E93\u4E2D\u7684\u8868")}</button>
+        <button type="button" data-sample="\u4E3A\u8BA2\u5355\u8868\u751F\u6210\u6700\u8FD1 7 \u5929\u7684\u6309\u5929\u7EDF\u8BA1 SQL">${t("\u751F\u6210\u6309\u5929\u7EDF\u8BA1 SQL")}</button>
+        <button type="button" data-sample="\u68C0\u67E5\u5F53\u524D\u7F16\u8F91\u5668\u4E2D\u7684 SQL \u662F\u5426\u6709\u6027\u80FD\u95EE\u9898">${t("\u68C0\u67E5\u5F53\u524D SQL")}</button>
       </div>`;
       return empty2;
     }
@@ -31424,7 +32448,7 @@ ${text2}</tr>
         return;
       }
       if (!isDatabaseConnected()) {
-        showNotice(CONNECTION_NOTICE);
+        showNotice(connectionNotice());
         updateComposer();
         return;
       }
@@ -31432,7 +32456,7 @@ ${text2}</tr>
         await refreshConfig();
       }
       if (!state2.enabled) {
-        showNotice(DISABLED_NOTICE);
+        showNotice(disabledNotice());
         return;
       }
       if (!state2.conversation?.id) {
@@ -31440,7 +32464,7 @@ ${text2}</tr>
       }
       const model = selectedModel();
       if (!model) {
-        showNotice("\u8BF7\u5148\u5728 magpie Agents \u9875\u9762\u4E3A Sqlens \u9009\u62E9\u6A21\u578B");
+        showNotice(t("\u8BF7\u5148\u5728 magpie Agents \u9875\u9762\u4E3A Sqlens \u9009\u62E9\u6A21\u578B"));
         return;
       }
       state2.sending = true;
@@ -31529,18 +32553,18 @@ ${text2}</tr>
             }
             if (event.type === "error") {
               finished = true;
-              assistantMessage.error = String(event.message || "\u5BF9\u8BDD\u5931\u8D25");
+              assistantMessage.error = String(event.message || t("\u5BF9\u8BDD\u5931\u8D25"));
               renderMessages();
             }
           }
         });
         if (!finished && !assistantMessage.content && !assistantMessage.error) {
-          assistantMessage.error = "\u6A21\u578B\u6CA1\u6709\u8FD4\u56DE\u5185\u5BB9\uFF0C\u8BF7\u91CD\u8BD5";
+          assistantMessage.error = t("\u6A21\u578B\u6CA1\u6709\u8FD4\u56DE\u5185\u5BB9\uFF0C\u8BF7\u91CD\u8BD5");
         }
       } catch (error) {
         if (error?.name === "AbortError") {
           if (!assistantMessage.content) {
-            assistantMessage.notice = "\u5DF2\u505C\u6B62\u751F\u6210";
+            assistantMessage.notice = t("\u5DF2\u505C\u6B62\u751F\u6210");
           }
         } else {
           assistantMessage.error = error?.message || String(error);
@@ -31564,7 +32588,7 @@ ${text2}</tr>
       if (!state2.historyItems.length) {
         const empty2 = document.createElement("div");
         empty2.className = "assistant-history-empty";
-        empty2.textContent = state2.historyError ? `\u5386\u53F2\u4F1A\u8BDD\u8BFB\u53D6\u5931\u8D25\uFF1A${state2.historyError}` : state2.historyLoading && !state2.historyLoaded ? "\u6B63\u5728\u52A0\u8F7D\u5386\u53F2\u4F1A\u8BDD\u2026" : "\u8FD8\u6CA1\u6709\u5386\u53F2\u4F1A\u8BDD\u3002\u53D1\u9001\u7B2C\u4E00\u6761\u6D88\u606F\u540E\uFF0C\u4F1A\u8BDD\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002";
+        empty2.textContent = state2.historyError ? `${t("\u5386\u53F2\u4F1A\u8BDD\u8BFB\u53D6\u5931\u8D25\uFF1A")}${state2.historyError}` : state2.historyLoading && !state2.historyLoaded ? t("\u6B63\u5728\u52A0\u8F7D\u5386\u53F2\u4F1A\u8BDD\u2026") : t("\u8FD8\u6CA1\u6709\u5386\u53F2\u4F1A\u8BDD\u3002\u53D1\u9001\u7B2C\u4E00\u6761\u6D88\u606F\u540E\uFF0C\u4F1A\u8BDD\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002");
         els.historyList.appendChild(empty2);
         return;
       }
@@ -31581,8 +32605,8 @@ ${text2}</tr>
         main.dataset.action = "history-open";
         main.dataset.id = item.id;
         main.innerHTML = `
-        <span class="assistant-history-title">${escapeHtml(item.title || "\u65B0\u4F1A\u8BDD")}</span>
-        <span class="assistant-history-meta">${escapeHtml(formatTime(item.updatedAt))}${item.messageCount ? ` \xB7 ${item.messageCount} \u6761` : ""}${item.model ? ` \xB7 ${escapeHtml(item.model)}` : ""}${item.connectionName ? ` \xB7 ${escapeHtml(item.connectionName)}` : ""}</span>`;
+        <span class="assistant-history-title">${escapeHtml(item.title || t("\u65B0\u4F1A\u8BDD"))}</span>
+        <span class="assistant-history-meta">${escapeHtml(formatTime(item.updatedAt))}${item.messageCount ? ` \xB7 ${item.messageCount} ${t("\u6761")}` : ""}${item.model ? ` \xB7 ${escapeHtml(item.model)}` : ""}${item.connectionName ? ` \xB7 ${escapeHtml(item.connectionName)}` : ""}</span>`;
         node.appendChild(main);
         const actions = document.createElement("div");
         actions.className = "assistant-history-actions";
@@ -31591,9 +32615,9 @@ ${text2}</tr>
         rename.className = "ibtn sm";
         rename.dataset.action = "history-rename";
         rename.dataset.id = item.id;
-        rename.dataset.title = item.title || "\u65B0\u4F1A\u8BDD";
-        rename.title = "\u91CD\u547D\u540D";
-        rename.setAttribute("aria-label", "\u91CD\u547D\u540D\u4F1A\u8BDD");
+        rename.dataset.title = item.title || t("\u65B0\u4F1A\u8BDD");
+        rename.title = t("\u91CD\u547D\u540D");
+        rename.setAttribute("aria-label", t("\u91CD\u547D\u540D\u4F1A\u8BDD"));
         rename.innerHTML = `
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 16h3.2L16 7.2 12.8 4 4 12.8V16Z"/><path d="M11.3 5.5l3.2 3.2"/>
@@ -31603,9 +32627,9 @@ ${text2}</tr>
         remove2.className = "ibtn sm danger";
         remove2.dataset.action = "history-delete";
         remove2.dataset.id = item.id;
-        remove2.dataset.title = item.title || "\u65B0\u4F1A\u8BDD";
-        remove2.title = "\u5220\u9664";
-        remove2.setAttribute("aria-label", "\u5220\u9664\u4F1A\u8BDD");
+        remove2.dataset.title = item.title || t("\u65B0\u4F1A\u8BDD");
+        remove2.title = t("\u5220\u9664");
+        remove2.setAttribute("aria-label", t("\u5220\u9664\u4F1A\u8BDD"));
         remove2.innerHTML = `
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 6h12"/><path d="M8 6V4.5h4V6"/><path d="M5.5 6l.7 9h7.6l.7-9"/><path d="M8.5 9v3.5M11.5 9v3.5"/>
@@ -31619,7 +32643,7 @@ ${text2}</tr>
         const more = document.createElement("button");
         more.type = "button";
         more.className = "assistant-history-more";
-        more.textContent = state2.historyLoading ? "\u52A0\u8F7D\u4E2D\u2026" : "\u52A0\u8F7D\u66F4\u591A";
+        more.textContent = state2.historyLoading ? t("\u52A0\u8F7D\u4E2D\u2026") : t("\u52A0\u8F7D\u66F4\u591A");
         more.disabled = state2.historyLoading;
         more.addEventListener("click", () => {
           void loadHistory2(false);
@@ -31665,7 +32689,7 @@ ${text2}</tr>
       }
       const conversation = await loadConversation(id);
       if (!conversation) {
-        hooks.toast?.("\u4F1A\u8BDD\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664", "err");
+        hooks.toast?.(t("\u4F1A\u8BDD\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664"), "err");
         await loadHistory2(true);
         return;
       }
@@ -31676,10 +32700,10 @@ ${text2}</tr>
     }
     function renameConversation(id, currentTitle) {
       hooks.prompt?.({
-        title: "\u91CD\u547D\u540D\u4F1A\u8BDD",
-        label: "\u4F1A\u8BDD\u6807\u9898",
-        value: currentTitle || "\u65B0\u4F1A\u8BDD",
-        confirmText: "\u4FDD\u5B58",
+        title: t("\u91CD\u547D\u540D\u4F1A\u8BDD"),
+        label: t("\u4F1A\u8BDD\u6807\u9898"),
+        value: currentTitle || t("\u65B0\u4F1A\u8BDD"),
+        confirmText: t("\u4FDD\u5B58"),
         onConfirm: async (value) => {
           const data = await api(`/assistant/conversations/${encodeURIComponent(id)}`, {
             method: "PUT",
@@ -31690,15 +32714,15 @@ ${text2}</tr>
           }
           hooks.closeModal?.();
           await loadHistory2(true);
-          hooks.toast?.("\u4F1A\u8BDD\u5DF2\u91CD\u547D\u540D", "ok");
+          hooks.toast?.(t("\u4F1A\u8BDD\u5DF2\u91CD\u547D\u540D"), "ok");
         }
       });
     }
     function deleteConversation(id, title) {
       hooks.confirm?.({
-        title: "\u5220\u9664\u4F1A\u8BDD",
-        message: `\u786E\u5B9A\u5220\u9664\u300C${title || "\u65B0\u4F1A\u8BDD"}\u300D\uFF1F\u5220\u9664\u540E\u65E0\u6CD5\u6062\u590D\u3002`,
-        confirmText: "\u5220\u9664",
+        title: t("\u5220\u9664\u4F1A\u8BDD"),
+        message: `${t("\u786E\u5B9A\u5220\u9664\u300C")}${title || t("\u65B0\u4F1A\u8BDD")}${t("\u300D\uFF1F\u5220\u9664\u540E\u65E0\u6CD5\u6062\u590D\u3002")}`,
+        confirmText: t("\u5220\u9664"),
         onConfirm: async () => {
           try {
             await api(`/assistant/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -31710,15 +32734,15 @@ ${text2}</tr>
             startDraftConversation();
           }
           await loadHistory2(true);
-          hooks.toast?.("\u4F1A\u8BDD\u5DF2\u5220\u9664", "ok");
+          hooks.toast?.(t("\u4F1A\u8BDD\u5DF2\u5220\u9664"), "ok");
         }
       });
     }
     function clearConversations() {
       hooks.confirm?.({
-        title: "\u6E05\u7A7A\u5386\u53F2\u4F1A\u8BDD",
-        message: "\u786E\u5B9A\u6E05\u7A7A\u5168\u90E8\u5386\u53F2\u4F1A\u8BDD\uFF1F\u6E05\u7A7A\u540E\u65E0\u6CD5\u6062\u590D\u3002",
-        confirmText: "\u6E05\u7A7A",
+        title: t("\u6E05\u7A7A\u5386\u53F2\u4F1A\u8BDD"),
+        message: t("\u786E\u5B9A\u6E05\u7A7A\u5168\u90E8\u5386\u53F2\u4F1A\u8BDD\uFF1F\u6E05\u7A7A\u540E\u65E0\u6CD5\u6062\u590D\u3002"),
+        confirmText: t("\u6E05\u7A7A"),
         onConfirm: async () => {
           if (state2.sending) {
             stopGeneration();
@@ -31732,7 +32756,7 @@ ${text2}</tr>
             startDraftConversation();
             await loadHistory2(true);
             hooks.closeModal?.();
-            hooks.toast?.(`\u5DF2\u6E05\u7A7A ${removed} \u4E2A\u4F1A\u8BDD`, "ok");
+            hooks.toast?.(`${t("\u5DF2\u6E05\u7A7A")} ${removed} ${t("\u4E2A\u4F1A\u8BDD")}`, "ok");
           } catch (error) {
             console.info("[sqlens] \u6E05\u7A7A AI \u4F1A\u8BDD\u5931\u8D25", error?.message || error);
             hooks.closeModal?.();
@@ -31759,11 +32783,11 @@ ${text2}</tr>
           return;
         }
         hooks.insertCode?.(code);
-        hooks.toast?.("\u5DF2\u63D2\u5165", "ok");
+        hooks.toast?.(t("\u5DF2\u63D2\u5165"), "ok");
         return;
       }
       if (action === "copy-code") {
-        void hooks.copyText?.(code, "\u751F\u6210\u5185\u5BB9");
+        void hooks.copyText?.(code, t("\u751F\u6210\u5185\u5BB9"));
         return;
       }
       if (action === "run-code") {
@@ -31842,7 +32866,7 @@ ${text2}</tr>
         }
         startDraftConversation();
         toggleHistory(false);
-        hooks.toast?.("\u5DF2\u65B0\u5EFA\u4F1A\u8BDD", "ok");
+        hooks.toast?.(t("\u5DF2\u65B0\u5EFA\u4F1A\u8BDD"), "ok");
       });
       els.model.addEventListener("change", () => {
         if (state2.conversation) {
@@ -31920,14 +32944,14 @@ ${text2}</tr>
         try {
           await restoreConversation();
         } catch (error) {
-          showNotice(`\u4F1A\u8BDD\u52A0\u8F7D\u5931\u8D25\uFF1A${error?.message || error}`);
+          showNotice(`${t("\u4F1A\u8BDD\u52A0\u8F7D\u5931\u8D25\uFF1A")}${error?.message || error}`);
           console.error("[sqlens] AI \u4F1A\u8BDD\u52A0\u8F7D\u5931\u8D25", error);
         }
       }
       console.info("[sqlens] AI \u5BF9\u8BDD\u680F\u5DF2\u5C31\u7EEA", config2.enabled ? `${state2.models.length} \u4E2A\u6A21\u578B` : "\u672A\u542F\u7528");
     } catch (error) {
       state2.enabled = false;
-      showNotice("\u5BF9\u8BDD\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4 magpie \u670D\u52A1\u6B63\u5E38\u540E\u5237\u65B0\u9875\u9762");
+      showNotice(t("\u5BF9\u8BDD\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4 magpie \u670D\u52A1\u6B63\u5E38\u540E\u5237\u65B0\u9875\u9762"));
       renderModels();
       updateComposer();
       console.error("[sqlens] AI \u5BF9\u8BDD\u680F\u521D\u59CB\u5316\u5931\u8D25", error);
@@ -31951,12 +32975,6 @@ ${text2}</tr>
   var activityRetryTimer = 0;
   var activityAutoOpened = false;
   var activityBaselineId = "";
-  function locale() {
-    return currentLocale2();
-  }
-  function currentLocale2() {
-    return getLocale();
-  }
   function titleFor(message, context) {
     if (message.tabTitle) {
       return String(message.tabTitle);
@@ -31964,36 +32982,33 @@ ${text2}</tr>
     if (context?.tableName) {
       return context.schemaName ? `${context.schemaName}.${context.tableName}` : context.tableName;
     }
-    return currentLocale2() === "zh" ? "\u67E5\u8BE2\u7ED3\u679C" : "Query Result";
+    return t("Query Result");
   }
   function sqlTitle(sql2) {
     const line = String(sql2 || "").split("\n").map((item) => item.replace(/--[^\n]*/, "").trim()).find((item) => item.length > 0);
-    const text2 = (line || (locale() === "zh" ? "\u67E5\u8BE2" : "Query")).replace(/\s+/g, " ");
+    const text2 = (line || t("Query")).replace(/\s+/g, " ");
     return text2.length > 28 ? `${text2.slice(0, 28)}\u2026` : text2;
   }
   function structureTitle(table) {
-    return locale() === "zh" ? `\u8868\u7ED3\u6784 \xB7 ${table}` : `Structure: ${table}`;
+    return t("Structure: {0}", table);
   }
   function chartTitle(context) {
     if (!context?.tableName) {
-      return locale() === "zh" ? "\u56FE\u8868" : "Chart";
+      return t("Chart");
     }
-    return locale() === "zh" ? `\u56FE\u8868 \xB7 ${context.tableName}` : `Chart \xB7 ${context.tableName}`;
+    return t("Chart \xB7 {0}", context.tableName);
   }
   function dashboardTitle() {
-    return locale() === "zh" ? "\u4EEA\u8868\u76D8" : "Dashboard";
+    return t("Dashboard");
   }
   function erDiagramTitle(schema) {
-    if (locale() !== "zh") {
-      return schema ? `ER Diagram: ${schema}` : "ER Diagram";
-    }
-    return schema ? `ER \u56FE \xB7 ${schema}` : "ER \u56FE";
+    return schema ? t("ER Diagram: {0}", schema) : t("ER Diagram");
   }
   function mcpTitle() {
-    return locale() === "zh" ? "MCP \u914D\u7F6E" : "MCP Config";
+    return t("MCP Config");
   }
   function aiActivityTitle() {
-    return locale() === "zh" ? "AI \u6D3B\u52A8" : "AI Activity";
+    return t("AI Activity");
   }
   function escapeHtml2(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -32115,7 +33130,7 @@ ${text2}</tr>
       type: "planData",
       instanceId,
       tabKind: "queryPlan",
-      tabTitle: payload.tabTitle || (locale() === "zh" ? "\u6267\u884C\u8BA1\u5212" : "Query Plan"),
+      tabTitle: payload.tabTitle || t("Query Plan"),
       activate: payload.activate !== false,
       querySql: payload.sql,
       data: {
@@ -32196,7 +33211,7 @@ ${text2}</tr>
       emit({
         type: "error",
         instanceId,
-        data: { message: `\u52A0\u8F7D ER \u56FE\u5931\u8D25\uFF1A${errorText(error)}` }
+        data: { message: `${t("\u52A0\u8F7D ER \u56FE\u5931\u8D25\uFF1A")}${errorText(error)}` }
       });
     }
   }
@@ -32223,7 +33238,7 @@ ${text2}</tr>
     const columns = Array.isArray(result.columns) && result.columns.length ? result.columns : source.columns || [];
     const rows = Array.isArray(result.rows) ? result.rows : [];
     if (!columns.length || rows.length === 0) {
-      notify(locale() === "zh" ? "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u53EF\u89C6\u5316\u7684\u6570\u636E" : "Nothing to visualize here.", "err");
+      notify(t("Nothing to visualize here."), "err");
       return;
     }
     const chartId = `chart-${sourceId}`;
@@ -32290,7 +33305,7 @@ ${text2}</tr>
       emit(message);
     } catch (error) {
       console.error("[panel-bridge] load structure failed", error);
-      notify(`\u8BFB\u53D6\u8868\u7ED3\u6784\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u8BFB\u53D6\u8868\u7ED3\u6784\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
       emit({
         type: "structureData",
         instanceId,
@@ -32311,7 +33326,7 @@ ${text2}</tr>
     const sql2 = String(message.data?.sql || "");
     const renameTo = message.data?.renameTo;
     if (!context.connectionId) {
-      notify("\u5F53\u524D\u9875\u7B7E\u7F3A\u5C11\u8FDE\u63A5\u4FE1\u606F", "err");
+      notify(t("\u5F53\u524D\u9875\u7B7E\u7F3A\u5C11\u8FDE\u63A5\u4FE1\u606F"), "err");
       return;
     }
     try {
@@ -32325,11 +33340,11 @@ ${text2}</tr>
           tabTitle: structureTitle(renameTo)
         });
       }
-      notify(locale() === "zh" ? "\u7ED3\u6784\u5DF2\u66F4\u65B0" : "Structure updated", "ok");
+      notify(t("Structure updated"), "ok");
       await loadStructure(instanceId, { tabTitle: contextOf(instanceId).tabTitle });
       notifySchemaChanged(context.connectionId, context.schemaName);
     } catch (error) {
-      notify(`\u7ED3\u6784\u53D8\u66F4\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u7ED3\u6784\u53D8\u66F4\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
     }
   }
   async function listDashboards() {
@@ -32385,7 +33400,7 @@ ${text2}</tr>
       emit({ type: "mcpStatus", instanceId, data: status });
       console.info("[panel-bridge] mcp status loaded", status?.endpoint, status?.writeMode);
     } catch (error) {
-      emit({ type: "error", instanceId, data: { message: `\u8BFB\u53D6 MCP \u914D\u7F6E\u5931\u8D25\uFF1A${errorText(error)}` } });
+      emit({ type: "error", instanceId, data: { message: `${t("\u8BFB\u53D6 MCP \u914D\u7F6E\u5931\u8D25\uFF1A")}${errorText(error)}` } });
     }
   }
   function showAiActivity(payload = {}) {
@@ -32415,7 +33430,7 @@ ${text2}</tr>
       emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
       console.info("[panel-bridge] ai activity loaded", activitySnapshot.entries.length);
     } catch (error) {
-      emit({ type: "error", instanceId, data: { message: `\u8BFB\u53D6 AI \u6D3B\u52A8\u5931\u8D25\uFF1A${errorText(error)}` } });
+      emit({ type: "error", instanceId, data: { message: `${t("\u8BFB\u53D6 AI \u6D3B\u52A8\u5931\u8D25\uFF1A")}${errorText(error)}` } });
     }
   }
   function activityTabOpen() {
@@ -32469,30 +33484,30 @@ ${text2}</tr>
       activitySnapshot = { entries: [], pending: [] };
       activityBaselineId = "";
       emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
-      notify("AI \u6D3B\u52A8\u5DF2\u6E05\u7A7A", "ok");
+      notify(t("AI \u6D3B\u52A8\u5DF2\u6E05\u7A7A"), "ok");
       console.info("[panel-bridge] ai activity cleared");
     } catch (error) {
-      notify(`\u6E05\u7A7A AI \u6D3B\u52A8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u6E05\u7A7A AI \u6D3B\u52A8\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
     }
   }
   async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
     try {
       const config2 = await api("/mcp/config");
-      const ok = await writeClipboard(JSON.stringify(config2, null, 2), "MCP \u914D\u7F6E");
-      notify(ok ? "MCP \u914D\u7F6E\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F" : "\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236", ok ? "ok" : "err");
+      const ok = await writeClipboard(JSON.stringify(config2, null, 2), t("MCP \u914D\u7F6E"));
+      notify(ok ? t("MCP \u914D\u7F6E\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F") : t("\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236"), ok ? "ok" : "err");
       console.info("[panel-bridge] mcp config copied", ok);
     } catch (error) {
-      notify(`\u590D\u5236 MCP \u914D\u7F6E\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u590D\u5236 MCP \u914D\u7F6E\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
     }
   }
   async function updateMcpPolicy(instanceId, patch) {
     try {
       await api("/settings", { method: "PUT", body: patch });
       await loadMcpStatus(instanceId);
-      notify("MCP \u8BBF\u95EE\u7B56\u7565\u5DF2\u66F4\u65B0", "ok");
+      notify(t("MCP \u8BBF\u95EE\u7B56\u7565\u5DF2\u66F4\u65B0"), "ok");
       console.info("[panel-bridge] mcp policy updated", JSON.stringify(patch));
     } catch (error) {
-      notify(`\u66F4\u65B0 MCP \u7B56\u7565\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u66F4\u65B0 MCP \u7B56\u7565\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
     }
   }
   async function refreshDashboard(options2 = {}) {
@@ -32544,7 +33559,7 @@ ${text2}</tr>
       console.info("[panel-bridge] refresh dashboard", dashboard.id, Object.keys(results).length);
     } catch (error) {
       console.error("[panel-bridge] refresh dashboard failed", error);
-      notify(`\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
     }
   }
   async function removeDashboardWidget(message) {
@@ -32560,7 +33575,7 @@ ${text2}</tr>
       await refreshDashboard();
     } catch (error) {
       console.error("[panel-bridge] remove dashboard widget failed", error);
-      notify(`\u5220\u9664\u5361\u7247\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u5220\u9664\u5361\u7247\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
     }
   }
   function dashboardSource(instanceId) {
@@ -32594,7 +33609,7 @@ ${text2}</tr>
   async function appendDashboardWidget(dashboardId, source) {
     const config2 = source.chartConfig;
     const body = {
-      title: source.tableName || (config2 ? locale() === "zh" ? "\u56FE\u8868" : "Chart" : locale() === "zh" ? "\u67E5\u8BE2" : "Query"),
+      title: source.tableName || (config2 ? t("Chart") : t("Query")),
       connectionId: source.connectionId,
       sql: source.sql,
       kind: config2?.kind || "table",
@@ -32607,7 +33622,7 @@ ${text2}</tr>
     });
     currentDashboardId = dashboardId;
     closeBridgeModal();
-    notify(locale() === "zh" ? "\u5DF2\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8" : "Added to dashboard", "ok");
+    notify(t("Added to dashboard"), "ok");
     console.info("[panel-bridge] add dashboard widget", dashboardId, body.title);
     if (response?.dashboard?.id) {
       currentDashboardId = response.dashboard.id;
@@ -32618,29 +33633,29 @@ ${text2}</tr>
   async function addToDashboard(message) {
     const source = dashboardSource(message.instanceId);
     if (!source.sql || !source.connectionId) {
-      notify(locale() === "zh" ? "\u5F53\u524D\u9875\u7B7E\u6CA1\u6709\u53EF\u6DFB\u52A0\u7684\u67E5\u8BE2" : "Nothing to add to a dashboard from this tab.", "err");
+      notify(t("Nothing to add to a dashboard from this tab."), "err");
       return;
     }
     let dashboards = [];
     try {
       dashboards = await listDashboards();
     } catch (error) {
-      notify(`\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+      notify(`${t("\u8BFB\u53D6\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
       return;
     }
     const scrim = document.getElementById("modalScrim");
     const modal = document.getElementById("modal");
     if (!scrim || !modal) {
-      notify(locale() === "zh" ? "\u9875\u9762\u5F39\u5C42\u4E0D\u53EF\u7528" : "Modal is unavailable", "err");
+      notify(t("Modal is unavailable"), "err");
       return;
     }
     const renderChoices = () => {
       modal.innerHTML = `
-      <div class="modal-head">${escapeHtml2(locale() === "zh" ? "\u6DFB\u52A0\u5230\u4EEA\u8868\u76D8" : "Add to Dashboard")}
-        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${CLOSE_ICON}</button>
+      <div class="modal-head">${escapeHtml2(t("Add to Dashboard"))}
+        <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${CLOSE_ICON}</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">${escapeHtml2(locale() === "zh" ? "\u9009\u62E9\u5DF2\u6709\u4EEA\u8868\u76D8\uFF0C\u6216\u65B0\u5EFA\u4E00\u4E2A\u3002" : "Choose an existing dashboard or create a new one.")}</p>
+        <p class="modal-note">${escapeHtml2(t("Choose an existing dashboard or create a new one."))}</p>
         <div class="dash-pick-list">
           ${dashboards.map((item) => `
             <button class="btn ghost dash-pick" type="button" data-dashboard="${escapeHtml2(item.id)}">
@@ -32648,7 +33663,7 @@ ${text2}</tr>
               <span class="dash-pick-count">${(item.widgets || []).length}</span>
             </button>`).join("")}
           <button class="btn ghost dash-pick" type="button" data-new="1">
-            <span>${escapeHtml2(locale() === "zh" ? "\u65B0\u5EFA\u4EEA\u8868\u76D8\u2026" : "New Dashboard\u2026")}</span>
+            <span>${escapeHtml2(t("New Dashboard\u2026"))}</span>
           </button>
         </div>
       </div>`;
@@ -32656,7 +33671,7 @@ ${text2}</tr>
         button.addEventListener("click", () => {
           void appendDashboardWidget(button.dataset.dashboard, source).catch((error) => {
             console.error("[panel-bridge] add dashboard widget failed", error);
-            notify(`\u6DFB\u52A0\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+            notify(`${t("\u6DFB\u52A0\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
           });
         });
       });
@@ -32664,18 +33679,18 @@ ${text2}</tr>
     };
     const renderCreateForm = () => {
       modal.innerHTML = `
-      <div class="modal-head">${escapeHtml2(locale() === "zh" ? "\u65B0\u5EFA\u4EEA\u8868\u76D8" : "New Dashboard")}
-        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${CLOSE_ICON}</button>
+      <div class="modal-head">${escapeHtml2(t("New Dashboard"))}
+        <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${CLOSE_ICON}</button>
       </div>
       <div class="modal-body">
         <label class="prompt-field">
-          <span class="field-label">${escapeHtml2(locale() === "zh" ? "\u540D\u79F0" : "Name")}</span>
+          <span class="field-label">${escapeHtml2(t("Name"))}</span>
           <input class="text-input" id="dashboardName" type="text" value="${escapeHtml2(dashboardTitle())}" autocomplete="off" spellcheck="false">
         </label>
       </div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-back>${escapeHtml2(locale() === "zh" ? "\u8FD4\u56DE" : "Back")}</button>
-        <button class="btn primary" type="button" id="dashboardCreate">${escapeHtml2(locale() === "zh" ? "\u521B\u5EFA\u5E76\u6DFB\u52A0" : "Create and Add")}</button>
+        <button class="btn ghost" type="button" data-back>${escapeHtml2(t("Back"))}</button>
+        <button class="btn primary" type="button" id="dashboardCreate">${escapeHtml2(t("Create and Add"))}</button>
       </div>`;
       const input = modal.querySelector("#dashboardName");
       const confirm = modal.querySelector("#dashboardCreate");
@@ -32691,13 +33706,13 @@ ${text2}</tr>
           const created = await api("/dashboards", { method: "POST", body: { name: name2 } });
           const dashboard = created?.dashboard;
           if (!dashboard) {
-            throw new Error("\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u4EEA\u8868\u76D8");
+            throw new Error(t("\u670D\u52A1\u7AEF\u6CA1\u6709\u8FD4\u56DE\u4EEA\u8868\u76D8"));
           }
           await appendDashboardWidget(dashboard.id, source);
         } catch (error) {
           confirm.disabled = false;
           console.error("[panel-bridge] create dashboard failed", error);
-          notify(`\u65B0\u5EFA\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A${errorText(error)}`, "err");
+          notify(`${t("\u65B0\u5EFA\u4EEA\u8868\u76D8\u5931\u8D25\uFF1A")}${errorText(error)}`, "err");
         }
       };
       confirm.addEventListener("click", () => {
@@ -32731,20 +33746,20 @@ ${text2}</tr>
     }
     lastResultMessage = null;
   }
-  function showManualCopy(text2, label = "MCP \u914D\u7F6E") {
+  function showManualCopy(text2, label = t("MCP \u914D\u7F6E")) {
     const scrim = document.createElement("div");
     scrim.className = "modal-scrim manual-copy-scrim";
     scrim.innerHTML = `
     <div class="modal manual-copy-modal" role="dialog" aria-modal="true">
-      <div class="modal-head">\u624B\u52A8\u590D\u5236 ${escapeHtml2(label)}
-        <button class="ibtn" type="button" data-close title="\u5173\u95ED">\xD7</button>
+      <div class="modal-head">${t("\u624B\u52A8\u590D\u5236")} ${escapeHtml2(label)}
+        <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">\xD7</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">\u5F53\u524D\u9875\u9762\u53D7\u6D4F\u89C8\u5668\u6C99\u7BB1\u9650\u5236\uFF0C\u65E0\u6CD5\u76F4\u63A5\u5199\u5165\u526A\u8D34\u677F\u3002\u5185\u5BB9\u5DF2\u5168\u9009\uFF0C\u8BF7\u6309 <b>\u2318C</b>\uFF08Windows \u4E3A <b>Ctrl+C</b>\uFF09\u590D\u5236\u3002</p>
+        <p class="modal-note">${t("\u5F53\u524D\u9875\u9762\u53D7\u6D4F\u89C8\u5668\u6C99\u7BB1\u9650\u5236\uFF0C\u65E0\u6CD5\u76F4\u63A5\u5199\u5165\u526A\u8D34\u677F\u3002\u5185\u5BB9\u5DF2\u5168\u9009\uFF0C\u8BF7\u6309")} <b>\u2318C</b>${t("\uFF08Windows \u4E3A")} <b>Ctrl+C</b>${t("\uFF09\u590D\u5236\u3002")}</p>
         <textarea class="manual-copy-text" readonly spellcheck="false"></textarea>
       </div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-close>\u5173\u95ED</button>
+        <button class="btn ghost" type="button" data-close>${t("\u5173\u95ED")}</button>
       </div>
     </div>`;
     const textarea = scrim.querySelector(".manual-copy-text");
@@ -32796,7 +33811,7 @@ ${text2}</tr>
   }
   async function saveImageFile(filename, dataUrl) {
     if (!dataUrl) {
-      notify(locale() === "zh" ? "\u56FE\u7247\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u5BFC\u51FA" : "Nothing to export", "err");
+      notify(t("Nothing to export"), "err");
       return;
     }
     try {
@@ -32809,16 +33824,10 @@ ${text2}</tr>
       });
       const file = response?.export || {};
       console.info("[panel-bridge] image exported", file.path, file.bytes);
-      notify(
-        locale() === "zh" ? `\u5DF2\u5BFC\u51FA ${file.filename || filename || "\u56FE\u7247"} \u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}` : `Exported ${file.filename || filename || "image"} to ${file.directory || "Downloads"}`,
-        "ok"
-      );
+      notify(t("Exported {0} to {1}", file.filename || filename || t("image"), file.directory || t("Downloads")), "ok");
     } catch (error) {
       console.error("[panel-bridge] image export failed", errorText(error));
-      notify(
-        locale() === "zh" ? `\u5BFC\u51FA\u56FE\u7247\u5931\u8D25\uFF1A${errorText(error)}` : `Image export failed: ${errorText(error)}`,
-        "err"
-      );
+      notify(t("Image export failed: {0}", errorText(error)), "err");
     }
   }
   function rowsForExport(message, context) {
@@ -32854,7 +33863,7 @@ ${text2}</tr>
     const instanceId = message.instanceId;
     const context = contextOf(instanceId);
     if (!context.tableName) {
-      emit({ type: "error", instanceId, data: { message: "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u7FFB\u9875\u7684\u8868\u540D" } });
+      emit({ type: "error", instanceId, data: { message: t("\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u7FFB\u9875\u7684\u8868\u540D") } });
       return;
     }
     const data = message.data || {};
@@ -32976,7 +33985,7 @@ ${text2}</tr>
     const instanceId = message.instanceId;
     const context = contextOf(instanceId);
     if (!context.tableName) {
-      emit({ type: "copyResult", instanceId, success: false, message: "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u590D\u5236\u7684\u8868\u540D" });
+      emit({ type: "copyResult", instanceId, success: false, message: t("\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u590D\u5236\u7684\u8868\u540D") });
       return;
     }
     const data = message.data || {};
@@ -33027,7 +34036,7 @@ ${text2}</tr>
         type: "copyResult",
         instanceId,
         success: true,
-        message: locale() === "zh" ? `\u5DF2\u5BFC\u51FA ${file.filename || "\u67E5\u8BE2\u7ED3\u679C"} \u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}` : `Exported ${file.filename || "query result"} to ${file.directory || "Downloads"}`
+        message: t("Exported {0} to {1}", file.filename || t("query result"), file.directory || t("Downloads"))
       });
     } catch (error) {
       console.error("[panel-bridge] query result export failed", errorText(error));
@@ -33142,7 +34151,7 @@ ${text2}</tr>
           emit({
             type: "error",
             instanceId: message.instanceId,
-            data: { message: `\u8BFB\u53D6\u8868\u5217\u8868\u5931\u8D25\uFF1A${errorText(error)}` }
+            data: { message: `${t("\u8BFB\u53D6\u8868\u5217\u8868\u5931\u8D25\uFF1A")}${errorText(error)}` }
           });
         }
         return;
@@ -33173,8 +34182,8 @@ ${text2}</tr>
         return;
       case "mcpCopyEndpoint": {
         const endpoint = message.data?.endpoint || "";
-        const ok = await writeClipboard(endpoint, "MCP \u7AEF\u70B9");
-        notify(ok ? "MCP \u7AEF\u70B9\u5DF2\u590D\u5236" : "\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236", ok ? "ok" : "err");
+        const ok = await writeClipboard(endpoint, t("MCP \u7AEF\u70B9"));
+        notify(ok ? t("MCP \u7AEF\u70B9\u5DF2\u590D\u5236") : t("\u5DF2\u6253\u5F00\u624B\u52A8\u590D\u5236\u7A97\u53E3\uFF0C\u8BF7\u6309 \u2318C \u590D\u5236"), ok ? "ok" : "err");
         return;
       }
       case "mcpCopyConfig":
@@ -33200,7 +34209,7 @@ ${text2}</tr>
         return;
       case "openAiResultTab": {
         const entry = activitySnapshot.entries.find((item) => item.id === message.activityId);
-        notify(entry?.sql ? `\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E\uFF0CSQL \u89C1\u6D3B\u52A8\u8BB0\u5F55` : "\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E", "ok");
+        notify(entry?.sql ? `${t("\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E\uFF0CSQL \u89C1\u6D3B\u52A8\u8BB0\u5F55")}` : t("\u8BE5\u8C03\u7528\u6CA1\u6709\u72EC\u7ACB\u7ED3\u679C\u9875\u7B7E"), "ok");
         return;
       }
       case "aiActivityResult":
@@ -33656,37 +34665,37 @@ ${text2}</tr>
     return text2.length > limit ? `${text2.slice(0, limit)}\u2026` : text2;
   }
   function tableTooltip(schema, table) {
-    const lines = [`\u8868\u540D\uFF1A${schema ? `${schema}.` : ""}${table.name}`];
+    const lines = [`${t("\u8868\u540D\uFF1A")}${schema ? `${schema}.` : ""}${table.name}`];
     const comment2 = String(table.comment ?? "").replace(/\s+/g, " ").trim();
     if (comment2 && comment2.toUpperCase() !== "VIEW") {
-      lines.push(`\u6CE8\u91CA\uFF1A${comment2}`);
+      lines.push(`${t("\u6CE8\u91CA\uFF1A")}${comment2}`);
     }
     const type = String(table.type || "table");
-    const typeName2 = { view: "\u89C6\u56FE", materializedView: "\u7269\u5316\u89C6\u56FE", foreignTable: "\u5916\u90E8\u8868" }[type];
+    const typeName2 = { view: t("\u89C6\u56FE"), materializedView: t("\u7269\u5316\u89C6\u56FE"), foreignTable: t("\u5916\u90E8\u8868") }[type];
     if (typeName2) {
-      lines.push(`\u7C7B\u578B\uFF1A${typeName2}`);
+      lines.push(`${t("\u7C7B\u578B\uFF1A")}${typeName2}`);
     }
     const rowCount = Number(table.rowCount);
     if (Number.isFinite(rowCount) && rowCount >= 0) {
-      lines.push(`\u603B\u8BB0\u5F55\u6570\uFF1A${rowCount.toLocaleString()}\uFF08\u4F30\u7B97\uFF09`);
+      lines.push(`${t("\u603B\u8BB0\u5F55\u6570\uFF1A")}${rowCount.toLocaleString()}${t("\uFF08\u4F30\u7B97\uFF09")}`);
     }
     return lines.join("\n");
   }
   function columnTooltip(column) {
-    const lines = [`\u5B57\u6BB5\uFF1A${column.name}`];
+    const lines = [`${t("\u5B57\u6BB5\uFF1A")}${column.name}`];
     const type = String(column.type || column.rawType || "").trim();
     if (type) {
-      lines.push(`\u7C7B\u578B\uFF1A${type}`);
+      lines.push(`${t("\u7C7B\u578B\uFF1A")}${type}`);
     }
     const comment2 = String(column.comment ?? "").replace(/\s+/g, " ").trim();
     if (comment2) {
-      lines.push(`\u6CE8\u91CA\uFF1A${comment2}`);
+      lines.push(`${t("\u6CE8\u91CA\uFF1A")}${comment2}`);
     }
     if (column.isPrimaryKey) {
-      lines.push("\u4E3B\u952E");
+      lines.push(t("\u4E3B\u952E"));
     }
     if (column.nullable === false) {
-      lines.push("\u975E\u7A7A");
+      lines.push(t("\u975E\u7A7A"));
     }
     return lines.join("\n");
   }
@@ -33706,7 +34715,7 @@ ${text2}</tr>
     const conn = activeConnection();
     const panes = [dom.railConnections, dom.railSchema, dom.railSaved];
     const scrollTops = panes.map((container) => container?.querySelector(".sec-body")?.scrollTop || 0);
-    dom.railMeta.textContent = `${state.connections.length} \u8FDE\u63A5`;
+    dom.railMeta.textContent = `${state.connections.length} ${t("\u8FDE\u63A5")}`;
     dom.railConnections.innerHTML = renderConnectionsSection(conn);
     dom.railSchema.innerHTML = renderSchemaSection(conn);
     dom.railSaved.innerHTML = renderSavedQueriesSection();
@@ -33843,21 +34852,21 @@ ${text2}</tr>
         const detail = [item.type, item.host, item.port, item.database].filter((value) => value != null && value !== "").join(" \xB7 ");
         const selected = state.selectedConnectionId === item.id;
         return `
-        <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` \xB7 ${esc(detail)}` : ""}\uFF08\u53CC\u51FB\u8FDE\u63A5\uFF09">
+        <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` \xB7 ${esc(detail)}` : ""}${t("\uFF08\u53CC\u51FB\u8FDE\u63A5\uFF09")}">
           <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type-slot">${connectionTypeIcon(item)}</span>
           <span class="row-actions">
-            <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="\u7F16\u8F91\u8FDE\u63A5">
+            <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="${t("\u7F16\u8F91\u8FDE\u63A5")}">
               ${icon("edit")}
             </button>
-            <button class="ibtn" type="button" data-action="copy-connection-uri" data-id="${esc(item.id)}" title="\u590D\u5236\u8FDE\u63A5 URI">
+            <button class="ibtn" type="button" data-action="copy-connection-uri" data-id="${esc(item.id)}" title="${t("\u590D\u5236\u8FDE\u63A5 URI")}">
               ${icon("link")}
             </button>
-            <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="\u5220\u9664\u8FDE\u63A5">
+            <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="${t("\u5220\u9664\u8FDE\u63A5")}">
               ${icon("trash")}
             </button>
-            <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? "\u65AD\u5F00" : "\u8FDE\u63A5"}">
+            <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? t("\u65AD\u5F00") : t("\u8FDE\u63A5")}">
               ${icon(item.connected ? "unplug" : "plug")}
             </button>
           </span>
@@ -33874,19 +34883,19 @@ ${text2}</tr>
         <div class="conn-group-body" ${collapsed ? "hidden" : ""}>${groupRows}</div>
       </div>`;
     }).join("");
-    const empty2 = state.connections.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u8FDE\u63A5</div>` : `<div class="sec-empty">\u8FD8\u6CA1\u6709\u8FDE\u63A5\u3002\u70B9\u51FB\u53F3\u4E0A\u89D2\u201C\u65B0\u589E\u8FDE\u63A5\u201D\u5373\u53EF\u5728\u9875\u9762\u5185\u6DFB\u52A0\uFF0C\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528 <b>~/.config/sqlens/connections.json</b>\u3002</div>`;
+    const empty2 = state.connections.length ? `<div class="sec-empty">${t("\u6CA1\u6709\u5339\u914D\u7684\u8FDE\u63A5")}</div>` : `<div class="sec-empty">${t("\u8FD8\u6CA1\u6709\u8FDE\u63A5\u3002\u70B9\u51FB\u53F3\u4E0A\u89D2\u201C\u65B0\u589E\u8FDE\u63A5\u201D\u5373\u53EF\u5728\u9875\u9762\u5185\u6DFB\u52A0\uFF0C\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528")} <b>~/.config/sqlens/connections.json</b>${t("\u3002")}</div>`;
     return `
     <section class="sec conn-sec ${isSectionCollapsed("connections") ? "collapsed" : ""}">
       <div class="sec-head">
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="connections">
-          <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>\u8FDE\u63A5<span class="sec-count">${state.connections.length}</span>
+          <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>${t("\u8FDE\u63A5")}<span class="sec-count">${state.connections.length}</span>
         </button>
         <div class="sec-actions">
-          <button class="ibtn" type="button" data-action="import-connections" title="\u5BFC\u5165\u8FDE\u63A5">${icon("upload")}</button>
-          <button class="ibtn" type="button" data-action="export-connections" title="\u5BFC\u51FA\u8FDE\u63A5">${icon("download")}</button>
-          <button class="ibtn" type="button" data-action="add-group" title="\u65B0\u5EFA\u5206\u7EC4">${icon("folder")}</button>
-          <button class="ibtn" type="button" data-action="add-connection" title="\u65B0\u589E\u8FDE\u63A5">${icon("plus")}</button>
-          <button class="ibtn" type="button" data-action="refresh-connections" title="\u5237\u65B0\u8FDE\u63A5">${icon("refresh")}</button>
+          <button class="ibtn" type="button" data-action="import-connections" title="${t("\u5BFC\u5165\u8FDE\u63A5")}">${icon("upload")}</button>
+          <button class="ibtn" type="button" data-action="export-connections" title="${t("\u5BFC\u51FA\u8FDE\u63A5")}">${icon("download")}</button>
+          <button class="ibtn" type="button" data-action="add-group" title="${t("\u65B0\u5EFA\u5206\u7EC4")}">${icon("folder")}</button>
+          <button class="ibtn" type="button" data-action="add-connection" title="${t("\u65B0\u589E\u8FDE\u63A5")}">${icon("plus")}</button>
+          <button class="ibtn" type="button" data-action="refresh-connections" title="${t("\u5237\u65B0\u8FDE\u63A5")}">${icon("refresh")}</button>
         </div>
       </div>
       <div class="sec-body">${rows || empty2}</div>
@@ -33901,19 +34910,19 @@ ${text2}</tr>
         ${icon("file")}
         <span class="tree-name">${esc(query.name)}</span>
         <span class="tree-actions">
-          <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="\u91CD\u547D\u540D">${icon("edit")}</button>
-          <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="\u5220\u9664">${icon("trash")}</button>
+          <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="${t("\u91CD\u547D\u540D")}">${icon("edit")}</button>
+          <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="${t("\u5220\u9664")}">${icon("trash")}</button>
         </span>
       </div>`);
-    const empty2 = state.savedLoading ? `<div class="sec-empty">\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026</div>` : !conn ? `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002</div>` : group ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL</div>` : `<div class="sec-empty">\u300C<b>${esc(conn.name)}</b>\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165 <b>~/.config/sqlens/saved-queries</b>\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002</div>`;
+    const empty2 = state.savedLoading ? `<div class="sec-empty">${t("\u6B63\u5728\u8BFB\u53D6\u6536\u85CF\u2026")}</div>` : !conn ? `<div class="sec-empty">${t("\u53CC\u51FB\u8FDE\u63A5\u540E\u67E5\u770B\u8BE5\u8FDE\u63A5\u7684\u6536\u85CF SQL\u3002")}</div>` : group ? `<div class="sec-empty">${t("\u6CA1\u6709\u5339\u914D\u7684\u6536\u85CF SQL")}</div>` : `<div class="sec-empty">${t("\u300C")}<b>${esc(conn.name)}</b>${t("\u300D\u8FD8\u6CA1\u6709\u6536\u85CF\u7684 SQL\u3002\u4FDD\u5B58\u540E\u5199\u5165")} <b>~/.config/sqlens/saved-queries</b>${t("\uFF0C\u4E0E VS Code \u7684 Sqlens \u6269\u5C55\u5171\u7528\u3002")}</div>`;
     return `
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
       <div class="sec-head">
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="saved">
-          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>\u6536\u85CF SQL<span class="sec-count">${queries.length}</span>
+          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>${t("\u6536\u85CF SQL")}<span class="sec-count">${queries.length}</span>
         </button>
         <div class="sec-actions">
-          <button class="ibtn" type="button" data-action="refresh-saved-queries" title="\u5237\u65B0\u6536\u85CF">${icon("refresh")}</button>
+          <button class="ibtn" type="button" data-action="refresh-saved-queries" title="${t("\u5237\u65B0\u6536\u85CF")}">${icon("refresh")}</button>
         </div>
       </div>
       <div class="sec-body">${rows.join("") || empty2}</div>
@@ -33926,13 +34935,13 @@ ${text2}</tr>
     const names = databaseNames(conn);
     const current = state.currentDatabase || conn.database || names[0];
     return `
-    <div class="db-pick" title="\u5207\u6362\u5F53\u524D\u6570\u636E\u5E93">
+    <div class="db-pick" title="${t("\u5207\u6362\u5F53\u524D\u6570\u636E\u5E93")}">
       ${icon("database")}
-      <button class="db-pick-value" type="button" data-action="toggle-database-menu" aria-label="\u6570\u636E\u5E93" aria-haspopup="menu" aria-expanded="false">
+      <button class="db-pick-value" type="button" data-action="toggle-database-menu" aria-label="${t("\u6570\u636E\u5E93")}" aria-haspopup="menu" aria-expanded="false">
         <span class="db-pick-name">${esc(current)}</span>
         <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
       </button>
-      <div class="db-pick-menu" role="menu" aria-label="\u6570\u636E\u5E93\u5217\u8868" hidden></div>
+      <div class="db-pick-menu" role="menu" aria-label="${t("\u6570\u636E\u5E93\u5217\u8868")}" hidden></div>
     </div>`;
   }
   function openDatabaseMenu(button) {
@@ -33972,16 +34981,16 @@ ${text2}</tr>
   }
   function renderSchemaSection(conn) {
     if (!conn) {
-      return sectionShell("schema", "Schema", `<div class="sec-empty">\u53CC\u51FB\u8FDE\u63A5\u540E\u52A0\u8F7D schema\u3002</div>`);
+      return sectionShell("schema", "Schema", `<div class="sec-empty">${t("\u53CC\u51FB\u8FDE\u63A5\u540E\u52A0\u8F7D schema\u3002")}</div>`);
     }
     if (!conn.connected) {
-      return sectionShell("schema", "Schema", `<div class="sec-empty">\u8FDE\u63A5 <b>${esc(conn.name)}</b> \u540E\u52A0\u8F7D\u6570\u636E\u5E93\u7ED3\u6784\u3002</div>`);
+      return sectionShell("schema", "Schema", `<div class="sec-empty">${t("\u8FDE\u63A5")} <b>${esc(conn.name)}</b> ${t("\u540E\u52A0\u8F7D\u6570\u636E\u5E93\u7ED3\u6784\u3002")}</div>`);
     }
     if (isRedisConnection(conn)) {
       return renderRedisSection(conn);
     }
     if (!state.schemas.length) {
-      return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">\u6CA1\u6709\u53EF\u663E\u793A\u7684 schema\uFF0C\u6216\u5F53\u524D\u6570\u636E\u5E93\u6682\u4E0D\u652F\u6301\u7ED3\u6784\u6D4F\u89C8\u3002</div>`);
+      return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">${t("\u6CA1\u6709\u53EF\u663E\u793A\u7684 schema\uFF0C\u6216\u5F53\u524D\u6570\u636E\u5E93\u6682\u4E0D\u652F\u6301\u7ED3\u6784\u6D4F\u89C8\u3002")}</div>`);
     }
     const filtering = Boolean(state.filter);
     const showSchemaRoot = state.schemas.length > 1;
@@ -34006,11 +35015,11 @@ ${text2}</tr>
         }
       }
       if (loading) {
-        rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">\u6B63\u5728\u52A0\u8F7D\u8868\u2026</div>`);
+        rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${t("\u6B63\u5728\u52A0\u8F7D\u8868\u2026")}</div>`);
         continue;
       }
       if (!visibleTables.length) {
-        rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${tables.length || filtering ? "\u6CA1\u6709\u5339\u914D\u7684\u8868" : "\u6CA1\u6709\u8868"}</div>`);
+        rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${tables.length || filtering ? t("\u6CA1\u6709\u5339\u914D\u7684\u8868") : t("\u6CA1\u6709\u8868")}</div>`);
         continue;
       }
       const groupClass = showSchemaRoot ? "nested" : "root";
@@ -34043,16 +35052,16 @@ ${text2}</tr>
               <span class="tree-name selectable" title="${esc(tooltip)}">${esc(table.name)}</span>
               ${tableComment ? `<span class="tree-desc" title="${esc(tooltip)}">${esc(tableComment)}</span>` : ""}
               <span class="tree-actions">
-                <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u63D2\u5165\u8868\u540D">${icon("insert")}</button>
-                <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u9884\u89C8 100 \u884C">${icon("play", true)}</button>
-                <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="\u66F4\u591A\u8868\u64CD\u4F5C">${icon("more")}</button>
+                <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="${t("\u63D2\u5165\u8868\u540D")}">${icon("insert")}</button>
+                <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="${t("\u9884\u89C8 100 \u884C")}">${icon("play", true)}</button>
+                <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name2)}" data-table="${esc(table.name)}" title="${t("\u66F4\u591A\u8868\u64CD\u4F5C")}">${icon("more")}</button>
               </span>
             </div>`);
             if (!open) {
               continue;
             }
             if (columnLoading) {
-              rows.push(`<div class="tree-loading nested">\u6B63\u5728\u52A0\u8F7D\u5217\u2026</div>`);
+              rows.push(`<div class="tree-loading nested">${t("\u6B63\u5728\u52A0\u8F7D\u5217\u2026")}</div>`);
               continue;
             }
             for (const column of columns) {
@@ -34074,9 +35083,9 @@ ${text2}</tr>
       }
     }
     const actions = `
-    <button class="ibtn" type="button" data-action="create-table" title="\u65B0\u5EFA\u8868">${icon("plus")}</button>
-    <button class="ibtn" type="button" data-action="er-diagram" title="ER \u56FE">${icon("share")}</button>
-    <button class="ibtn" type="button" data-action="create-database" title="\u65B0\u5EFA\u6570\u636E\u5E93">${icon("database")}</button>`;
+    <button class="ibtn" type="button" data-action="create-table" title="${t("\u65B0\u5EFA\u8868")}">${icon("plus")}</button>
+    <button class="ibtn" type="button" data-action="er-diagram" title="${t("ER \u56FE")}">${icon("share")}</button>
+    <button class="ibtn" type="button" data-action="create-database" title="${t("\u65B0\u5EFA\u6570\u636E\u5E93")}">${icon("database")}</button>`;
     return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
   }
   function isRedisConnection(conn) {
@@ -34102,11 +35111,11 @@ ${text2}</tr>
         continue;
       }
       if (loading) {
-        rows.push(`<div class="tree-loading">\u6B63\u5728\u626B\u63CF\u952E\u2026</div>`);
+        rows.push(`<div class="tree-loading">${t("\u6B63\u5728\u626B\u63CF\u952E\u2026")}</div>`);
         continue;
       }
       if (!keys2.length) {
-        rows.push(`<div class="tree-loading">${state.filter ? "\u6CA1\u6709\u5339\u914D\u7684\u952E" : "\u6CA1\u6709\u952E"}</div>`);
+        rows.push(`<div class="tree-loading">${state.filter ? t("\u6CA1\u6709\u5339\u914D\u7684\u952E") : t("\u6CA1\u6709\u952E")}</div>`);
         continue;
       }
       for (const item of keys2) {
@@ -34118,11 +35127,11 @@ ${text2}</tr>
         </div>`);
       }
       if (state.redis.hasMore.get(name2)) {
-        rows.push(`<div class="tree-row redis-more" data-action="redis-more" data-group="${esc(name2)}" tabindex="0" role="button"><span class="tree-name">\u52A0\u8F7D\u66F4\u591A\u952E\u2026</span></div>`);
+        rows.push(`<div class="tree-row redis-more" data-action="redis-more" data-group="${esc(name2)}" tabindex="0" role="button"><span class="tree-name">${t("\u52A0\u8F7D\u66F4\u591A\u952E\u2026")}</span></div>`);
       }
     }
-    const empty2 = state.redis.groups.length ? `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u952E\u5206\u7EC4</div>` : `<div class="sec-empty">${state.redis.loaded ? "\u5F53\u524D\u5E93\u6CA1\u6709\u53EF\u6D4F\u89C8\u7684\u952E\u5206\u7EC4\u3002" : "\u6B63\u5728\u8BFB\u53D6 Redis \u952E\u5206\u7EC4\u2026"}</div>`;
-    const actions = `<button class="ibtn" type="button" data-action="refresh-redis" title="\u5237\u65B0\u952E\u5206\u7EC4">${icon("refresh")}</button>`;
+    const empty2 = state.redis.groups.length ? `<div class="sec-empty">${t("\u6CA1\u6709\u5339\u914D\u7684\u952E\u5206\u7EC4")}</div>` : `<div class="sec-empty">${state.redis.loaded ? t("\u5F53\u524D\u5E93\u6CA1\u6709\u53EF\u6D4F\u89C8\u7684\u952E\u5206\u7EC4\u3002") : t("\u6B63\u5728\u8BFB\u53D6 Redis \u952E\u5206\u7EC4\u2026")}</div>`;
+    const actions = `<button class="ibtn" type="button" data-action="refresh-redis" title="${t("\u5237\u65B0\u952E\u5206\u7EC4")}">${icon("refresh")}</button>`;
     return sectionShell(
       "schema",
       "Keys",
@@ -34156,7 +35165,7 @@ ${text2}</tr>
     dom.editorTarget.textContent = target;
     dom.editorDialect.innerHTML = conn ? editorSyntaxBadge(conn) : "";
     if (!conn?.connected) {
-      setStatus(state.query.running ? "run" : "idle", state.query.running ? "\u6267\u884C\u4E2D" : "\u672A\u8FDE\u63A5");
+      setStatus(state.query.running ? "run" : "idle", state.query.running ? t("\u6267\u884C\u4E2D") : t("\u672A\u8FDE\u63A5"));
     } else if (!state.query.running) {
       setStatus("ok", `${conn.name} ${t("\u5DF2\u8FDE\u63A5")}`);
     }
@@ -34441,104 +35450,104 @@ ${text2}</tr>
       }
     }
     const ssh = connection.ssh || {};
-    const secretHint = connection.hasPassword ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E";
+    const secretHint = connection.hasPassword ? t("\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539") : t("\u672A\u8BBE\u7F6E");
     dom.modal.classList.add("conn-modal");
     dom.modal.innerHTML = `
-    <div class="modal-head">${options2.mode === "edit" ? "\u7F16\u8F91\u8FDE\u63A5" : "\u65B0\u589E\u8FDE\u63A5"}
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    <div class="modal-head">${options2.mode === "edit" ? t("\u7F16\u8F91\u8FDE\u63A5") : t("\u65B0\u589E\u8FDE\u63A5")}
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
       <div class="conn-grid">
-        ${connField("\u540D\u79F0", "name", connection.name, { placeholder: "\u4F8B\u5982\uFF1A\u751F\u4EA7\u8BA2\u5355\u5E93" })}
-        ${connSelect("\u7C7B\u578B", "type", CONNECTION_TYPE_OPTIONS, connection.type)}
-        ${connField("\u5206\u7EC4", "group", connection.group, { placeholder: "\u672A\u5206\u7EC4" })}
-        ${connField("\u989C\u8272", "color", connection.color, { placeholder: "#4c8dff" })}
+        ${connField(t("\u540D\u79F0"), "name", connection.name, { placeholder: t("\u4F8B\u5982\uFF1A\u751F\u4EA7\u8BA2\u5355\u5E93") })}
+        ${connSelect(t("\u7C7B\u578B"), "type", CONNECTION_TYPE_OPTIONS, connection.type)}
+        ${connField(t("\u5206\u7EC4"), "group", connection.group, { placeholder: t("\u672A\u5206\u7EC4") })}
+        ${connField(t("\u989C\u8272"), "color", connection.color, { placeholder: "#4c8dff" })}
       </div>
       <div class="conn-grid conn-net">
-        ${connField("\u4E3B\u673A", "host", connection.host, { placeholder: "127.0.0.1", spellcheck: false })}
-        ${connField("\u7AEF\u53E3", "port", connection.port, { type: "number" })}
-        ${connField("\u7528\u6237\u540D", "username", connection.username, { autocomplete: "off", spellcheck: false })}
-        ${connField("\u5BC6\u7801", "password", "", { type: "password", placeholder: secretHint, autocomplete: "new-password" })}
-        ${connField("\u9ED8\u8BA4\u6570\u636E\u5E93", "database", connection.database, { spellcheck: false })}
-        ${connSelect("SSL \u6A21\u5F0F", "sslMode", [
-      ["disabled", "\u7981\u7528"],
-      ["preferred", "\u4F18\u5148"],
-      ["required", "\u5FC5\u9700"],
-      ["verify-ca", "\u6821\u9A8C CA"],
-      ["verify-full", "\u5B8C\u6574\u6821\u9A8C"]
+        ${connField(t("\u4E3B\u673A"), "host", connection.host, { placeholder: "127.0.0.1", spellcheck: false })}
+        ${connField(t("\u7AEF\u53E3"), "port", connection.port, { type: "number" })}
+        ${connField(t("\u7528\u6237\u540D"), "username", connection.username, { autocomplete: "off", spellcheck: false })}
+        ${connField(t("\u5BC6\u7801"), "password", "", { type: "password", placeholder: secretHint, autocomplete: "new-password" })}
+        ${connField(t("\u9ED8\u8BA4\u6570\u636E\u5E93"), "database", connection.database, { spellcheck: false })}
+        ${connSelect(t("SSL \u6A21\u5F0F"), "sslMode", [
+      ["disabled", t("\u7981\u7528")],
+      ["preferred", t("\u4F18\u5148")],
+      ["required", t("\u5FC5\u9700")],
+      ["verify-ca", t("\u6821\u9A8C CA")],
+      ["verify-full", t("\u5B8C\u6574\u6821\u9A8C")]
     ], connection.ssl?.mode || "preferred")}
       </div>
       <div class="conn-grid conn-file" hidden>
-        ${connField("\u6570\u636E\u5E93\u6587\u4EF6", "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
+        ${connField(t("\u6570\u636E\u5E93\u6587\u4EF6"), "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
       </div>
       <div class="conn-type-options">
         <div class="conn-grid conn-redis" hidden>
-          ${connSelect("Redis \u6A21\u5F0F", "redisMode", [
-      ["standalone", "\u5355\u673A"],
-      ["cluster", "\u96C6\u7FA4"],
-      ["sentinel", "\u54E8\u5175"]
+          ${connSelect(t("Redis \u6A21\u5F0F"), "redisMode", [
+      ["standalone", t("\u5355\u673A")],
+      ["cluster", t("\u96C6\u7FA4")],
+      ["sentinel", t("\u54E8\u5175")]
     ], connection.options?.redisMode || "standalone")}
-          ${connField("\u96C6\u7FA4/\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C host:port\uFF09", "redisNodes", (connection.options?.redisNodes || []).join("\n"), { type: "textarea", rows: 4, placeholder: "127.0.0.1:7000\n127.0.0.1:7001", spellcheck: false })}
-          ${connField("\u54E8\u5175\u4E3B\u8282\u70B9\u540D\u79F0", "redisSentinelName", connection.options?.redisSentinelName || "", { placeholder: "mymaster", spellcheck: false })}
-          <div class="conn-check"><label><input type="checkbox" data-field="redisTls" ${connection.options?.tls ? "checked" : ""}> \u542F\u7528 TLS</label></div>
+          ${connField(t("\u96C6\u7FA4/\u54E8\u5175\u8282\u70B9\uFF08\u6BCF\u884C host:port\uFF09"), "redisNodes", (connection.options?.redisNodes || []).join("\n"), { type: "textarea", rows: 4, placeholder: "127.0.0.1:7000\n127.0.0.1:7001", spellcheck: false })}
+          ${connField(t("\u54E8\u5175\u4E3B\u8282\u70B9\u540D\u79F0"), "redisSentinelName", connection.options?.redisSentinelName || "", { placeholder: "mymaster", spellcheck: false })}
+          <div class="conn-check"><label><input type="checkbox" data-field="redisTls" ${connection.options?.tls ? "checked" : ""}> ${t("\u542F\u7528 TLS")}</label></div>
         </div>
         <div class="conn-grid conn-mongodb" hidden>
-          ${connField("\u8FDE\u63A5\u5B57\u7B26\u4E32\uFF08\u53EF\u9009\uFF09", "connectionString", connection.options?.connectionString || "", { placeholder: "mongodb+srv://cluster.example.com/db", spellcheck: false })}
-          ${connField("\u8BA4\u8BC1\u6E90\uFF08\u53EF\u9009\uFF09", "authSource", connection.options?.authSource || "", { placeholder: "admin", spellcheck: false })}
+          ${connField(t("\u8FDE\u63A5\u5B57\u7B26\u4E32\uFF08\u53EF\u9009\uFF09"), "connectionString", connection.options?.connectionString || "", { placeholder: "mongodb+srv://cluster.example.com/db", spellcheck: false })}
+          ${connField(t("\u8BA4\u8BC1\u6E90\uFF08\u53EF\u9009\uFF09"), "authSource", connection.options?.authSource || "", { placeholder: "admin", spellcheck: false })}
         </div>
         <div class="conn-grid conn-elasticsearch" hidden>
-          ${connField("Cloud ID\uFF08\u53EF\u9009\uFF09", "cloudId", connection.options?.cloudId || "", { placeholder: "deployment:base64...", spellcheck: false })}
-          ${connField("API Key\uFF08\u53EF\u9009\uFF09", "apiKey", "", { type: "password", placeholder: connection.options?.apiKey ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
-          <div class="conn-check"><label><input type="checkbox" data-field="esSkipTlsVerify" ${connection.options?.tlsVerify === false ? "checked" : ""}> \u8DF3\u8FC7\u8BC1\u4E66\u6821\u9A8C</label></div>
+          ${connField(t("Cloud ID\uFF08\u53EF\u9009\uFF09"), "cloudId", connection.options?.cloudId || "", { placeholder: "deployment:base64...", spellcheck: false })}
+          ${connField(t("API Key\uFF08\u53EF\u9009\uFF09"), "apiKey", "", { type: "password", placeholder: connection.options?.apiKey ? t("\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539") : t("\u672A\u8BBE\u7F6E"), autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="esSkipTlsVerify" ${connection.options?.tlsVerify === false ? "checked" : ""}> ${t("\u8DF3\u8FC7\u8BC1\u4E66\u6821\u9A8C")}</label></div>
         </div>
         <div class="conn-grid conn-clickhouse" hidden>
-          <div class="conn-check"><label><input type="checkbox" data-field="chTls" ${connection.options?.tls ? "checked" : ""}> \u4F7F\u7528 HTTPS</label></div>
+          <div class="conn-check"><label><input type="checkbox" data-field="chTls" ${connection.options?.tls ? "checked" : ""}> ${t("\u4F7F\u7528 HTTPS")}</label></div>
         </div>
         <div class="conn-grid conn-mssql" hidden>
-          ${connSelect("\u8BA4\u8BC1\u65B9\u5F0F", "mssqlAuth", [
-      ["sql", "SQL Server \u8EAB\u4EFD\u9A8C\u8BC1"],
+          ${connSelect(t("\u8BA4\u8BC1\u65B9\u5F0F"), "mssqlAuth", [
+      ["sql", t("SQL Server \u8EAB\u4EFD\u9A8C\u8BC1")],
       ["ntlm", "Windows\uFF08NTLM\uFF09"],
-      ["azure-active-directory-service-principal-secret", "Azure AD\uFF08\u670D\u52A1\u4E3B\u4F53\uFF09"]
+      ["azure-active-directory-service-principal-secret", t("Azure AD\uFF08\u670D\u52A1\u4E3B\u4F53\uFF09")]
     ], connection.options?.authentication || "sql")}
-          ${connField("\u57DF\uFF08NTLM\uFF09", "mssqlDomain", connection.options?.domain || "", { placeholder: "MYDOMAIN", spellcheck: false })}
-          ${connField("\u5BA2\u6237\u7AEF ID\uFF08Azure AD\uFF09", "mssqlClientId", connection.options?.clientId || "", { spellcheck: false })}
-          ${connField("\u79DF\u6237 ID\uFF08Azure AD\uFF09", "mssqlTenantId", connection.options?.tenantId || "", { spellcheck: false })}
-          ${connField("\u5BA2\u6237\u7AEF\u5BC6\u94A5\uFF08Azure AD\uFF09", "mssqlClientSecret", "", { type: "password", placeholder: connection.options?.clientSecret ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
-          <div class="conn-check"><label><input type="checkbox" data-field="mssqlEncrypt" ${connection.options?.encrypt !== false ? "checked" : ""}> \u52A0\u5BC6\u8FDE\u63A5</label></div>
-          <div class="conn-check"><label><input type="checkbox" data-field="mssqlTrustCert" ${connection.options?.trustServerCertificate ? "checked" : ""}> \u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66</label></div>
+          ${connField(t("\u57DF\uFF08NTLM\uFF09"), "mssqlDomain", connection.options?.domain || "", { placeholder: "MYDOMAIN", spellcheck: false })}
+          ${connField(t("\u5BA2\u6237\u7AEF ID\uFF08Azure AD\uFF09"), "mssqlClientId", connection.options?.clientId || "", { spellcheck: false })}
+          ${connField(t("\u79DF\u6237 ID\uFF08Azure AD\uFF09"), "mssqlTenantId", connection.options?.tenantId || "", { spellcheck: false })}
+          ${connField(t("\u5BA2\u6237\u7AEF\u5BC6\u94A5\uFF08Azure AD\uFF09"), "mssqlClientSecret", "", { type: "password", placeholder: connection.options?.clientSecret ? t("\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539") : t("\u672A\u8BBE\u7F6E"), autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlEncrypt" ${connection.options?.encrypt !== false ? "checked" : ""}> ${t("\u52A0\u5BC6\u8FDE\u63A5")}</label></div>
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlTrustCert" ${connection.options?.trustServerCertificate ? "checked" : ""}> ${t("\u4FE1\u4EFB\u670D\u52A1\u5668\u8BC1\u4E66")}</label></div>
         </div>
       </div>
       <label class="conn-check conn-clear-pass">
-        <input type="checkbox" data-field="clearPassword"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u5BC6\u7801
+        <input type="checkbox" data-field="clearPassword"> ${t("\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u5BC6\u7801")}
       </label>
-      <div class="conn-section-title">SSH \u96A7\u9053</div>
-      ${connSwitch("\u542F\u7528 SSH \u96A7\u9053", "sshEnabled", ssh.enabled)}
+      <div class="conn-section-title">${t("SSH \u96A7\u9053")}</div>
+      ${connSwitch(t("\u542F\u7528 SSH \u96A7\u9053"), "sshEnabled", ssh.enabled)}
       <div class="conn-grid conn-ssh" ${ssh.enabled ? "" : "hidden"}>
-        ${connField("SSH \u4E3B\u673A", "sshHost", ssh.host, { placeholder: "\u8DF3\u677F\u673A\u5730\u5740", spellcheck: false })}
-        ${connField("SSH \u7AEF\u53E3", "sshPort", ssh.port || 22, { type: "number" })}
-        ${connField("SSH \u7528\u6237\u540D", "sshUsername", ssh.username, { autocomplete: "off", spellcheck: false })}
-        ${connSelect("\u8BA4\u8BC1\u65B9\u5F0F", "sshAuthMethod", [
-      ["password", "\u5BC6\u7801"],
-      ["privateKey", "\u79C1\u94A5"],
+        ${connField(t("SSH \u4E3B\u673A"), "sshHost", ssh.host, { placeholder: t("\u8DF3\u677F\u673A\u5730\u5740"), spellcheck: false })}
+        ${connField(t("SSH \u7AEF\u53E3"), "sshPort", ssh.port || 22, { type: "number" })}
+        ${connField(t("SSH \u7528\u6237\u540D"), "sshUsername", ssh.username, { autocomplete: "off", spellcheck: false })}
+        ${connSelect(t("\u8BA4\u8BC1\u65B9\u5F0F"), "sshAuthMethod", [
+      ["password", t("\u5BC6\u7801")],
+      ["privateKey", t("\u79C1\u94A5")],
       ["agent", "SSH Agent"]
     ], ssh.authMethod || "password")}
-        ${connField("SSH \u5BC6\u7801", "sshPassword", "", { type: "password", placeholder: ssh.hasPassword ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
-        ${connField("\u79C1\u94A5\u8DEF\u5F84", "sshPrivateKeyPath", ssh.privateKeyPath, { placeholder: "~/.ssh/id_rsa", spellcheck: false })}
-        ${connField("\u79C1\u94A5\u53E3\u4EE4", "sshPassphrase", "", { type: "password", placeholder: ssh.hasPassphrase ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539" : "\u672A\u8BBE\u7F6E", autocomplete: "new-password" })}
+        ${connField(t("SSH \u5BC6\u7801"), "sshPassword", "", { type: "password", placeholder: ssh.hasPassword ? t("\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539") : t("\u672A\u8BBE\u7F6E"), autocomplete: "new-password" })}
+        ${connField(t("\u79C1\u94A5\u8DEF\u5F84"), "sshPrivateKeyPath", ssh.privateKeyPath, { placeholder: "~/.ssh/id_rsa", spellcheck: false })}
+        ${connField(t("\u79C1\u94A5\u53E3\u4EE4"), "sshPassphrase", "", { type: "password", placeholder: ssh.hasPassphrase ? t("\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4E0D\u4FEE\u6539") : t("\u672A\u8BBE\u7F6E"), autocomplete: "new-password" })}
       </div>
       <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
-        <input type="checkbox" data-field="clearSshPassword"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684 SSH \u5BC6\u7801
+        <input type="checkbox" data-field="clearSshPassword"> ${t("\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684 SSH \u5BC6\u7801")}
       </label>
       <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
-        <input type="checkbox" data-field="clearSshPassphrase"> \u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u79C1\u94A5\u53E3\u4EE4
+        <input type="checkbox" data-field="clearSshPassphrase"> ${t("\u6E05\u9664\u5DF2\u4FDD\u5B58\u7684\u79C1\u94A5\u53E3\u4EE4")}
       </label>
-      <p class="modal-note conn-hint">\u8FDE\u63A5\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528 <b>~/.config/sqlens/connections.json</b>\uFF0C\u5BC6\u7801\u4E0D\u4F1A\u56DE\u586B\u5230\u9875\u9762\u3002</p>
+      <p class="modal-note conn-hint">${t("\u8FDE\u63A5\u914D\u7F6E\u4E0E VS Code \u6269\u5C55\u5171\u7528")} <b>~/.config/sqlens/connections.json</b>${t("\uFF0C\u5BC6\u7801\u4E0D\u4F1A\u56DE\u586B\u5230\u9875\u9762\u3002")}</p>
     </div>
     <div class="modal-foot">
       <span class="conn-test-result" id="connTestResult"></span>
-      <button class="btn ghost" type="button" id="connTest">\u6D4B\u8BD5\u8FDE\u63A5</button>
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn primary" type="button" id="connSave">\u4FDD\u5B58</button>
+      <button class="btn ghost" type="button" id="connTest">${t("\u6D4B\u8BD5\u8FDE\u63A5")}</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn primary" type="button" id="connSave">${t("\u4FDD\u5B58")}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     console.log("[sqlens] \u6253\u5F00\u8FDE\u63A5\u8868\u5355", options2.mode, options2.id || "new");
@@ -34593,7 +35602,7 @@ ${text2}</tr>
       const button = event.currentTarget;
       const output = dom.modal.querySelector("#connTestResult");
       button.disabled = true;
-      output.textContent = "\u6D4B\u8BD5\u4E2D\u2026";
+      output.textContent = t("\u6D4B\u8BD5\u4E2D\u2026");
       output.dataset.state = "";
       try {
         const body = readConnectionForm(connection);
@@ -34601,7 +35610,7 @@ ${text2}</tr>
           method: "POST",
           body: options2.mode === "edit" ? { ...body, id: options2.id } : body
         });
-        output.textContent = result.success ? result.message || "\u8FDE\u63A5\u6210\u529F" : result.message || "\u8FDE\u63A5\u5931\u8D25";
+        output.textContent = result.success ? result.message || t("\u8FDE\u63A5\u6210\u529F") : result.message || t("\u8FDE\u63A5\u5931\u8D25");
         output.dataset.state = result.success ? "ok" : "err";
       } catch (error) {
         output.textContent = error.message || String(error);
@@ -34614,7 +35623,7 @@ ${text2}</tr>
       const button = event.currentTarget;
       const body = readConnectionForm(connection);
       if (!body.name) {
-        toast("\u8FDE\u63A5\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A", "err");
+        toast(t("\u8FDE\u63A5\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A"), "err");
         dom.modal.querySelector('[data-field="name"]').focus();
         return;
       }
@@ -34630,9 +35639,9 @@ ${text2}</tr>
         closeModal();
         await loadConnections();
         if (wasActive && wasConnected) {
-          await connectConnection(options2.id, { silent: true }).catch((error) => toast(`\u8FDE\u63A5\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u91CD\u65B0\u8FDE\u63A5\u5931\u8D25\uFF1A${error.message || error}`, "err"));
+          await connectConnection(options2.id, { silent: true }).catch((error) => toast(`${t("\u8FDE\u63A5\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u91CD\u65B0\u8FDE\u63A5\u5931\u8D25\uFF1A")}${error.message || error}`, "err"));
         }
-        toast(options2.mode === "edit" ? "\u8FDE\u63A5\u5DF2\u66F4\u65B0" : "\u8FDE\u63A5\u5DF2\u65B0\u589E", "ok");
+        toast(options2.mode === "edit" ? t("\u8FDE\u63A5\u5DF2\u66F4\u65B0") : t("\u8FDE\u63A5\u5DF2\u65B0\u589E"), "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
       } finally {
@@ -34647,9 +35656,9 @@ ${text2}</tr>
       return;
     }
     openConfirm({
-      title: "\u5220\u9664\u8FDE\u63A5",
-      message: `\u786E\u5B9A\u5220\u9664\u300C${conn.name}\u300D\uFF1F\u8BE5\u64CD\u4F5C\u53EA\u5220\u9664\u8FDE\u63A5\u914D\u7F6E\uFF0C\u4E0D\u4F1A\u4FEE\u6539\u6570\u636E\u5E93\u3002`,
-      confirmText: "\u5220\u9664",
+      title: t("\u5220\u9664\u8FDE\u63A5"),
+      message: `${t("\u786E\u5B9A\u5220\u9664\u300C")}${conn.name}${t("\u300D\uFF1F\u8BE5\u64CD\u4F5C\u53EA\u5220\u9664\u8FDE\u63A5\u914D\u7F6E\uFF0C\u4E0D\u4F1A\u4FEE\u6539\u6570\u636E\u5E93\u3002")}`,
+      confirmText: t("\u5220\u9664"),
       onConfirm: async () => {
         const wasActive = state.activeId === id;
         await api(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -34675,19 +35684,19 @@ ${text2}</tr>
         closeModal();
         await loadConnections();
         renderConsole();
-        toast("\u8FDE\u63A5\u5DF2\u5220\u9664", "ok");
+        toast(t("\u8FDE\u63A5\u5DF2\u5220\u9664"), "ok");
       }
     });
   }
   function createConnectionGroup() {
     openPrompt({
-      title: "\u65B0\u5EFA\u5206\u7EC4",
-      label: "\u5206\u7EC4\u540D\u79F0",
-      placeholder: "\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883",
-      confirmText: "\u521B\u5EFA",
+      title: t("\u65B0\u5EFA\u5206\u7EC4"),
+      label: t("\u5206\u7EC4\u540D\u79F0"),
+      placeholder: t("\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883"),
+      confirmText: t("\u521B\u5EFA"),
       onConfirm: async (name2) => {
         if (state.declaredGroups.has(name2)) {
-          toast("\u5206\u7EC4\u5DF2\u5B58\u5728", "err");
+          toast(t("\u5206\u7EC4\u5DF2\u5B58\u5728"), "err");
           return;
         }
         const groups = new Set(state.declaredGroups);
@@ -34698,7 +35707,7 @@ ${text2}</tr>
         state.groupCollapsed.delete(name2);
         closeModal();
         renderRail();
-        toast(`\u5DF2\u521B\u5EFA\u5206\u7EC4\u300C${name2}\u300D`, "ok");
+        toast(`${t("\u5DF2\u521B\u5EFA\u5206\u7EC4\u300C")}${name2}${t("\u300D")}`, "ok");
       }
     });
   }
@@ -34717,19 +35726,19 @@ ${text2}</tr>
         <div class="imp-head">
           <span class="imp-type">${esc(item.type)}</span>
           <span class="imp-name">${esc(name2)}</span>
-          ${item.hasPassword ? '<span class="imp-badge">\u542B\u5BC6\u7801</span>' : ""}
+          ${item.hasPassword ? `<span class="imp-badge">${t("\u542B\u5BC6\u7801")}</span>` : ""}
           ${warnings.length ? `<span class="imp-warn" title="${esc(warnings.join("\n"))}">\u26A0 ${warnings.length}</span>` : ""}
         </div>
         ${detail ? `<div class="imp-detail">${esc(detail)}</div>` : ""}
         ${selected ? `
           <div class="imp-edit">
             <label class="imp-field">
-              <span class="field-label">\u540D\u79F0</span>
+              <span class="field-label">${t("\u540D\u79F0")}</span>
               <input class="text-input" type="text" data-imp-name="${item.index}" value="${esc(name2)}" autocomplete="off" spellcheck="false">
             </label>
             <label class="imp-field">
-              <span class="field-label">\u5206\u7EC4</span>
-              <input class="text-input" type="text" data-imp-group="${item.index}" value="${esc(group)}" placeholder="\u672A\u5206\u7EC4" autocomplete="off" spellcheck="false">
+              <span class="field-label">${t("\u5206\u7EC4")}</span>
+              <input class="text-input" type="text" data-imp-group="${item.index}" value="${esc(group)}" placeholder="${t("\u672A\u5206\u7EC4")}" autocomplete="off" spellcheck="false">
             </label>
           </div>` : ""}
         ${selected && warnings.length ? `<div class="imp-issues">${esc(warnings.join(" \xB7 "))}</div>` : ""}
@@ -34750,25 +35759,25 @@ ${text2}</tr>
         const warningCount = preview.items.reduce((sum, item) => sum + (item.issues?.length || 0), 0);
         const rows = preview.items.map((item) => importPreviewRow(item, selected.has(item.index), edits[item.index])).join("");
         dom.modal.innerHTML = `
-        <div class="modal-head">\u5BFC\u5165\u8FDE\u63A5
-          <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+        <div class="modal-head">${t("\u5BFC\u5165\u8FDE\u63A5")}
+          <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
         </div>
         <div class="modal-body">
           <div class="imp-meta">
-            <span>\u6765\u6E90\uFF1A${esc(preview.formatLabel || preview.format)} \xB7 \u5171 ${preview.items.length} \u6761</span>
-            ${warningCount ? `<span class="imp-warn">\u26A0 ${warningCount} \u6761\u8B66\u544A</span>` : ""}
+            <span>${t("\u6765\u6E90\uFF1A")}${esc(preview.formatLabel || preview.format)} ${t("\xB7 \u5171")} ${preview.items.length} ${t("\u6761")}</span>
+            ${warningCount ? `<span class="imp-warn">\u26A0 ${warningCount} ${t("\u6761\u8B66\u544A")}</span>` : ""}
           </div>
-          <div class="imp-list">${rows || '<div class="sec-empty">\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5</div>'}</div>
+          <div class="imp-list">${rows || `<div class="sec-empty">${t("\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u8FDE\u63A5")}</div>`}</div>
           ${preview.droppedIssues?.length ? `
             <div class="imp-dropped">
-              <div class="imp-dropped-title">\u5DF2\u5FFD\u7565 ${preview.droppedIssues.length} \u6761\u8BB0\u5F55</div>
+              <div class="imp-dropped-title">${t("\u5DF2\u5FFD\u7565")} ${preview.droppedIssues.length} ${t("\u6761\u8BB0\u5F55")}</div>
               ${preview.droppedIssues.map((issue) => `<div>${esc(issue)}</div>`).join("")}
             </div>` : ""}
         </div>
         <div class="modal-foot">
-          <span class="imp-summary">\u5DF2\u9009 ${selected.size} / ${preview.items.length}</span>
-          <button class="btn ghost" type="button" id="impBack">\u4E0A\u4E00\u6B65</button>
-          <button class="btn primary" type="button" id="impCommit" ${selected.size ? "" : "disabled"}>\u5BFC\u5165 ${selected.size} \u6761</button>
+          <span class="imp-summary">${t("\u5DF2\u9009")} ${selected.size} / ${preview.items.length}</span>
+          <button class="btn ghost" type="button" id="impBack">${t("\u4E0A\u4E00\u6B65")}</button>
+          <button class="btn primary" type="button" id="impCommit" ${selected.size ? "" : "disabled"}>${t("\u5BFC\u5165")} ${selected.size} ${t("\u6761")}</button>
         </div>`;
         dom.modal.querySelector("#impBack").addEventListener("click", () => {
           step = "source";
@@ -34803,29 +35812,29 @@ ${text2}</tr>
         return;
       }
       dom.modal.innerHTML = `
-      <div class="modal-head">\u5BFC\u5165\u8FDE\u63A5
-        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      <div class="modal-head">${t("\u5BFC\u5165\u8FDE\u63A5")}
+        <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">\u652F\u6301 sqlens JSON\u3001\u8FDE\u63A5 URI\u3001CSV / TSV\u3001.env\u3001Spring \u914D\u7F6E\u4EE5\u53CA DBeaver\u3001DataGrip\u3001Navicat\u3001TablePlus \u5BFC\u51FA\u6587\u4EF6\u3002</p>
+        <p class="modal-note">${t("\u652F\u6301 sqlens JSON\u3001\u8FDE\u63A5 URI\u3001CSV / TSV\u3001.env\u3001Spring \u914D\u7F6E\u4EE5\u53CA DBeaver\u3001DataGrip\u3001Navicat\u3001TablePlus \u5BFC\u51FA\u6587\u4EF6\u3002")}</p>
         <label class="imp-file">
           <input type="file" id="impFile" accept=".json,.csv,.tsv,.txt,.env,.ncx,.yml,.yaml,.properties">
-          <span class="btn sm">${icon("upload")}\u9009\u62E9\u6587\u4EF6</span>
-          <span class="imp-file-name">${text2 ? "\u5DF2\u8BFB\u53D6\u5185\u5BB9\uFF0C\u53EF\u5728\u4E0B\u65B9\u6838\u5BF9" : "\u672A\u9009\u62E9\u6587\u4EF6"}</span>
+          <span class="btn sm">${icon("upload")}${t("\u9009\u62E9\u6587\u4EF6")}</span>
+          <span class="imp-file-name">${text2 ? t("\u5DF2\u8BFB\u53D6\u5185\u5BB9\uFF0C\u53EF\u5728\u4E0B\u65B9\u6838\u5BF9") : t("\u672A\u9009\u62E9\u6587\u4EF6")}</span>
         </label>
         <label class="prompt-field">
-          <span class="field-label">\u6216\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9</span>
-          <textarea class="text-input imp-textarea" id="impText" rows="8" spellcheck="false" placeholder="\u793A\u4F8B\uFF1Amysql://user@host:3306/db&#10;\u6216 DATABASE_URL=postgres://host/db">${esc(text2)}</textarea>
+          <span class="field-label">${t("\u6216\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9")}</span>
+          <textarea class="text-input imp-textarea" id="impText" rows="8" spellcheck="false" placeholder="${t("\u793A\u4F8B\uFF1Amysql://user@host:3306/db&#10;\u6216 DATABASE_URL=postgres://host/db")}">${esc(text2)}</textarea>
         </label>
         <label class="prompt-field">
-          <span class="field-label">\u9ED8\u8BA4\u5206\u7EC4\uFF08\u53EF\u9009\uFF09</span>
-          <input class="text-input" type="text" id="impGroup" value="${esc(defaultGroup)}" placeholder="\u7559\u7A7A\u5219\u6CBF\u7528\u6587\u4EF6\u4E2D\u7684\u5206\u7EC4" autocomplete="off" spellcheck="false">
+          <span class="field-label">${t("\u9ED8\u8BA4\u5206\u7EC4\uFF08\u53EF\u9009\uFF09")}</span>
+          <input class="text-input" type="text" id="impGroup" value="${esc(defaultGroup)}" placeholder="${t("\u7559\u7A7A\u5219\u6CBF\u7528\u6587\u4EF6\u4E2D\u7684\u5206\u7EC4")}" autocomplete="off" spellcheck="false">
         </label>
         ${preview?.error ? `<div class="imp-error">${esc(preview.error)}</div>` : ""}
       </div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-        <button class="btn primary" type="button" id="impPreview" ${text2.trim() ? "" : "disabled"}>\u9884\u89C8</button>
+        <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+        <button class="btn primary" type="button" id="impPreview" ${text2.trim() ? "" : "disabled"}>${t("\u9884\u89C8")}</button>
       </div>`;
       const fileInput = dom.modal.querySelector("#impFile");
       const textarea = dom.modal.querySelector("#impText");
@@ -34840,7 +35849,7 @@ ${text2}</tr>
           text2 = await file.text();
           defaultGroup = defaultGroup || groupFromFilename(file.name);
           render();
-          toast(`\u5DF2\u8BFB\u53D6 ${file.name}`, "ok");
+          toast(`${t("\u5DF2\u8BFB\u53D6")} ${file.name}`, "ok");
         } catch (error) {
           toast(error.message || String(error), "err");
         }
@@ -34865,7 +35874,7 @@ ${text2}</tr>
         return;
       }
       if (!text2.trim()) {
-        toast("\u8BF7\u5148\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9\u6216\u9009\u62E9\u6587\u4EF6", "err");
+        toast(t("\u8BF7\u5148\u7C98\u8D34\u8FDE\u63A5\u5185\u5BB9\u6216\u9009\u62E9\u6587\u4EF6"), "err");
         return;
       }
       busy = true;
@@ -34906,7 +35915,7 @@ ${text2}</tr>
         };
       });
       if (!picks.length) {
-        toast("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u6761\u8FDE\u63A5", "err");
+        toast(t("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u6761\u8FDE\u63A5"), "err");
         return;
       }
       busy = true;
@@ -34918,7 +35927,7 @@ ${text2}</tr>
         const result = await api("/connections/import", { method: "POST", body: { text: text2, picks } });
         closeModal();
         await loadConnections();
-        toast(`\u5DF2\u5BFC\u5165 ${result?.count ?? picks.length} \u6761\u8FDE\u63A5`, "ok");
+        toast(`${t("\u5DF2\u5BFC\u5165")} ${result?.count ?? picks.length} ${t("\u6761\u8FDE\u63A5")}`, "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
         if (button) {
@@ -34933,7 +35942,7 @@ ${text2}</tr>
   }
   function openExportConnections() {
     if (!state.connections.length) {
-      toast("\u8FD8\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u8FDE\u63A5", "err");
+      toast(t("\u8FD8\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u8FDE\u63A5"), "err");
       return;
     }
     let selected = new Set(state.connections.map((item) => item.id));
@@ -34950,29 +35959,29 @@ ${text2}</tr>
       </label>`).join("");
       dom.modal.classList.add("import-modal");
       dom.modal.innerHTML = `
-      <div class="modal-head">\u5BFC\u51FA\u8FDE\u63A5
-        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      <div class="modal-head">${t("\u5BFC\u51FA\u8FDE\u63A5")}
+        <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">\u5BFC\u51FA\u4E3A sqlens JSON\uFF0C\u53EF\u5728\u5176\u4ED6\u673A\u5668\u6216 VS Code \u6269\u5C55\u4E2D\u5BFC\u5165\u3002</p>
+        <p class="modal-note">${t("\u5BFC\u51FA\u4E3A sqlens JSON\uFF0C\u53EF\u5728\u5176\u4ED6\u673A\u5668\u6216 VS Code \u6269\u5C55\u4E2D\u5BFC\u5165\u3002")}</p>
         <div class="exp-list">${rows}</div>
         <label class="conn-check exp-secret">
           <input type="checkbox" id="expPasswords" ${includePasswords ? "checked" : ""}>
-          \u5305\u542B\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF08\u660E\u6587\u4FDD\u5B58\uFF0C\u8BF7\u8C28\u614E\u4F7F\u7528\uFF09
+          ${t("\u5305\u542B\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF08\u660E\u6587\u4FDD\u5B58\uFF0C\u8BF7\u8C28\u614E\u4F7F\u7528\uFF09")}
         </label>
         ${confirmingSecrets ? `
           <div class="imp-error exp-confirm">
-            <div>\u5BFC\u51FA\u6587\u4EF6\u4F1A\u5305\u542B\u6570\u636E\u5E93\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF0C\u4EFB\u4F55\u62FF\u5230\u6587\u4EF6\u7684\u4EBA\u90FD\u80FD\u8BFB\u53D6\u3002</div>
+            <div>${t("\u5BFC\u51FA\u6587\u4EF6\u4F1A\u5305\u542B\u6570\u636E\u5E93\u5BC6\u7801\u4E0E SSH \u51ED\u636E\uFF0C\u4EFB\u4F55\u62FF\u5230\u6587\u4EF6\u7684\u4EBA\u90FD\u80FD\u8BFB\u53D6\u3002")}</div>
             <div class="exp-confirm-actions">
-              <button class="btn sm ghost" type="button" id="expSecretCancel">\u53D6\u6D88</button>
-              <button class="btn sm danger" type="button" id="expSecretOk">\u786E\u8BA4\u5305\u542B\u660E\u6587\u5BC6\u7801</button>
+              <button class="btn sm ghost" type="button" id="expSecretCancel">${t("\u53D6\u6D88")}</button>
+              <button class="btn sm danger" type="button" id="expSecretOk">${t("\u786E\u8BA4\u5305\u542B\u660E\u6587\u5BC6\u7801")}</button>
             </div>
           </div>` : ""}
       </div>
       <div class="modal-foot">
-        <span class="imp-summary">\u5DF2\u9009 ${selected.size} / ${state.connections.length}</span>
-        <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-        <button class="btn primary" type="button" id="expSubmit" ${selected.size && !confirmingSecrets ? "" : "disabled"}>\u5BFC\u51FA</button>
+        <span class="imp-summary">${t("\u5DF2\u9009")} ${selected.size} / ${state.connections.length}</span>
+        <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+        <button class="btn primary" type="button" id="expSubmit" ${selected.size && !confirmingSecrets ? "" : "disabled"}>${t("\u5BFC\u51FA")}</button>
       </div>`;
       dom.modal.querySelector("#expPasswords").addEventListener("change", (event) => {
         const input = event.target;
@@ -34994,7 +36003,7 @@ ${text2}</tr>
         includePasswords = true;
         confirmingSecrets = false;
         render();
-        toast("\u5DF2\u542F\u7528\u660E\u6587\u51ED\u636E\u5BFC\u51FA", "err");
+        toast(t("\u5DF2\u542F\u7528\u660E\u6587\u51ED\u636E\u5BFC\u51FA"), "err");
       });
       for (const input of dom.modal.querySelectorAll("[data-exp-id]")) {
         input.addEventListener("change", (event) => {
@@ -35023,7 +36032,7 @@ ${text2}</tr>
         const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
         const file = await saveExportFile(result.filename, result.content);
         closeModal();
-        toast(`\u5DF2\u5BFC\u51FA ${result.count} \u6761\u8FDE\u63A5\u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}`, "ok");
+        toast(`${t("\u5DF2\u5BFC\u51FA")} ${result.count} ${t("\u6761\u8FDE\u63A5\u5230")} ${file.directory || t("\u4E0B\u8F7D\u76EE\u5F55")}`, "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
         button.disabled = false;
@@ -35041,9 +36050,9 @@ ${text2}</tr>
     }
     try {
       const data = await api(`/connections/${encodeURIComponent(id)}/uri`);
-      await writeClipboard2(data.uri || "", `\u300C${conn.name}\u300D\u7684 URI`);
+      await writeClipboard2(data.uri || "", `${t("\u300C")}${conn.name}${t("\u300D\u7684 URI")}`);
     } catch (error) {
-      toast(error.message || "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", "err");
+      toast(error.message || t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650"), "err");
     }
   }
   async function connectConnection(id, options2 = {}) {
@@ -35052,19 +36061,19 @@ ${text2}</tr>
       return;
     }
     if (!options2.silent) {
-      toast(`\u6B63\u5728\u8FDE\u63A5 ${conn.name}\u2026`);
+      toast(`${t("\u6B63\u5728\u8FDE\u63A5")} ${conn.name}\u2026`);
     }
-    setStatus("run", "\u8FDE\u63A5\u4E2D");
+    setStatus("run", t("\u8FDE\u63A5\u4E2D"));
     try {
       await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST", retry: true });
       state.activeId = id;
       await loadConnections();
       await loadDatabaseContext();
       if (!options2.silent) {
-        toast(`\u5DF2\u8FDE\u63A5 ${conn.name}`, "ok");
+        toast(`${t("\u5DF2\u8FDE\u63A5")} ${conn.name}`, "ok");
       }
     } catch (error) {
-      setStatus("err", "\u8FDE\u63A5\u5931\u8D25");
+      setStatus("err", t("\u8FDE\u63A5\u5931\u8D25"));
       throw error;
     }
   }
@@ -35445,31 +36454,31 @@ ${text2}</tr>
     const relational = supportsRelationalTableAdmin(conn);
     const dataCapable = supportsTableData(conn);
     const isView = menu.type !== "table";
-    const entries2 = [{ action: "open", label: "\u6253\u5F00\u8868" }];
+    const entries2 = [{ action: "open", label: t("\u6253\u5F00\u8868") }];
     if (dataCapable) {
       entries2.push({ divider: true });
       if (!isView && relational) {
         entries2.push(
-          { action: "structure", label: "\u67E5\u770B\u7ED3\u6784" },
-          { action: "ddl", label: "\u67E5\u770B DDL" }
+          { action: "structure", label: t("\u67E5\u770B\u7ED3\u6784") },
+          { action: "ddl", label: t("\u67E5\u770B DDL") }
         );
       }
-      entries2.push({ action: "copy-ddl", label: "\u590D\u5236\u5EFA\u8868\u8BED\u53E5" });
+      entries2.push({ action: "copy-ddl", label: t("\u590D\u5236\u5EFA\u8868\u8BED\u53E5") });
       if (!isView && relational) {
-        entries2.push({ action: "test-data", label: "\u751F\u6210\u6D4B\u8BD5\u6570\u636E" });
+        entries2.push({ action: "test-data", label: t("\u751F\u6210\u6D4B\u8BD5\u6570\u636E") });
       }
-      entries2.push({ action: "export", label: "\u5BFC\u51FA\u6570\u636E" });
+      entries2.push({ action: "export", label: t("\u5BFC\u51FA\u6570\u636E") });
       if (!isView) {
-        entries2.push({ action: "import", label: "\u5BFC\u5165\u6570\u636E" });
+        entries2.push({ action: "import", label: t("\u5BFC\u5165\u6570\u636E") });
       }
       if (!isView && relational) {
         entries2.push(
           { divider: true },
-          { action: "rename", label: "\u91CD\u547D\u540D" },
-          { action: "copy", label: "\u590D\u5236\u8868" },
+          { action: "rename", label: t("\u91CD\u547D\u540D") },
+          { action: "copy", label: t("\u590D\u5236\u8868") },
           { divider: true },
-          { action: "truncate", label: "\u6E05\u7A7A\u8868", danger: true },
-          { action: "drop", label: "\u5220\u9664\u8868", danger: true }
+          { action: "truncate", label: t("\u6E05\u7A7A\u8868"), danger: true },
+          { action: "drop", label: t("\u5220\u9664\u8868"), danger: true }
         );
       }
     }
@@ -35520,7 +36529,7 @@ ${text2}</tr>
     closeTableMenu();
     try {
       if (action === "copy-table-name") {
-        await writeClipboard2(qualifiedTable(table, schema), "\u8868\u540D");
+        await writeClipboard2(qualifiedTable(table, schema), t("\u8868\u540D"));
         return;
       }
       if (action === "insert-table-name") {
@@ -35576,15 +36585,15 @@ ${text2}</tr>
       toast(error.message || String(error), "err");
     }
   }
-  async function writeClipboard2(text2, label = "\u5185\u5BB9") {
+  async function writeClipboard2(text2, label = t("\u5185\u5BB9")) {
     const value = String(text2 ?? "");
     if (!value) {
-      toast(`\u6CA1\u6709\u53EF\u590D\u5236\u7684${label}`, "err");
+      toast(`${t("\u6CA1\u6709\u53EF\u590D\u5236\u7684")}${label}`, "err");
       return false;
     }
     try {
       await navigator.clipboard.writeText(value);
-      toast(`\u5DF2\u590D\u5236${label}`, "ok");
+      toast(`${t("\u5DF2\u590D\u5236")}${label}`, "ok");
       return true;
     } catch (error) {
       console.info("[sqlens] async clipboard unavailable, fallback to execCommand", error?.message || error);
@@ -35604,13 +36613,13 @@ ${text2}</tr>
       const ok = document.execCommand("copy");
       textarea.remove();
       if (ok) {
-        toast(`\u5DF2\u590D\u5236${label}`, "ok");
+        toast(`${t("\u5DF2\u590D\u5236")}${label}`, "ok");
         return true;
       }
     } catch (error) {
       console.info("[sqlens] execCommand clipboard failed", error?.message || error);
     }
-    toast("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650", "err");
+    toast(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650"), "err");
     return false;
   }
   function menuEntry(action, label, extra = {}) {
@@ -35627,10 +36636,10 @@ ${text2}</tr>
         kind: "editor-tab",
         context: { tabId },
         entries: [
-          menuEntry("close-other-editor-tabs", "\u5173\u95ED\u5176\u4ED6", {
+          menuEntry("close-other-editor-tabs", t("\u5173\u95ED\u5176\u4ED6"), {
             disabled: state.editorTabs.length <= 1
           }),
-          menuEntry("close-all-editor-tabs", "\u5173\u95ED\u5168\u90E8")
+          menuEntry("close-all-editor-tabs", t("\u5173\u95ED\u5168\u90E8"))
         ]
       };
     }
@@ -35644,13 +36653,13 @@ ${text2}</tr>
         kind: "connection",
         context: { id: item.id },
         entries: [
-          menuEntry("toggle-connect", item.connected ? "\u65AD\u5F00\u8FDE\u63A5" : "\u8FDE\u63A5"),
-          menuEntry("edit", "\u7F16\u8F91\u8FDE\u63A5"),
-          menuEntry("copy-uri", "\u590D\u5236\u8FDE\u63A5 URI"),
-          menuEntry("save-current", "\u6536\u85CF\u5F53\u524D SQL"),
+          menuEntry("toggle-connect", item.connected ? t("\u65AD\u5F00\u8FDE\u63A5") : t("\u8FDE\u63A5")),
+          menuEntry("edit", t("\u7F16\u8F91\u8FDE\u63A5")),
+          menuEntry("copy-uri", t("\u590D\u5236\u8FDE\u63A5 URI")),
+          menuEntry("save-current", t("\u6536\u85CF\u5F53\u524D SQL")),
           { divider: true },
-          menuEntry("refresh", "\u5237\u65B0\u8FDE\u63A5"),
-          menuEntry("delete", "\u5220\u9664\u8FDE\u63A5", { danger: true })
+          menuEntry("refresh", t("\u5237\u65B0\u8FDE\u63A5")),
+          menuEntry("delete", t("\u5220\u9664\u8FDE\u63A5"), { danger: true })
         ]
       };
     }
@@ -35660,11 +36669,11 @@ ${text2}</tr>
         kind: "group",
         context: { group: groupHead.dataset.group || "" },
         entries: [
-          menuEntry("toggle", "\u5C55\u5F00 / \u6536\u8D77"),
-          menuEntry("add-group", "\u65B0\u5EFA\u5206\u7EC4"),
-          menuEntry("rename-group", "\u91CD\u547D\u540D\u5206\u7EC4"),
+          menuEntry("toggle", t("\u5C55\u5F00 / \u6536\u8D77")),
+          menuEntry("add-group", t("\u65B0\u5EFA\u5206\u7EC4")),
+          menuEntry("rename-group", t("\u91CD\u547D\u540D\u5206\u7EC4")),
           { divider: true },
-          menuEntry("delete-group", "\u5220\u9664\u5206\u7EC4", { danger: true })
+          menuEntry("delete-group", t("\u5220\u9664\u5206\u7EC4"), { danger: true })
         ]
       };
     }
@@ -35677,11 +36686,11 @@ ${text2}</tr>
           name: savedRow.dataset.name || ""
         },
         entries: [
-          menuEntry("open", "\u6253\u5F00"),
-          menuEntry("copy-sql", "\u590D\u5236 SQL"),
+          menuEntry("open", t("\u6253\u5F00")),
+          menuEntry("copy-sql", t("\u590D\u5236 SQL")),
           { divider: true },
-          menuEntry("rename", "\u91CD\u547D\u540D"),
-          menuEntry("delete", "\u5220\u9664", { danger: true })
+          menuEntry("rename", t("\u91CD\u547D\u540D")),
+          menuEntry("delete", t("\u5220\u9664"), { danger: true })
         ]
       };
     }
@@ -35694,10 +36703,10 @@ ${text2}</tr>
         kind: "column",
         context: { schema, table, column },
         entries: [
-          menuEntry("copy-column", "\u590D\u5236\u5217\u540D"),
-          menuEntry("copy-qualified", "\u590D\u5236\u8868\u540D.\u5217\u540D"),
+          menuEntry("copy-column", t("\u590D\u5236\u5217\u540D")),
+          menuEntry("copy-qualified", t("\u590D\u5236\u8868\u540D.\u5217\u540D")),
           { divider: true },
-          menuEntry("insert-column", "\u63D2\u5165\u5217\u540D")
+          menuEntry("insert-column", t("\u63D2\u5165\u5217\u540D"))
         ]
       };
     }
@@ -35712,8 +36721,8 @@ ${text2}</tr>
             type: tableRow.dataset.type || ""
           },
           entries: [
-            menuEntry("open-redis-key", "\u6253\u5F00\u952E\u503C"),
-            menuEntry("copy-redis-key", "\u590D\u5236\u952E\u540D")
+            menuEntry("open-redis-key", t("\u6253\u5F00\u952E\u503C")),
+            menuEntry("copy-redis-key", t("\u590D\u5236\u952E\u540D"))
           ]
         };
       }
@@ -35727,8 +36736,8 @@ ${text2}</tr>
       });
       entries2.push(
         { divider: true },
-        menuEntry("copy-table-name", "\u590D\u5236\u8868\u540D"),
-        menuEntry("insert-table-name", "\u63D2\u5165\u8868\u540D")
+        menuEntry("copy-table-name", t("\u590D\u5236\u8868\u540D")),
+        menuEntry("insert-table-name", t("\u63D2\u5165\u8868\u540D"))
       );
       return {
         kind: "table-row",
@@ -35743,8 +36752,8 @@ ${text2}</tr>
           kind: "schema",
           context: { group: schemaRow.dataset.group || "" },
           entries: [
-            menuEntry("toggle-redis", "\u5C55\u5F00 / \u6536\u8D77"),
-            menuEntry("refresh-redis", "\u5237\u65B0\u952E\u5206\u7EC4")
+            menuEntry("toggle-redis", t("\u5C55\u5F00 / \u6536\u8D77")),
+            menuEntry("refresh-redis", t("\u5237\u65B0\u952E\u5206\u7EC4"))
           ]
         };
       }
@@ -35752,12 +36761,12 @@ ${text2}</tr>
         kind: "schema",
         context: { schema: schemaRow.dataset.schema || "" },
         entries: [
-          menuEntry("toggle", "\u5C55\u5F00 / \u6536\u8D77"),
-          menuEntry("refresh-schema", "\u5237\u65B0\u8868"),
+          menuEntry("toggle", t("\u5C55\u5F00 / \u6536\u8D77")),
+          menuEntry("refresh-schema", t("\u5237\u65B0\u8868")),
           { divider: true },
-          menuEntry("create-table", "\u65B0\u5EFA\u8868"),
-          menuEntry("create-database", "\u65B0\u5EFA\u6570\u636E\u5E93"),
-          menuEntry("er-diagram", "\u67E5\u770B ER \u56FE")
+          menuEntry("create-table", t("\u65B0\u5EFA\u8868")),
+          menuEntry("create-database", t("\u65B0\u5EFA\u6570\u636E\u5E93")),
+          menuEntry("er-diagram", t("\u67E5\u770B ER \u56FE"))
         ]
       };
     }
@@ -35769,9 +36778,9 @@ ${text2}</tr>
           kind: "section",
           context: { section },
           entries: [
-            menuEntry("add-connection", "\u65B0\u589E\u8FDE\u63A5"),
-            menuEntry("add-group", "\u65B0\u5EFA\u5206\u7EC4"),
-            menuEntry("refresh", "\u5237\u65B0\u8FDE\u63A5")
+            menuEntry("add-connection", t("\u65B0\u589E\u8FDE\u63A5")),
+            menuEntry("add-group", t("\u65B0\u5EFA\u5206\u7EC4")),
+            menuEntry("refresh", t("\u5237\u65B0\u8FDE\u63A5"))
           ]
         };
       }
@@ -35780,8 +36789,8 @@ ${text2}</tr>
           kind: "section",
           context: { section },
           entries: [
-            menuEntry("save-current", "\u6536\u85CF\u5F53\u524D SQL"),
-            menuEntry("refresh", "\u5237\u65B0\u6536\u85CF")
+            menuEntry("save-current", t("\u6536\u85CF\u5F53\u524D SQL")),
+            menuEntry("refresh", t("\u5237\u65B0\u6536\u85CF"))
           ]
         };
       }
@@ -35790,10 +36799,10 @@ ${text2}</tr>
           kind: "section",
           context: { section },
           entries: [
-            menuEntry("create-table", "\u65B0\u5EFA\u8868"),
-            menuEntry("create-database", "\u65B0\u5EFA\u6570\u636E\u5E93"),
-            menuEntry("refresh-schema", "\u5237\u65B0 Schema"),
-            menuEntry("er-diagram", "\u67E5\u770B ER \u56FE")
+            menuEntry("create-table", t("\u65B0\u5EFA\u8868")),
+            menuEntry("create-database", t("\u65B0\u5EFA\u6570\u636E\u5E93")),
+            menuEntry("refresh-schema", t("\u5237\u65B0 Schema")),
+            menuEntry("er-diagram", t("\u67E5\u770B ER \u56FE"))
           ]
         };
       }
@@ -35843,11 +36852,11 @@ ${text2}</tr>
     if (action === "refresh") {
       if (kind === "saved") {
         await loadSavedQueries();
-        toast("\u6536\u85CF\u5DF2\u5237\u65B0", "ok");
+        toast(t("\u6536\u85CF\u5DF2\u5237\u65B0"), "ok");
         return;
       }
       await loadConnections();
-      toast("\u8FDE\u63A5\u5DF2\u5237\u65B0", "ok");
+      toast(t("\u8FDE\u63A5\u5DF2\u5237\u65B0"), "ok");
       return;
     }
     if (action === "add-group") {
@@ -35884,7 +36893,7 @@ ${text2}</tr>
     }
     if (action === "refresh-redis") {
       await loadRedisGroups();
-      toast("Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0", "ok");
+      toast(t("Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0"), "ok");
       return;
     }
     if (action === "toggle-connect") {
@@ -35927,18 +36936,18 @@ ${text2}</tr>
     if (action === "copy-sql") {
       const query = findSavedQuery(context.connectionId, context.name);
       if (!query) {
-        toast("\u6536\u85CF SQL \u4E0D\u5B58\u5728\uFF0C\u53EF\u80FD\u5DF2\u88AB\u5176\u4ED6\u7F16\u8F91\u5668\u5220\u9664", "err");
+        toast(t("\u6536\u85CF SQL \u4E0D\u5B58\u5728\uFF0C\u53EF\u80FD\u5DF2\u88AB\u5176\u4ED6\u7F16\u8F91\u5668\u5220\u9664"), "err");
         return;
       }
       await writeClipboard2(query.sql, " SQL");
       return;
     }
     if (action === "copy-column") {
-      await writeClipboard2(context.column, "\u5217\u540D");
+      await writeClipboard2(context.column, t("\u5217\u540D"));
       return;
     }
     if (action === "copy-qualified") {
-      await writeClipboard2(`${qualifiedTable(context.table, context.schema)}.${quoteIdent(context.column, conn?.type)}`, "\u8868\u540D.\u5217\u540D");
+      await writeClipboard2(`${qualifiedTable(context.table, context.schema)}.${quoteIdent(context.column, conn?.type)}`, t("\u8868\u540D.\u5217\u540D"));
       return;
     }
     if (action === "insert-column") {
@@ -35948,7 +36957,7 @@ ${text2}</tr>
     }
     if (action === "refresh-schema") {
       await loadDatabaseContext();
-      toast("Schema \u5DF2\u5237\u65B0", "ok");
+      toast(t("Schema \u5DF2\u5237\u65B0"), "ok");
       return;
     }
     if (action === "open-redis-key") {
@@ -35956,7 +36965,7 @@ ${text2}</tr>
       return;
     }
     if (action === "copy-redis-key") {
-      await writeClipboard2(context.key, "\u952E\u540D");
+      await writeClipboard2(context.key, t("\u952E\u540D"));
       return;
     }
     if (action === "create-table") {
@@ -35978,18 +36987,18 @@ ${text2}</tr>
   }
   function renameConnectionGroup(group) {
     openPrompt({
-      title: "\u91CD\u547D\u540D\u5206\u7EC4",
-      label: "\u5206\u7EC4\u540D\u79F0",
+      title: t("\u91CD\u547D\u540D\u5206\u7EC4"),
+      label: t("\u5206\u7EC4\u540D\u79F0"),
       value: group,
-      placeholder: "\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883",
-      confirmText: "\u4FDD\u5B58",
+      placeholder: t("\u4F8B\u5982\uFF1A\u751F\u4EA7\u73AF\u5883"),
+      confirmText: t("\u4FDD\u5B58"),
       onConfirm: async (nextName) => {
         if (!nextName || nextName === group) {
           closeModal();
           return;
         }
         if (state.declaredGroups.has(nextName) || state.knownGroups.has(nextName)) {
-          toast("\u5206\u7EC4\u5DF2\u5B58\u5728", "err");
+          toast(t("\u5206\u7EC4\u5DF2\u5B58\u5728"), "err");
           return;
         }
         const members = state.connections.filter((item) => connectionGroupName(item) === group);
@@ -36011,16 +37020,16 @@ ${text2}</tr>
         state.groupCollapsed.delete(nextName);
         closeModal();
         await loadConnections();
-        toast(`\u5206\u7EC4\u5DF2\u91CD\u547D\u540D\u4E3A\u300C${nextName}\u300D`, "ok");
+        toast(`${t("\u5206\u7EC4\u5DF2\u91CD\u547D\u540D\u4E3A\u300C")}${nextName}${t("\u300D")}`, "ok");
       }
     });
   }
   function deleteConnectionGroup(group) {
     const members = state.connections.filter((item) => connectionGroupName(item) === group);
     openConfirm({
-      title: "\u5220\u9664\u5206\u7EC4",
-      message: members.length ? `\u786E\u5B9A\u5220\u9664\u5206\u7EC4\u300C${group}\u300D\uFF1F\u7EC4\u5185 ${members.length} \u4E2A\u8FDE\u63A5\u5C06\u79FB\u52A8\u5230\u201C\u672A\u5206\u7EC4\u201D\uFF0C\u8FDE\u63A5\u914D\u7F6E\u672C\u8EAB\u4E0D\u4F1A\u5220\u9664\u3002` : `\u786E\u5B9A\u5220\u9664\u7A7A\u5206\u7EC4\u300C${group}\u300D\uFF1F`,
-      confirmText: "\u5220\u9664",
+      title: t("\u5220\u9664\u5206\u7EC4"),
+      message: members.length ? `${t("\u786E\u5B9A\u5220\u9664\u5206\u7EC4\u300C")}${group}${t("\u300D\uFF1F\u7EC4\u5185")} ${members.length} ${t("\u4E2A\u8FDE\u63A5\u5C06\u79FB\u52A8\u5230\u201C\u672A\u5206\u7EC4\u201D\uFF0C\u8FDE\u63A5\u914D\u7F6E\u672C\u8EAB\u4E0D\u4F1A\u5220\u9664\u3002")}` : `${t("\u786E\u5B9A\u5220\u9664\u7A7A\u5206\u7EC4\u300C")}${group}${t("\u300D\uFF1F")}`,
+      confirmText: t("\u5220\u9664"),
       onConfirm: async () => {
         for (const item of members) {
           await api(`/connections/${encodeURIComponent(item.id)}`, {
@@ -36036,14 +37045,14 @@ ${text2}</tr>
         state.groupCollapsed.delete(group);
         closeModal();
         await loadConnections();
-        toast("\u5206\u7EC4\u5DF2\u5220\u9664", "ok");
+        toast(t("\u5206\u7EC4\u5DF2\u5220\u9664"), "ok");
       }
     });
   }
   async function fetchTableStructure(schema, table) {
     const conn = activeConnection();
     if (!conn) {
-      throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+      throw new Error(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
     }
     const query = new URLSearchParams({ table });
     if (schema) {
@@ -36054,7 +37063,7 @@ ${text2}</tr>
   async function openTableStructure(schema, table) {
     let conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (!conn.connected) {
@@ -36082,17 +37091,17 @@ ${text2}</tr>
     showReactConsole();
     state.consoleTab = "result";
     setConsoleTab("result");
-    dom.consoleMeta.textContent = `\u8868\u7ED3\u6784 \xB7 ${table}`;
+    dom.consoleMeta.textContent = `${t("\u8868\u7ED3\u6784 \xB7")} ${table}`;
     console.info("[sqlens] dispatch table structure", instanceId);
   }
   async function openErDiagram() {
     let conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (!supportsRelationalTableAdmin(conn)) {
-      toast(`${conn.type} \u8FDE\u63A5\u4E0D\u652F\u6301 ER \u56FE\uFF0C\u8BF7\u9009\u62E9\u5173\u7CFB\u578B\u6570\u636E\u5E93`, "err");
+      toast(`${conn.type} ${t("\u8FDE\u63A5\u4E0D\u652F\u6301 ER \u56FE\uFF0C\u8BF7\u9009\u62E9\u5173\u7CFB\u578B\u6570\u636E\u5E93")}`, "err");
       return;
     }
     if (!conn.connected) {
@@ -36118,7 +37127,7 @@ ${text2}</tr>
     showReactConsole();
     state.consoleTab = "result";
     setConsoleTab("result");
-    dom.consoleMeta.textContent = scope ? `ER \u56FE \xB7 ${scope}` : "ER \u56FE";
+    dom.consoleMeta.textContent = scope ? `${t("ER \u56FE \xB7")} ${scope}` : t("ER \u56FE");
     console.info("[sqlens] dispatch er diagram", conn.id, scope || "all");
   }
   function openMcpServer() {
@@ -36128,7 +37137,7 @@ ${text2}</tr>
     showReactConsole();
     state.consoleTab = "result";
     setConsoleTab("result");
-    dom.consoleMeta.textContent = "MCP \u914D\u7F6E";
+    dom.consoleMeta.textContent = t("MCP \u914D\u7F6E");
     console.info("[sqlens] dispatch mcp config tab");
   }
   function openAiActivity() {
@@ -36138,13 +37147,13 @@ ${text2}</tr>
     showReactConsole();
     state.consoleTab = "result";
     setConsoleTab("result");
-    dom.consoleMeta.textContent = "AI \u6D3B\u52A8";
+    dom.consoleMeta.textContent = t("AI \u6D3B\u52A8");
     console.info("[sqlens] dispatch ai activity tab");
   }
   async function showTableDdl(schema, table) {
     const conn = activeConnection();
     if (!conn) {
-      throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+      throw new Error(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
     }
     const query = new URLSearchParams({ table });
     if (schema) {
@@ -36154,33 +37163,33 @@ ${text2}</tr>
     dom.modal.classList.add("wide");
     dom.modal.innerHTML = `
     <div class="modal-head">${esc(table)} DDL
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
-    <div class="modal-body"><pre class="ddl-pre">${esc(data.ddl || "\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5")}</pre></div>`;
+    <div class="modal-body"><pre class="ddl-pre">${esc(data.ddl || t("\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5"))}</pre></div>`;
     dom.modalScrim.hidden = false;
   }
   async function copyCreateTable(schema, table) {
     const data = await fetchTableStructure(schema, table);
     if (!data.ddl) {
-      throw new Error("\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5");
+      throw new Error(t("\u8BE5\u9A71\u52A8\u6CA1\u6709\u8FD4\u56DE\u5EFA\u8868\u8BED\u53E5"));
     }
-    await writeClipboard2(data.ddl, "\u5EFA\u8868\u8BED\u53E5");
+    await writeClipboard2(data.ddl, t("\u5EFA\u8868\u8BED\u53E5"));
   }
   function openTestDataForm(schema, table) {
     openPrompt({
-      title: "\u751F\u6210\u6D4B\u8BD5\u6570\u636E",
-      label: "\u751F\u6210\u884C\u6570\uFF081\u20131000\uFF09",
+      title: t("\u751F\u6210\u6D4B\u8BD5\u6570\u636E"),
+      label: t("\u751F\u6210\u884C\u6570\uFF081\u20131000\uFF09"),
       value: "10",
-      confirmText: "\u751F\u6210",
+      confirmText: t("\u751F\u6210"),
       onConfirm: async (value) => {
         const rowCount = Number(value);
         if (!Number.isInteger(rowCount) || rowCount < 1 || rowCount > 1e3) {
-          toast("\u8BF7\u8F93\u5165 1 \u5230 1000 \u4E4B\u95F4\u7684\u6574\u6570", "err");
+          toast(t("\u8BF7\u8F93\u5165 1 \u5230 1000 \u4E4B\u95F4\u7684\u6574\u6570"), "err");
           return;
         }
         const conn = activeConnection();
         if (!conn) {
-          throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+          throw new Error(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
         }
         const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/test-data`, {
           method: "POST",
@@ -36188,14 +37197,14 @@ ${text2}</tr>
         });
         closeModal();
         insertCode(data.sql || "");
-        toast(`\u5DF2\u751F\u6210 ${data.statements || rowCount} \u6761 INSERT \u8BED\u53E5`, "ok");
+        toast(`${t("\u5DF2\u751F\u6210")} ${data.statements || rowCount} ${t("\u6761 INSERT \u8BED\u53E5")}`, "ok");
       }
     });
   }
   async function fetchTableExport(schema, table) {
     const conn = activeConnection();
     if (!conn) {
-      throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+      throw new Error(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
     }
     const query = new URLSearchParams({ table });
     if (schema) {
@@ -36229,23 +37238,23 @@ ${text2}</tr>
   function openExportTable(schema, table) {
     let busy = false;
     dom.modal.innerHTML = `
-    <div class="modal-head">\u5BFC\u51FA\u6570\u636E \xB7 ${esc(table)}
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    <div class="modal-head">${t("\u5BFC\u51FA\u6570\u636E \xB7")} ${esc(table)}
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">\u5BFC\u51FA\u6574\u8868\u6570\u636E\uFF0C\u4E0D\u53D7\u7ED3\u679C\u96C6\u9884\u89C8\u884C\u6570\u9650\u5236\u3002</p>
+      <p class="modal-note">${t("\u5BFC\u51FA\u6574\u8868\u6570\u636E\uFF0C\u4E0D\u53D7\u7ED3\u679C\u96C6\u9884\u89C8\u884C\u6570\u9650\u5236\u3002")}</p>
       <label class="prompt-field">
-        <span class="field-label">\u5BFC\u51FA\u683C\u5F0F</span>
+        <span class="field-label">${t("\u5BFC\u51FA\u683C\u5F0F")}</span>
         <select class="text-input" id="exportTableFormat">
           <option value="csv">CSV</option>
           <option value="json">JSON</option>
-          <option value="sql">SQL\uFF08INSERT \u8BED\u53E5\uFF09</option>
+          <option value="sql">${t("SQL\uFF08INSERT \u8BED\u53E5\uFF09")}</option>
         </select>
       </label>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn primary" type="button" id="exportTableConfirm">\u5BFC\u51FA</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn primary" type="button" id="exportTableConfirm">${t("\u5BFC\u51FA")}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     const confirm = dom.modal.querySelector("#exportTableConfirm");
@@ -36255,7 +37264,7 @@ ${text2}</tr>
       }
       busy = true;
       confirm.disabled = true;
-      confirm.textContent = "\u5BFC\u51FA\u4E2D\u2026";
+      confirm.textContent = t("\u5BFC\u51FA\u4E2D\u2026");
       try {
         const format = dom.modal.querySelector("#exportTableFormat").value;
         const data = await fetchTableExport(schema, table);
@@ -36274,12 +37283,12 @@ ${text2}</tr>
         const base2 = String(table || "table").replace(/[^\w.-]/g, "_");
         const file = await saveExportFile(`${base2}-${stamp}.${extension}`, content2);
         closeModal();
-        toast(`\u5DF2\u5BFC\u51FA ${rows.length} \u884C\u5230 ${file.path || file.filename}`, "ok");
+        toast(`${t("\u5DF2\u5BFC\u51FA")} ${rows.length} ${t("\u884C\u5230")} ${file.path || file.filename}`, "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
         busy = false;
         confirm.disabled = false;
-        confirm.textContent = "\u5BFC\u51FA";
+        confirm.textContent = t("\u5BFC\u51FA");
       }
     });
     confirm.focus();
@@ -36324,11 +37333,11 @@ ${text2}</tr>
   function csvToRows(text2) {
     const parsed = parseCsvText(text2);
     if (parsed.length < 2) {
-      throw new Error("CSV \u81F3\u5C11\u9700\u8981\u8868\u5934\u884C\u548C\u4E00\u884C\u6570\u636E");
+      throw new Error(t("CSV \u81F3\u5C11\u9700\u8981\u8868\u5934\u884C\u548C\u4E00\u884C\u6570\u636E"));
     }
     const headers = parsed[0].map((name2) => name2.trim());
     if (!headers.some(Boolean)) {
-      throw new Error("CSV \u8868\u5934\u4E0D\u80FD\u4E3A\u7A7A");
+      throw new Error(t("CSV \u8868\u5934\u4E0D\u80FD\u4E3A\u7A7A"));
     }
     const rows = [];
     for (let index = 1; index < parsed.length; index += 1) {
@@ -36346,7 +37355,7 @@ ${text2}</tr>
       rows.push(record);
     }
     if (!rows.length) {
-      throw new Error("CSV \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u884C");
+      throw new Error(t("CSV \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u884C"));
     }
     return rows;
   }
@@ -36355,14 +37364,14 @@ ${text2}</tr>
     try {
       parsed = JSON.parse(String(text2 || "").replace(/^\uFEFF/, ""));
     } catch {
-      throw new Error("JSON \u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E");
+      throw new Error(t("JSON \u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E"));
     }
     if (!Array.isArray(parsed)) {
-      throw new Error("JSON \u6587\u4EF6\u5FC5\u987B\u662F\u5BF9\u8C61\u6570\u7EC4");
+      throw new Error(t("JSON \u6587\u4EF6\u5FC5\u987B\u662F\u5BF9\u8C61\u6570\u7EC4"));
     }
     const rows = parsed.filter((item) => item && typeof item === "object" && !Array.isArray(item));
     if (!rows.length) {
-      throw new Error("JSON \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u5BF9\u8C61\u884C");
+      throw new Error(t("JSON \u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u5BF9\u8C61\u884C"));
     }
     return rows;
   }
@@ -36372,22 +37381,22 @@ ${text2}</tr>
     let offset = 0;
     dom.modal.classList.add("import-modal");
     dom.modal.innerHTML = `
-    <div class="modal-head">\u5BFC\u5165\u6570\u636E \xB7 ${esc(table)}
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    <div class="modal-head">${t("\u5BFC\u5165\u6570\u636E \xB7")} ${esc(table)}
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">\u652F\u6301 CSV\uFF08\u9996\u884C\u4E3A\u8868\u5934\uFF09\u4E0E JSON\uFF08\u5BF9\u8C61\u6570\u7EC4\uFF09\u3002\u6570\u636E\u6309\u6BCF\u6279 100 \u884C\u63D0\u4EA4\u3002</p>
+      <p class="modal-note">${t("\u652F\u6301 CSV\uFF08\u9996\u884C\u4E3A\u8868\u5934\uFF09\u4E0E JSON\uFF08\u5BF9\u8C61\u6570\u7EC4\uFF09\u3002\u6570\u636E\u6309\u6BCF\u6279 100 \u884C\u63D0\u4EA4\u3002")}</p>
       <label class="imp-file">
         <input type="file" id="importTableFile" accept=".csv,.json">
-        <span class="btn sm">${icon("upload")}\u9009\u62E9\u6587\u4EF6</span>
-        <span class="imp-file-name" id="importTableFileName">\u672A\u9009\u62E9\u6587\u4EF6</span>
+        <span class="btn sm">${icon("upload")}${t("\u9009\u62E9\u6587\u4EF6")}</span>
+        <span class="imp-file-name" id="importTableFileName">${t("\u672A\u9009\u62E9\u6587\u4EF6")}</span>
       </label>
       <div class="imp-meta" id="importTableSummary"></div>
       <div class="imp-error" id="importTableError" hidden></div>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn primary" type="button" id="importTableConfirm" disabled>\u5BFC\u5165</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn primary" type="button" id="importTableConfirm" disabled>${t("\u5BFC\u5165")}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     const fileInput = dom.modal.querySelector("#importTableFile");
@@ -36414,9 +37423,9 @@ ${text2}</tr>
         const text2 = await file.text();
         rows = file.name.toLowerCase().endsWith(".json") ? jsonToRows(text2) : csvToRows(text2);
         const columns = Object.keys(rows[0] || {});
-        summary.textContent = `\u5171 ${rows.length} \u884C \xB7 ${columns.length} \u5217\uFF1A${columns.slice(0, 6).join(", ")}${columns.length > 6 ? "\u2026" : ""}`;
+        summary.textContent = `${t("\u5171")} ${rows.length} ${t("\u884C \xB7")} ${columns.length} ${t("\u5217\uFF1A")}${columns.slice(0, 6).join(", ")}${columns.length > 6 ? "\u2026" : ""}`;
         confirm.disabled = false;
-        toast(`\u5DF2\u8BFB\u53D6 ${file.name}`, "ok");
+        toast(`${t("\u5DF2\u8BFB\u53D6")} ${file.name}`, "ok");
       } catch (error) {
         showError(error.message || String(error));
       }
@@ -36427,13 +37436,13 @@ ${text2}</tr>
       }
       busy = true;
       confirm.disabled = true;
-      confirm.textContent = "\u5BFC\u5165\u4E2D\u2026";
+      confirm.textContent = t("\u5BFC\u5165\u4E2D\u2026");
       const conn = activeConnection();
       if (!conn) {
-        showError("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+        showError(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
         busy = false;
         confirm.disabled = false;
-        confirm.textContent = "\u5BFC\u5165";
+        confirm.textContent = t("\u5BFC\u5165");
         return;
       }
       let inserted = 0;
@@ -36441,7 +37450,7 @@ ${text2}</tr>
       try {
         for (let index = offset; index < rows.length; index += 100) {
           const chunk = rows.slice(index, index + 100);
-          summary.textContent = `\u6B63\u5728\u5BFC\u5165 ${index + 1}\u2013${index + chunk.length} / ${rows.length} \u884C\u2026`;
+          summary.textContent = `${t("\u6B63\u5728\u5BFC\u5165")} ${index + 1}\u2013${index + chunk.length} / ${rows.length} ${t("\u884C\u2026")}`;
           const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/import`, {
             method: "POST",
             body: { connectionId: conn.id, table, schema, rows: chunk }
@@ -36455,41 +37464,41 @@ ${text2}</tr>
           offset = index + chunk.length;
         }
         if (errors.length) {
-          summary.textContent = `\u672C\u6B21\u5DF2\u5BFC\u5165 ${inserted} \u884C\uFF0C\u5269\u4F59 ${rows.length - offset} \u884C\u5F85\u91CD\u8BD5`;
+          summary.textContent = `${t("\u672C\u6B21\u5DF2\u5BFC\u5165")} ${inserted} ${t("\u884C\uFF0C\u5269\u4F59")} ${rows.length - offset} ${t("\u884C\u5F85\u91CD\u8BD5")}`;
           showError(errors.slice(0, 3).join("\uFF1B"));
-          toast(`\u5BFC\u5165\u5B8C\u6210\uFF0C${errors.length} \u4E2A\u6279\u6B21\u5931\u8D25`, "err");
+          toast(`${t("\u5BFC\u5165\u5B8C\u6210\uFF0C")}${errors.length} ${t("\u4E2A\u6279\u6B21\u5931\u8D25")}`, "err");
           busy = false;
           confirm.disabled = false;
-          confirm.textContent = "\u91CD\u8BD5";
+          confirm.textContent = t("\u91CD\u8BD5");
           return;
         }
         closeModal();
         await loadTables(schema).catch(() => void 0);
-        toast(`\u5DF2\u5BFC\u5165 ${inserted} \u884C`, "ok");
+        toast(`${t("\u5DF2\u5BFC\u5165")} ${inserted} ${t("\u884C")}`, "ok");
       } catch (error) {
         showError(error.message || String(error));
-        toast("\u5BFC\u5165\u5931\u8D25", "err");
+        toast(t("\u5BFC\u5165\u5931\u8D25"), "err");
         busy = false;
         confirm.disabled = false;
-        confirm.textContent = "\u91CD\u8BD5";
+        confirm.textContent = t("\u91CD\u8BD5");
       }
     });
   }
   function openRenameTable(schema, table, action) {
     const copy = action === "copy";
     openPrompt({
-      title: copy ? "\u590D\u5236\u8868" : "\u91CD\u547D\u540D\u8868",
-      label: copy ? "\u65B0\u8868\u540D" : "\u65B0\u8868\u540D",
+      title: copy ? t("\u590D\u5236\u8868") : t("\u91CD\u547D\u540D\u8868"),
+      label: copy ? t("\u65B0\u8868\u540D") : t("\u65B0\u8868\u540D"),
       value: copy ? `${table}_copy` : table,
-      confirmText: copy ? "\u590D\u5236" : "\u91CD\u547D\u540D",
+      confirmText: copy ? t("\u590D\u5236") : t("\u91CD\u547D\u540D"),
       onConfirm: async (newName) => {
         if (newName === table) {
-          toast("\u65B0\u8868\u540D\u4E0E\u539F\u8868\u540D\u76F8\u540C", "err");
+          toast(t("\u65B0\u8868\u540D\u4E0E\u539F\u8868\u540D\u76F8\u540C"), "err");
           return;
         }
         const conn = activeConnection();
         if (!conn) {
-          throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+          throw new Error(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
         }
         const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
           method: "POST",
@@ -36501,20 +37510,20 @@ ${text2}</tr>
         state.columns.delete(`${schema}\0${data.name}`);
         closeModal();
         await loadTables(schema);
-        toast(copy ? `\u5DF2\u590D\u5236\u4E3A ${data.name}` : `\u5DF2\u91CD\u547D\u540D\u4E3A ${data.name}`, "ok");
+        toast(copy ? `${t("\u5DF2\u590D\u5236\u4E3A")} ${data.name}` : `${t("\u5DF2\u91CD\u547D\u540D\u4E3A")} ${data.name}`, "ok");
       }
     });
   }
   function confirmTableAction(schema, table, action) {
     const drop = action === "drop";
     openConfirm({
-      title: drop ? "\u5220\u9664\u8868" : "\u6E05\u7A7A\u8868",
-      message: drop ? `\u786E\u5B9A\u5220\u9664\u8868\u300C${table}\u300D\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002` : `\u786E\u5B9A\u6E05\u7A7A\u8868\u300C${table}\u300D\u7684\u5168\u90E8\u6570\u636E\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002`,
-      confirmText: drop ? "\u5220\u9664" : "\u6E05\u7A7A",
+      title: drop ? t("\u5220\u9664\u8868") : t("\u6E05\u7A7A\u8868"),
+      message: drop ? `${t("\u786E\u5B9A\u5220\u9664\u8868\u300C")}${table}${t("\u300D\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002")}` : `${t("\u786E\u5B9A\u6E05\u7A7A\u8868\u300C")}${table}${t("\u300D\u7684\u5168\u90E8\u6570\u636E\uFF1F\u8BE5\u64CD\u4F5C\u4E0D\u53EF\u6062\u590D\u3002")}`,
+      confirmText: drop ? t("\u5220\u9664") : t("\u6E05\u7A7A"),
       onConfirm: async () => {
         const conn = activeConnection();
         if (!conn) {
-          throw new Error("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93");
+          throw new Error(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"));
         }
         await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
           method: "POST",
@@ -36529,7 +37538,7 @@ ${text2}</tr>
         }
         closeModal();
         await loadTables(schema);
-        toast(drop ? `\u5DF2\u5220\u9664\u8868 ${table}` : `\u5DF2\u6E05\u7A7A\u8868 ${table}`, "ok");
+        toast(drop ? `${t("\u5DF2\u5220\u9664\u8868")} ${table}` : `${t("\u5DF2\u6E05\u7A7A\u8868")} ${table}`, "ok");
       }
     });
   }
@@ -36537,24 +37546,24 @@ ${text2}</tr>
     const types2 = COMMON_COLUMN_TYPES[String(activeConnection()?.type || "").toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
     return `
     <div class="ct-col" data-col-row>
-      <input class="text-input" data-col="name" value="${esc(values.name || "")}" placeholder="\u5217\u540D" autocomplete="off" spellcheck="false">
-      <input class="text-input mono" data-col="type" list="ctTypeList" value="${esc(values.type || "")}" placeholder="\u7C7B\u578B" autocomplete="off" spellcheck="false">
-      <label class="ct-check" title="\u53EF\u7A7A"><input type="checkbox" data-col="nullable" ${values.nullable === false ? "" : "checked"}>\u7A7A</label>
-      <input class="text-input" data-col="default" value="${esc(values.defaultValue || "")}" placeholder="\u9ED8\u8BA4\u503C" autocomplete="off" spellcheck="false">
-      <label class="ct-check" title="\u4E3B\u952E"><input type="checkbox" data-col="pk" ${values.isPrimaryKey ? "checked" : ""}>\u4E3B\u952E</label>
-      <label class="ct-check" title="\u81EA\u589E"><input type="checkbox" data-col="auto" ${values.isAutoIncrement ? "checked" : ""}>\u81EA\u589E</label>
-      <input class="text-input" data-col="comment" value="${esc(values.comment || "")}" placeholder="\u6CE8\u91CA" autocomplete="off" spellcheck="false">
-      <button class="ibtn" type="button" data-ct-remove title="\u5220\u9664\u8BE5\u5217">${icon("trash")}</button>
+      <input class="text-input" data-col="name" value="${esc(values.name || "")}" placeholder="${t("\u5217\u540D")}" autocomplete="off" spellcheck="false">
+      <input class="text-input mono" data-col="type" list="ctTypeList" value="${esc(values.type || "")}" placeholder="${t("\u7C7B\u578B")}" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="${t("\u53EF\u7A7A")}"><input type="checkbox" data-col="nullable" ${values.nullable === false ? "" : "checked"}>${t("\u7A7A")}</label>
+      <input class="text-input" data-col="default" value="${esc(values.defaultValue || "")}" placeholder="${t("\u9ED8\u8BA4\u503C")}" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="${t("\u4E3B\u952E")}"><input type="checkbox" data-col="pk" ${values.isPrimaryKey ? "checked" : ""}>${t("\u4E3B\u952E")}</label>
+      <label class="ct-check" title="${t("\u81EA\u589E")}"><input type="checkbox" data-col="auto" ${values.isAutoIncrement ? "checked" : ""}>${t("\u81EA\u589E")}</label>
+      <input class="text-input" data-col="comment" value="${esc(values.comment || "")}" placeholder="${t("\u6CE8\u91CA")}" autocomplete="off" spellcheck="false">
+      <button class="ibtn" type="button" data-ct-remove title="${t("\u5220\u9664\u8BE5\u5217")}">${icon("trash")}</button>
     </div>`;
   }
   function openCreateTable() {
     const conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (!supportsRelationalTableAdmin(conn)) {
-      toast(`${conn.type} \u6682\u4E0D\u652F\u6301\u9875\u9762\u5EFA\u8868`, "err");
+      toast(`${conn.type} ${t("\u6682\u4E0D\u652F\u6301\u9875\u9762\u5EFA\u8868")}`, "err");
       return;
     }
     const types2 = COMMON_COLUMN_TYPES[String(conn.type).toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
@@ -36562,30 +37571,30 @@ ${text2}</tr>
     const schema = schemas.includes(state.currentDatabase) ? state.currentDatabase : schemas[0] || "";
     dom.modal.classList.add("wide");
     dom.modal.innerHTML = `
-    <div class="modal-head">\u65B0\u5EFA\u8868
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    <div class="modal-head">${t("\u65B0\u5EFA\u8868")}
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
       <div class="ct-head">
-        <label class="ct-field"><span class="field-label">\u8868\u540D</span>
+        <label class="ct-field"><span class="field-label">${t("\u8868\u540D")}</span>
           <input class="text-input" id="ctTableName" type="text" autocomplete="off" spellcheck="false" placeholder="table_name">
         </label>
         ${schemas.length ? `<label class="ct-field"><span class="field-label">Schema</span>
           <select class="text-input" id="ctSchema">${schemas.map((name2) => `<option value="${esc(name2)}" ${name2 === schema ? "selected" : ""}>${esc(name2)}</option>`).join("")}</select>
         </label>` : ""}
-        <label class="ct-field"><span class="field-label">\u8868\u6CE8\u91CA</span>
-          <input class="text-input" id="ctComment" type="text" autocomplete="off" spellcheck="false" placeholder="\u53EF\u9009\uFF0C\u4EC5 MySQL \u751F\u6548">
+        <label class="ct-field"><span class="field-label">${t("\u8868\u6CE8\u91CA")}</span>
+          <input class="text-input" id="ctComment" type="text" autocomplete="off" spellcheck="false" placeholder="${t("\u53EF\u9009\uFF0C\u4EC5 MySQL \u751F\u6548")}">
         </label>
       </div>
       <datalist id="ctTypeList">${types2.map((type) => `<option value="${esc(type)}"></option>`).join("")}</datalist>
-      <div class="ct-cols-head"><span>\u5217\u5B9A\u4E49</span><button class="btn ghost sm" type="button" id="ctAddColumn">${icon("plus")}\u6DFB\u52A0\u5217</button></div>
+      <div class="ct-cols-head"><span>${t("\u5217\u5B9A\u4E49")}</span><button class="btn ghost sm" type="button" id="ctAddColumn">${icon("plus")}${t("\u6DFB\u52A0\u5217")}</button></div>
       <div class="ct-cols" id="ctColumns">
         ${createTableColumnRow({ name: "id", type: types2[0] || "INT", nullable: false, isPrimaryKey: true, isAutoIncrement: true })}
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn primary" type="button" id="ctSubmit">\u521B\u5EFA</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn primary" type="button" id="ctSubmit">${t("\u521B\u5EFA")}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     dom.modal.querySelector("#ctAddColumn").addEventListener("click", () => {
@@ -36598,7 +37607,7 @@ ${text2}</tr>
       const row = event.target.closest("[data-col-row]");
       const rows = dom.modal.querySelectorAll("[data-col-row]");
       if (rows.length <= 1) {
-        toast("\u81F3\u5C11\u4FDD\u7559\u4E00\u5217", "err");
+        toast(t("\u81F3\u5C11\u4FDD\u7559\u4E00\u5217"), "err");
         return;
       }
       row?.remove();
@@ -36607,7 +37616,7 @@ ${text2}</tr>
       const button = event.currentTarget;
       const table = dom.modal.querySelector("#ctTableName").value.trim();
       if (!table) {
-        toast("\u8868\u540D\u4E0D\u80FD\u4E3A\u7A7A", "err");
+        toast(t("\u8868\u540D\u4E0D\u80FD\u4E3A\u7A7A"), "err");
         return;
       }
       const columns = [...dom.modal.querySelectorAll("[data-col-row]")].map((row) => {
@@ -36623,7 +37632,7 @@ ${text2}</tr>
         };
       }).filter((column) => column.name || column.type);
       if (!columns.length) {
-        toast("\u81F3\u5C11\u586B\u5199\u4E00\u5217", "err");
+        toast(t("\u81F3\u5C11\u586B\u5199\u4E00\u5217"), "err");
         return;
       }
       button.disabled = true;
@@ -36638,7 +37647,7 @@ ${text2}</tr>
         const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/create`, { method: "POST", body });
         closeModal();
         await loadTables(body.schema || state.currentDatabase || "");
-        toast(`\u5DF2\u521B\u5EFA\u8868 ${table}`, "ok");
+        toast(`${t("\u5DF2\u521B\u5EFA\u8868")} ${table}`, "ok");
         console.info("[sqlens] created table", data.sql);
       } catch (error) {
         toast(error.message || String(error), "err");
@@ -36651,18 +37660,18 @@ ${text2}</tr>
   function openCreateDatabase() {
     const conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (isFileConnection(conn) || !CREATE_DATABASE_TYPES.has(String(conn.type).toLowerCase())) {
-      toast(`${conn.type} \u4E0D\u652F\u6301\u5728\u9875\u9762\u65B0\u5EFA\u6570\u636E\u5E93`, "err");
+      toast(`${conn.type} ${t("\u4E0D\u652F\u6301\u5728\u9875\u9762\u65B0\u5EFA\u6570\u636E\u5E93")}`, "err");
       return;
     }
     openPrompt({
-      title: "\u65B0\u5EFA\u6570\u636E\u5E93",
-      label: "\u6570\u636E\u5E93\u540D\u79F0",
-      placeholder: "\u4F8B\u5982\uFF1Aorders",
-      confirmText: "\u521B\u5EFA",
+      title: t("\u65B0\u5EFA\u6570\u636E\u5E93"),
+      label: t("\u6570\u636E\u5E93\u540D\u79F0"),
+      placeholder: t("\u4F8B\u5982\uFF1Aorders"),
+      confirmText: t("\u521B\u5EFA"),
       onConfirm: async (database) => {
         await api(`/connections/${encodeURIComponent(conn.id)}/databases`, {
           method: "POST",
@@ -36672,7 +37681,7 @@ ${text2}</tr>
         state.databases = (data.databases || []).map((item) => typeof item === "string" ? item : item?.name).filter(Boolean);
         closeModal();
         renderRail();
-        toast(`\u5DF2\u521B\u5EFA\u6570\u636E\u5E93 ${database}`, "ok");
+        toast(`${t("\u5DF2\u521B\u5EFA\u6570\u636E\u5E93")} ${database}`, "ok");
       }
     });
   }
@@ -36784,7 +37793,7 @@ ${text2}</tr>
       hasMore: Boolean(data.hasMore),
       querySql: ""
     });
-    dom.consoleMeta.textContent = `${fmtNumber(data.result?.rows?.length || 0)} \u884C`;
+    dom.consoleMeta.textContent = `${fmtNumber(data.result?.rows?.length || 0)} ${t("\u884C")}`;
     renderRail();
     setConsoleTab("result");
     console.info("[sqlens] dispatch redis key grid", state.query.reactInstanceId, type || "string");
@@ -36863,7 +37872,7 @@ ${text2}</tr>
     if (tab.title) {
       return tab.title;
     }
-    return String(tab.sql || "").trim() ? queryTabTitle(tab.sql) : "\u672A\u547D\u540D";
+    return String(tab.sql || "").trim() ? queryTabTitle(tab.sql) : t("\u672A\u547D\u540D");
   }
   function renderEditorTabs() {
     const host = dom.editorTabs;
@@ -36879,7 +37888,7 @@ ${text2}</tr>
       const title = editorTabTitle(tab);
       return `<div class="editor-tab ${active ? "active" : ""}" role="presentation">
       <button class="editor-tab-label" type="button" role="tab" aria-selected="${active}" data-action="editor-tab" data-tab="${esc(tab.id)}" title="${esc(title)}">${esc(title)}</button>
-      <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="\u5173\u95ED\u9875\u7B7E" aria-label="\u5173\u95ED\u9875\u7B7E">\xD7</button>
+      <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="${t("\u5173\u95ED\u9875\u7B7E")}" aria-label="${t("\u5173\u95ED\u9875\u7B7E")}">\xD7</button>
     </div>`;
     }).join("") + `<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="${esc(t("\u65B0\u5EFA\u67E5\u8BE2"))}">+</button>`;
     host.querySelector(".editor-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -37060,7 +38069,7 @@ ${text2}</tr>
     }
     const sql2 = String(sqlOverride ?? editor.getValue()).trim();
     if (!sql2) {
-      toast("SQL \u4E3A\u7A7A", "err");
+      toast(t("SQL \u4E3A\u7A7A"), "err");
       return;
     }
     if (sqlOverride !== void 0 && !options2.keepEditor) {
@@ -37068,7 +38077,7 @@ ${text2}</tr>
     }
     let conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (!conn.connected) {
@@ -37082,10 +38091,9 @@ ${text2}</tr>
     }
     if (state.settings?.safeMode !== false && !options2.confirmed && isWriteSql(sql2, conn.type)) {
       openConfirm({
-        title: "\u786E\u8BA4\u6267\u884C\u5199\u8BED\u53E5",
-        message: `\u5F53\u524D\u8FDE\u63A5\u4E3A\u300C${conn.name}\u300D\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F1A\u4FEE\u6539\u6570\u636E\u6216\u7ED3\u6784\uFF1A
-${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
-        confirmText: "\u6267\u884C",
+        title: t("\u786E\u8BA4\u6267\u884C\u5199\u8BED\u53E5"),
+        message: `${t("\u5F53\u524D\u8FDE\u63A5\u4E3A\u300C")}${conn.name}${t("\u300D\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F1A\u4FEE\u6539\u6570\u636E\u6216\u7ED3\u6784\uFF1A\\n")}${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
+        confirmText: t("\u6267\u884C"),
         onConfirm: async () => {
           closeModal();
           await runQuery(sql2, { ...options2, confirmed: true });
@@ -37094,7 +38102,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       return;
     }
     if (state.settings?.autoSaveQueries) {
-      await autoSaveQuery(conn, sql2).catch((error) => toast(`\u81EA\u52A8\u6536\u85CF\u5931\u8D25\uFF1A${error.message || error}`, "err"));
+      await autoSaveQuery(conn, sql2).catch((error) => toast(`${t("\u81EA\u52A8\u6536\u85CF\u5931\u8D25\uFF1A")}${error.message || error}`, "err"));
     }
     await saveDraftNow();
     state.query.running = true;
@@ -37111,8 +38119,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     state.query.controller = new AbortController();
     dom.btnRun.disabled = true;
     dom.btnCancel.hidden = false;
-    dom.consoleMeta.textContent = "\u6267\u884C\u4E2D\u2026";
-    setStatus("run", "\u67E5\u8BE2\u6267\u884C\u4E2D");
+    dom.consoleMeta.textContent = t("\u6267\u884C\u4E2D\u2026");
+    setStatus("run", t("\u67E5\u8BE2\u6267\u884C\u4E2D"));
     renderConsole();
     const startedAt = Date.now();
     try {
@@ -37181,8 +38189,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         showReactConsole();
         console.info("[sqlens] dispatch react execution result", instanceId, result?.affectedRows ?? 0);
       }
-      dom.consoleMeta.textContent = result.affectedRows ? `${fmtNumber(result.affectedRows)} \u884C\u53D7\u5F71\u54CD \xB7 ${result.executionTime} ms` : `${fmtNumber(result.rows?.length || 0)} \u884C \xB7 ${result.executionTime} ms${result.truncated ? " \xB7 \u5DF2\u622A\u65AD" : ""}`;
-      setStatus("ok", "\u67E5\u8BE2\u5B8C\u6210");
+      dom.consoleMeta.textContent = result.affectedRows ? `${fmtNumber(result.affectedRows)} ${t("\u884C\u53D7\u5F71\u54CD \xB7")} ${result.executionTime} ms` : `${fmtNumber(result.rows?.length || 0)} ${t("\u884C \xB7")} ${result.executionTime} ms${result.truncated ? " " + t("\xB7 \u5DF2\u622A\u65AD") : ""}`;
+      setStatus("ok", t("\u67E5\u8BE2\u5B8C\u6210"));
       pushHistory({
         sql: sql2,
         at: startedAt,
@@ -37205,12 +38213,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           connectionId: conn.id,
           sql: sql2,
           tabTitle: queryTabTitle(sql2),
-          data: { error: `\u67E5\u8BE2\u5931\u8D25\uFF1A${state.query.error}` }
+          data: { error: `${t("\u67E5\u8BE2\u5931\u8D25\uFF1A")}${state.query.error}` }
         });
         showReactConsole();
         console.info("[sqlens] dispatch react query error", instanceId, state.query.error);
-        dom.consoleMeta.textContent = "\u6267\u884C\u5931\u8D25";
-        setStatus("err", "\u67E5\u8BE2\u5931\u8D25");
+        dom.consoleMeta.textContent = t("\u6267\u884C\u5931\u8D25");
+        setStatus("err", t("\u67E5\u8BE2\u5931\u8D25"));
         pushHistory({
           sql: sql2,
           at: startedAt,
@@ -37222,8 +38230,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           database: state.currentDatabase || ""
         });
       } else {
-        dom.consoleMeta.textContent = "\u5DF2\u53D6\u6D88";
-        setStatus("ok", "\u5DF2\u53D6\u6D88");
+        dom.consoleMeta.textContent = t("\u5DF2\u53D6\u6D88");
+        setStatus("ok", t("\u5DF2\u53D6\u6D88"));
       }
     } finally {
       state.query.running = false;
@@ -37325,7 +38333,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   async function explainQuery() {
     let conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (!conn.connected) {
@@ -37342,11 +38350,11 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     const sql2 = stripSqlTerminator(editor.getValue());
     if (!sql2) {
-      toast("SQL \u4E3A\u7A7A", "err");
+      toast(t("SQL \u4E3A\u7A7A"), "err");
       return;
     }
-    dom.consoleMeta.textContent = "\u751F\u6210\u6267\u884C\u8BA1\u5212\u2026";
-    setStatus("run", "\u751F\u6210\u6267\u884C\u8BA1\u5212");
+    dom.consoleMeta.textContent = t("\u751F\u6210\u6267\u884C\u8BA1\u5212\u2026");
+    setStatus("run", t("\u751F\u6210\u6267\u884C\u8BA1\u5212"));
     try {
       const response = await api("/explain", {
         method: "POST",
@@ -37366,14 +38374,14 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       showReactConsole();
       state.consoleTab = "result";
       setConsoleTab("result");
-      dom.consoleMeta.textContent = "\u6267\u884C\u8BA1\u5212";
-      setStatus("ok", "\u8BA1\u5212\u5DF2\u751F\u6210");
+      dom.consoleMeta.textContent = t("\u6267\u884C\u8BA1\u5212");
+      setStatus("ok", t("\u8BA1\u5212\u5DF2\u751F\u6210"));
       console.info("[sqlens] dispatch query plan", instanceId, response.driverType);
     } catch (error) {
       const message = error.message || String(error);
-      dom.consoleMeta.textContent = "\u8BA1\u5212\u5931\u8D25";
-      setStatus("err", "\u8BA1\u5212\u5931\u8D25");
-      toast(`\u751F\u6210\u6267\u884C\u8BA1\u5212\u5931\u8D25\uFF1A${message}`, "err");
+      dom.consoleMeta.textContent = t("\u8BA1\u5212\u5931\u8D25");
+      setStatus("err", t("\u8BA1\u5212\u5931\u8D25"));
+      toast(`${t("\u751F\u6210\u6267\u884C\u8BA1\u5212\u5931\u8D25\uFF1A")}${message}`, "err");
       console.error("[sqlens] explain failed", error);
     }
   }
@@ -37448,20 +38456,20 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     return String(left).localeCompare(String(right), "zh-CN", { numeric: true, sensitivity: "base" });
   }
   var COLUMN_FILTER_OPERATORS = [
-    { value: "contains", label: "\u5305\u542B", needsValue: true },
-    { value: "eq", label: "\u7B49\u4E8E", needsValue: true },
-    { value: "neq", label: "\u4E0D\u7B49\u4E8E", needsValue: true },
-    { value: "gt", label: "\u5927\u4E8E", needsValue: true },
-    { value: "gte", label: "\u5927\u4E8E\u7B49\u4E8E", needsValue: true },
-    { value: "lt", label: "\u5C0F\u4E8E", needsValue: true },
-    { value: "lte", label: "\u5C0F\u4E8E\u7B49\u4E8E", needsValue: true },
-    { value: "startsWith", label: "\u524D\u7F00", needsValue: true },
-    { value: "endsWith", label: "\u540E\u7F00", needsValue: true },
-    { value: "regex", label: "\u6B63\u5219", needsValue: true },
-    { value: "empty", label: "\u7A7A\u5B57\u7B26\u4E32", needsValue: false },
-    { value: "notEmpty", label: "\u975E\u7A7A\u5B57\u7B26\u4E32", needsValue: false },
-    { value: "null", label: "\u4E3A NULL", needsValue: false },
-    { value: "notNull", label: "\u975E NULL", needsValue: false }
+    { value: "contains", label: t("\u5305\u542B"), needsValue: true },
+    { value: "eq", label: t("\u7B49\u4E8E"), needsValue: true },
+    { value: "neq", label: t("\u4E0D\u7B49\u4E8E"), needsValue: true },
+    { value: "gt", label: t("\u5927\u4E8E"), needsValue: true },
+    { value: "gte", label: t("\u5927\u4E8E\u7B49\u4E8E"), needsValue: true },
+    { value: "lt", label: t("\u5C0F\u4E8E"), needsValue: true },
+    { value: "lte", label: t("\u5C0F\u4E8E\u7B49\u4E8E"), needsValue: true },
+    { value: "startsWith", label: t("\u524D\u7F00"), needsValue: true },
+    { value: "endsWith", label: t("\u540E\u7F00"), needsValue: true },
+    { value: "regex", label: t("\u6B63\u5219"), needsValue: true },
+    { value: "empty", label: t("\u7A7A\u5B57\u7B26\u4E32"), needsValue: false },
+    { value: "notEmpty", label: t("\u975E\u7A7A\u5B57\u7B26\u4E32"), needsValue: false },
+    { value: "null", label: t("\u4E3A NULL"), needsValue: false },
+    { value: "notNull", label: t("\u975E NULL"), needsValue: false }
   ];
   function defaultFilterOperator(column) {
     const type = `${columnType(column)} ${column?.normalizedType || ""}`.toLowerCase();
@@ -37660,7 +38668,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     state.resultView.editingCell = null;
     state.resultView.quickRow = null;
     renderResult();
-    toast("\u5DF2\u653E\u5F03\u672A\u4FDD\u5B58\u7684\u4FEE\u6539");
+    toast(t("\u5DF2\u653E\u5F03\u672A\u4FDD\u5B58\u7684\u4FEE\u6539"));
   }
   function parseCellInput(text2, column) {
     const raw = String(text2 ?? "");
@@ -37763,7 +38771,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     });
     state.resultView.page = Math.max(1, Math.ceil(gridRows(set).length / state.resultView.pageSize));
     renderResultTable();
-    toast("\u5DF2\u65B0\u589E\u4E00\u884C\uFF0C\u53CC\u51FB\u5355\u5143\u683C\u586B\u5199\u6570\u636E", "ok");
+    toast(t("\u5DF2\u65B0\u589E\u4E00\u884C\uFF0C\u53CC\u51FB\u5355\u5143\u683C\u586B\u5199\u6570\u636E"), "ok");
   }
   function beginCellEdit(rowIndex, colIndex) {
     if (!state.resultView.editMode) {
@@ -37878,24 +38886,24 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   async function previewGridChanges() {
     const set = activeResultSet();
     if (!set || !hasGridChanges()) {
-      toast("\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4", "err");
+      toast(t("\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4"), "err");
       return;
     }
     try {
       const data = await api("/grid/preview", { method: "POST", body: gridRequest(set) });
       const sql2 = String(data?.sql || "");
       dom.modal.innerHTML = `
-      <div class="modal-head">\u53D8\u66F4\u9884\u89C8
-        <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      <div class="modal-head">${t("\u53D8\u66F4\u9884\u89C8")}
+        <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
       </div>
-      <div class="modal-body"><pre class="sql-preview">${esc(sql2 || "-- \u6CA1\u6709\u53EF\u6267\u884C\u7684\u8BED\u53E5")}</pre></div>
+      <div class="modal-body"><pre class="sql-preview">${esc(sql2 || t("-- \u6CA1\u6709\u53EF\u6267\u884C\u7684\u8BED\u53E5"))}</pre></div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-close>\u5173\u95ED</button>
-        <button class="btn" type="button" id="copyPreviewSql">\u590D\u5236 SQL</button>
+        <button class="btn ghost" type="button" data-close>${t("\u5173\u95ED")}</button>
+        <button class="btn" type="button" id="copyPreviewSql">${t("\u590D\u5236 SQL")}</button>
       </div>`;
       dom.modalScrim.hidden = false;
       dom.modal.querySelector("#copyPreviewSql")?.addEventListener("click", () => {
-        void writeClipboard2(sql2, "\u9884\u89C8 SQL");
+        void writeClipboard2(sql2, t("\u9884\u89C8 SQL"));
       });
     } catch (error) {
       toast(error.message || String(error), "err");
@@ -37917,7 +38925,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       state.resultView.redoStack = [];
       state.resultView.editingCell = null;
       state.resultView.quickRow = null;
-      toast(`\u5DF2\u4FDD\u5B58 ${fmtNumber(applied)} \u5904\u53D8\u66F4`, "ok");
+      toast(`${t("\u5DF2\u4FDD\u5B58")} ${fmtNumber(applied)} ${t("\u5904\u53D8\u66F4")}`, "ok");
       if (state.redis.current) {
         const { group, key, type } = state.redis.current;
         await openRedisKey(group, key, type);
@@ -37968,7 +38976,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       button.classList.toggle("on", active);
       button.setAttribute("aria-selected", active ? "true" : "false");
     }
-    $("btnClearConsole").title = tab === "logs" ? "\u6E05\u7A7A\u65E5\u5FD7" : tab === "history" ? "\u6E05\u7A7A\u6267\u884C\u5386\u53F2" : "\u6E05\u7A7A\u7ED3\u679C";
+    $("btnClearConsole").title = tab === "logs" ? t("\u6E05\u7A7A\u65E5\u5FD7") : tab === "history" ? t("\u6E05\u7A7A\u6267\u884C\u5386\u53F2") : t("\u6E05\u7A7A\u7ED3\u679C");
     if (tab === "result" && shouldUseReactResult()) {
       showReactConsole();
     } else {
@@ -37997,7 +39005,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     <div class="result-sql" title="${esc(sql2)}">
       <span class="result-sql-label">SQL</span>
       <code>${esc(sql2.replace(/\s+/g, " ").trim())}</code>
-      <button class="ibtn sm" type="button" data-action="copy-sql" title="\u590D\u5236 SQL">${icon("copy")}</button>
+      <button class="ibtn sm" type="button" data-action="copy-sql" title="${t("\u590D\u5236 SQL")}">${icon("copy")}</button>
     </div>`;
   }
   function sortState(index) {
@@ -38033,8 +39041,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     if (menu === "columns") {
       return `
       <div class="result-menu">
-        <div class="result-menu-head">\u663E\u793A\u5217
-          <button class="result-menu-link" type="button" data-action="show-all-columns">\u5168\u90E8\u663E\u793A</button>
+        <div class="result-menu-head">${t("\u663E\u793A\u5217")}
+          <button class="result-menu-link" type="button" data-action="show-all-columns">${t("\u5168\u90E8\u663E\u793A")}</button>
         </div>
         ${set.columns.map((column, index) => `
           <label class="result-menu-item">
@@ -38046,15 +39054,15 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     if (menu === "export") {
       const items2 = [
-        ["csv", "CSV \u6587\u4EF6"],
-        ["tsv", "TSV \u6587\u4EF6"],
-        ["json", "JSON \u6587\u4EF6"],
-        ["sql", "SQL \u811A\u672C"],
-        ["xml", "XML \u6587\u4EF6"]
+        ["csv", t("CSV \u6587\u4EF6")],
+        ["tsv", t("TSV \u6587\u4EF6")],
+        ["json", t("JSON \u6587\u4EF6")],
+        ["sql", t("SQL \u811A\u672C")],
+        ["xml", t("XML \u6587\u4EF6")]
       ];
       return `
       <div class="result-menu">
-        <div class="result-menu-head">\u5BFC\u51FA\u5F53\u524D\u7B5B\u9009\u7ED3\u679C</div>
+        <div class="result-menu-head">${t("\u5BFC\u51FA\u5F53\u524D\u7B5B\u9009\u7ED3\u679C")}</div>
         ${items2.map(([format, label]) => `
           <button class="result-menu-item" type="button" data-action="export-format" data-format="${format}">
             <span>${label}</span>
@@ -38062,18 +39070,18 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       </div>`;
     }
     const items = [
-      ["csv", "CSV\uFF08\u542B\u8868\u5934\uFF09"],
-      ["csv-noheader", "CSV\uFF08\u65E0\u8868\u5934\uFF09"],
-      ["tsv", "TSV\uFF08\u542B\u8868\u5934\uFF09"],
-      ["tsv-noheader", "TSV\uFF08\u65E0\u8868\u5934\uFF09"],
+      ["csv", t("CSV\uFF08\u542B\u8868\u5934\uFF09")],
+      ["csv-noheader", t("CSV\uFF08\u65E0\u8868\u5934\uFF09")],
+      ["tsv", t("TSV\uFF08\u542B\u8868\u5934\uFF09")],
+      ["tsv-noheader", t("TSV\uFF08\u65E0\u8868\u5934\uFF09")],
       ["json", "JSON"],
       ["xml", "XML"],
-      ["insert", "INSERT \u8BED\u53E5"],
-      ["update", "UPDATE \u8BED\u53E5"]
+      ["insert", t("INSERT \u8BED\u53E5")],
+      ["update", t("UPDATE \u8BED\u53E5")]
     ];
     return `
     <div class="result-menu">
-      <div class="result-menu-head">\u590D\u5236\u5F53\u524D\u7B5B\u9009\u7ED3\u679C</div>
+      <div class="result-menu-head">${t("\u590D\u5236\u5F53\u524D\u7B5B\u9009\u7ED3\u679C")}</div>
       ${items.map(([format, label]) => `
         <button class="result-menu-item" type="button" data-action="copy-format" data-format="${format}">
           <span>${label}</span>
@@ -38095,26 +39103,26 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const selected = state.resultView.selected;
     return `
     <div class="grid-edit-bar ${state.resultView.editMode ? "on" : ""}">
-      <button class="result-tool ${state.resultView.editMode ? "on" : ""}" type="button" data-action="toggle-grid-edit" title="\u5F00\u542F\u540E\u53EF\u53CC\u51FB\u5355\u5143\u683C\u7F16\u8F91">${icon("edit")}\u7F16\u8F91\u6A21\u5F0F</button>
+      <button class="result-tool ${state.resultView.editMode ? "on" : ""}" type="button" data-action="toggle-grid-edit" title="${t("\u5F00\u542F\u540E\u53EF\u53CC\u51FB\u5355\u5143\u683C\u7F16\u8F91")}">${icon("edit")}${t("\u7F16\u8F91\u6A21\u5F0F")}</button>
       ${state.resultView.editMode ? `
-        <button class="result-tool" type="button" data-action="add-grid-row" title="\u5728\u7ED3\u679C\u672B\u5C3E\u65B0\u589E\u4E00\u884C">${icon("plus")}\u65B0\u589E\u884C</button>
-        <button class="result-tool" type="button" data-action="delete-grid-row" ${selected ? "" : "disabled"} title="\u6807\u8BB0\u9009\u4E2D\u884C\u5F85\u5220\u9664">${icon("trash")}\u5220\u9664\u884C</button>
-        <button class="result-tool" type="button" data-action="undo-grid" ${state.resultView.undoStack.length ? "" : "disabled"} title="\u64A4\u9500">\u64A4\u9500</button>
-        <button class="result-tool" type="button" data-action="redo-grid" ${state.resultView.redoStack.length ? "" : "disabled"} title="\u91CD\u505A">\u91CD\u505A</button>
-        <button class="result-tool" type="button" data-action="preview-grid" ${dirty ? "" : "disabled"} title="\u9884\u89C8\u5C06\u8981\u6267\u884C\u7684 SQL">\u9884\u89C8 SQL</button>
-        <button class="result-tool primary" type="button" data-action="save-grid" ${dirty ? "" : "disabled"} title="\u4FDD\u5B58\u5168\u90E8\u53D8\u66F4">${icon("download")}\u4FDD\u5B58${dirty ? ` (${gridChanges(set).length})` : ""}</button>
-        <button class="result-tool" type="button" data-action="discard-grid" ${dirty ? "" : "disabled"} title="\u653E\u5F03\u5168\u90E8\u672A\u4FDD\u5B58\u4FEE\u6539">\u653E\u5F03</button>
+        <button class="result-tool" type="button" data-action="add-grid-row" title="${t("\u5728\u7ED3\u679C\u672B\u5C3E\u65B0\u589E\u4E00\u884C")}">${icon("plus")}${t("\u65B0\u589E\u884C")}</button>
+        <button class="result-tool" type="button" data-action="delete-grid-row" ${selected ? "" : "disabled"} title="${t("\u6807\u8BB0\u9009\u4E2D\u884C\u5F85\u5220\u9664")}">${icon("trash")}${t("\u5220\u9664\u884C")}</button>
+        <button class="result-tool" type="button" data-action="undo-grid" ${state.resultView.undoStack.length ? "" : "disabled"} title="${t("\u64A4\u9500")}">${t("\u64A4\u9500")}</button>
+        <button class="result-tool" type="button" data-action="redo-grid" ${state.resultView.redoStack.length ? "" : "disabled"} title="${t("\u91CD\u505A")}">${t("\u91CD\u505A")}</button>
+        <button class="result-tool" type="button" data-action="preview-grid" ${dirty ? "" : "disabled"} title="${t("\u9884\u89C8\u5C06\u8981\u6267\u884C\u7684 SQL")}">${t("\u9884\u89C8 SQL")}</button>
+        <button class="result-tool primary" type="button" data-action="save-grid" ${dirty ? "" : "disabled"} title="${t("\u4FDD\u5B58\u5168\u90E8\u53D8\u66F4")}">${icon("download")}${t("\u4FDD\u5B58")}${dirty ? ` (${gridChanges(set).length})` : ""}</button>
+        <button class="result-tool" type="button" data-action="discard-grid" ${dirty ? "" : "disabled"} title="${t("\u653E\u5F03\u5168\u90E8\u672A\u4FDD\u5B58\u4FEE\u6539")}">${t("\u653E\u5F03")}</button>
       ` : ""}
     </div>`;
   }
   function renderResultStatus(result, total) {
-    const affected = Number(result.affectedRows) > 0 ? `<span><b>${fmtNumber(result.affectedRows)}</b> \u884C\u53D7\u5F71\u54CD</span>` : "";
-    const messages = (result.messages || []).filter(Boolean);
-    const messageText = messages.length ? `<span class="result-message" title="${esc(messages.join("\n"))}">${esc(messages[0])}</span>` : "";
-    const warning = result.truncated ? `<span class="warn">\u7ED3\u679C\u5DF2\u622A\u65AD</span>` : "";
+    const affected = Number(result.affectedRows) > 0 ? `<span><b>${fmtNumber(result.affectedRows)}</b> ${t("\u884C\u53D7\u5F71\u54CD")}</span>` : "";
+    const messages2 = (result.messages || []).filter(Boolean);
+    const messageText = messages2.length ? `<span class="result-message" title="${esc(messages2.join("\n"))}">${esc(messages2[0])}</span>` : "";
+    const warning = result.truncated ? `<span class="warn">${t("\u7ED3\u679C\u5DF2\u622A\u65AD")}</span>` : "";
     const time = Number.isFinite(Number(result.executionTime)) ? `<span class="result-time"><b>${fmtNumber(result.executionTime)}</b> ms</span>` : "";
     return `
-    <span class="result-count" id="resultCount">${state.resultView.filter ? `\u5339\u914D ${fmtNumber(total)} \u884C` : `\u5171 ${fmtNumber(total)} \u884C`}</span>
+    <span class="result-count" id="resultCount">${state.resultView.filter ? `${t("\u5339\u914D")} ${fmtNumber(total)} ${t("\u884C")}` : `${t("\u5171")} ${fmtNumber(total)} ${t("\u884C")}`}</span>
     ${time}${warning}${affected}${messageText}`;
   }
   function renderResult() {
@@ -38128,7 +39136,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       <div class="result-view">
         ${renderSqlEcho()}
         <div class="result-error">
-          <b>\u67E5\u8BE2\u5931\u8D25</b>
+          <b>${t("\u67E5\u8BE2\u5931\u8D25")}</b>
           <pre>${esc(state.query.error)}</pre>
         </div>
       </div>`;
@@ -38147,7 +39155,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const sets = resultSets();
     const index = Math.min(state.query.resultIndex, sets.length - 1);
     const active = sets[index];
-    const tabs = sets.length > 1 ? `<div class="result-tabs">${sets.map((_, i) => `<button class="result-tab ${i === index ? "on" : ""}" type="button" data-action="result-set" data-index="${i}">\u7ED3\u679C ${i + 1}</button>`).join("")}</div>` : "";
+    const tabs = sets.length > 1 ? `<div class="result-tabs">${sets.map((_, i) => `<button class="result-tab ${i === index ? "on" : ""}" type="button" data-action="result-set" data-index="${i}">${t("\u7ED3\u679C")} ${i + 1}</button>`).join("")}</div>` : "";
     const total = filteredResultRows(active).length;
     const hasFilters = Object.values(state.resultView.columnFilters).some(isColumnFilterActive);
     const toolbar = active.columns.length ? `
@@ -38155,26 +39163,26 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         ${tabs}
         <label class="result-filter">
           ${icon("search")}
-          <input id="resultFilter" type="search" placeholder="\u7B5B\u9009\u7ED3\u679C" value="${esc(state.resultView.filter)}" autocomplete="off" spellcheck="false">
+          <input id="resultFilter" type="search" placeholder="${t("\u7B5B\u9009\u7ED3\u679C")}" value="${esc(state.resultView.filter)}" autocomplete="off" spellcheck="false">
         </label>
-        <button class="result-tool ${state.resultView.filterRow ? "on" : ""}" type="button" data-action="toggle-filter-row" title="\u6309\u5217\u7B5B\u9009">${icon("filter")}\u5217\u7B5B\u9009</button>
-        <div class="view-switch" role="group" aria-label="\u7ED3\u679C\u89C6\u56FE">
-          <button type="button" class="${state.resultView.view === "table" ? "on" : ""}" data-action="view-mode" data-view="table" title="\u8868\u683C\u89C6\u56FE">\u8868\u683C</button>
-          <button type="button" class="${state.resultView.view === "json" ? "on" : ""}" data-action="view-mode" data-view="json" title="JSON \u89C6\u56FE">JSON</button>
+        <button class="result-tool ${state.resultView.filterRow ? "on" : ""}" type="button" data-action="toggle-filter-row" title="${t("\u6309\u5217\u7B5B\u9009")}">${icon("filter")}${t("\u5217\u7B5B\u9009")}</button>
+        <div class="view-switch" role="group" aria-label="${t("\u7ED3\u679C\u89C6\u56FE")}">
+          <button type="button" class="${state.resultView.view === "table" ? "on" : ""}" data-action="view-mode" data-view="table" title="${t("\u8868\u683C\u89C6\u56FE")}">${t("\u8868\u683C")}</button>
+          <button type="button" class="${state.resultView.view === "json" ? "on" : ""}" data-action="view-mode" data-view="json" title="${t("JSON \u89C6\u56FE")}">JSON</button>
         </div>
         <div class="result-menu-anchor">
-          <button class="result-tool ${state.resultView.menu === "columns" ? "on" : ""}" type="button" data-action="result-menu" data-menu="columns">${icon("columns")}\u5217</button>
+          <button class="result-tool ${state.resultView.menu === "columns" ? "on" : ""}" type="button" data-action="result-menu" data-menu="columns">${icon("columns")}${t("\u5217")}</button>
           ${state.resultView.menu === "columns" ? renderResultMenu(active, "columns") : ""}
         </div>
         <div class="result-menu-anchor">
-          <button class="result-tool ${state.resultView.menu === "copy" ? "on" : ""}" type="button" data-action="result-menu" data-menu="copy">${icon("copy")}\u590D\u5236</button>
+          <button class="result-tool ${state.resultView.menu === "copy" ? "on" : ""}" type="button" data-action="result-menu" data-menu="copy">${icon("copy")}${t("\u590D\u5236")}</button>
           ${state.resultView.menu === "copy" ? renderResultMenu(active, "copy") : ""}
         </div>
         <div class="result-menu-anchor">
-          <button class="result-tool ${state.resultView.menu === "export" ? "on" : ""}" type="button" data-action="result-menu" data-menu="export">${icon("download")}\u5BFC\u51FA</button>
+          <button class="result-tool ${state.resultView.menu === "export" ? "on" : ""}" type="button" data-action="result-menu" data-menu="export">${icon("download")}${t("\u5BFC\u51FA")}</button>
           ${state.resultView.menu === "export" ? renderResultMenu(active, "export") : ""}
         </div>
-        ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">\u6E05\u7A7A\u5217\u7B5B\u9009</button>` : ""}
+        ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">${t("\u6E05\u7A7A\u5217\u7B5B\u9009")}</button>` : ""}
         <div class="grid-edit-slot" id="gridEditSlot">${renderGridEditBar(active)}</div>
         <span class="pane-spacer"></span>
         ${renderResultStatus(result, total)}
@@ -38183,8 +39191,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     <div class="result-view">
       ${renderSqlEcho()}
       ${toolbar}
-      ${active.columns.length ? `<div class="result-body"><div class="result-main" id="resultMain"></div><aside class="quick-view" id="quickView" hidden></aside></div><div class="result-foot" id="resultFoot"></div>` : `<div class="result-empty"><b>\u8BED\u53E5\u6267\u884C\u5B8C\u6210</b><span>${Number(result.affectedRows) > 0 ? `${fmtNumber(result.affectedRows)} \u884C\u53D7\u5F71\u54CD\u3002` : "\u6CA1\u6709\u8FD4\u56DE\u7ED3\u679C\u96C6\u3002"}</span></div>`}
-      ${result.truncated ? `<div class="more-rows">\u7ED3\u679C\u5DF2\u6309 LIMIT \u622A\u65AD\uFF0C\u53EF\u5728\u7F16\u8F91\u5668\u4E0A\u65B9\u8C03\u6574\u884C\u6570\u4E0A\u9650\u3002</div>` : ""}
+      ${active.columns.length ? `<div class="result-body"><div class="result-main" id="resultMain"></div><aside class="quick-view" id="quickView" hidden></aside></div><div class="result-foot" id="resultFoot"></div>` : `<div class="result-empty"><b>${t("\u8BED\u53E5\u6267\u884C\u5B8C\u6210")}</b><span>${Number(result.affectedRows) > 0 ? `${fmtNumber(result.affectedRows)} ${t("\u884C\u53D7\u5F71\u54CD\u3002")}` : t("\u6CA1\u6709\u8FD4\u56DE\u7ED3\u679C\u96C6\u3002")}</span></div>`}
+      ${result.truncated ? `<div class="more-rows">${t("\u7ED3\u679C\u5DF2\u6309 LIMIT \u622A\u65AD\uFF0C\u53EF\u5728\u7F16\u8F91\u5668\u4E0A\u65B9\u8C03\u6574\u884C\u6570\u4E0A\u9650\u3002")}</div>` : ""}
     </div>`;
     renderResultTable();
   }
@@ -38195,10 +39203,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const needsValue = !spec || spec.needsValue;
     return `
     <div class="col-filter">
-      <select data-action="filter-operator" data-index="${index}" title="\u7B5B\u9009\u65B9\u5F0F">
+      <select data-action="filter-operator" data-index="${index}" title="${t("\u7B5B\u9009\u65B9\u5F0F")}">
         ${COLUMN_FILTER_OPERATORS.map((item) => `<option value="${item.value}" ${item.value === filter.operator ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
       </select>
-      <input type="search" data-action="filter-value" data-index="${index}" value="${esc(filter.value || "")}" placeholder="${needsValue ? "\u8F93\u5165\u7B5B\u9009\u503C" : "\u65E0\u9700\u8F93\u5165"}" ${needsValue ? "" : "disabled"} autocomplete="off" spellcheck="false">
+      <input type="search" data-action="filter-value" data-index="${index}" value="${esc(filter.value || "")}" placeholder="${needsValue ? t("\u8F93\u5165\u7B5B\u9009\u503C") : t("\u65E0\u9700\u8F93\u5165")}" ${needsValue ? "" : "disabled"} autocomplete="off" spellcheck="false">
     </div>`;
   }
   function renderResultHeader(set, columns) {
@@ -38209,7 +39217,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       const mark = sorted ? `${sorted.direction === "asc" ? "\u2191" : "\u2193"}${state.resultView.sort.length > 1 ? position : ""}` : "";
       return `
       <th class="${column?.isPrimaryKey ? "pk" : ""} ${sorted ? "sorted" : ""}">
-        <button class="th-sort-btn" type="button" data-action="sort-column" data-index="${index}" title="\u6309 ${esc(columnName(column))} \u6392\u5E8F\uFF1BShift \u70B9\u51FB\u8FFD\u52A0\u591A\u5217\u6392\u5E8F">
+        <button class="th-sort-btn" type="button" data-action="sort-column" data-index="${index}" title="${t("\u6309")} ${esc(columnName(column))} ${t("\u6392\u5E8F\uFF1BShift \u70B9\u51FB\u8FFD\u52A0\u591A\u5217\u6392\u5E8F")}">
           <span class="th-name">${esc(columnName(column))}</span>
           ${columnType(column) ? `<span class="th-type">${esc(columnType(column))}</span>` : ""}
           <span class="th-sort">${mark}</span>
@@ -38232,7 +39240,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const editing = state.resultView.editMode ? state.resultView.editingCell : null;
     const body = pageRows.map((item) => `
     <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""} ${item.status === "added" ? "row-added" : ""} ${item.status === "modified" ? "row-modified" : ""} ${item.status === "deleted" ? "row-deleted" : ""}">
-      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="${item.status === "added" ? "\u65B0\u589E\u884C" : "\u6253\u5F00\u884C\u8BE6\u60C5"}">${item.status === "added" ? "+" : item.index + 1}</td>
+      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="${item.status === "added" ? t("\u65B0\u589E\u884C") : t("\u6253\u5F00\u884C\u8BE6\u60C5")}">${item.status === "added" ? "+" : item.index + 1}</td>
       ${columns.map((col) => {
       const cell = item.row[col];
       const selected = state.resultView.selected?.row === item.index && state.resultView.selected?.col === col;
@@ -38263,7 +39271,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           <tr><th class="rownum">#</th>${header}</tr>
           ${renderResultFilterRow(set, columns)}
         </thead>
-        <tbody>${body || `<tr><td colspan="${columns.length + 1}"><span class="muted">\u6CA1\u6709\u5339\u914D\u7684\u6570\u636E\u884C</span></td></tr>`}</tbody>
+        <tbody>${body || `<tr><td colspan="${columns.length + 1}"><span class="muted">${t("\u6CA1\u6709\u5339\u914D\u7684\u6570\u636E\u884C")}</span></td></tr>`}</tbody>
       </table>
     </div>`;
   }
@@ -38312,14 +39320,14 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     host.hidden = false;
     host.innerHTML = `
     <div class="quick-head">
-      <b>${item.status === "added" ? "\u65B0\u589E\u884C" : `\u884C ${rowIndex + 1}`}</b>
+      <b>${item.status === "added" ? t("\u65B0\u589E\u884C") : `${t("\u884C")} ${rowIndex + 1}`}</b>
       <span class="pane-spacer"></span>
-      <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="\u590D\u5236\u6574\u884C JSON">${icon("copy")}</button>
-      <button class="ibtn sm" type="button" data-action="close-quick" title="\u5173\u95ED\u884C\u8BE6\u60C5">${icon("close")}</button>
+      <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="${t("\u590D\u5236\u6574\u884C JSON")}">${icon("copy")}</button>
+      <button class="ibtn sm" type="button" data-action="close-quick" title="${t("\u5173\u95ED\u884C\u8BE6\u60C5")}">${icon("close")}</button>
     </div>
     <label class="qv-search">
       ${icon("search")}
-      <input id="quickFilter" type="search" placeholder="\u7B5B\u9009\u5B57\u6BB5" value="${esc(state.resultView.quickFilter)}" autocomplete="off" spellcheck="false">
+      <input id="quickFilter" type="search" placeholder="${t("\u7B5B\u9009\u5B57\u6BB5")}" value="${esc(state.resultView.quickFilter)}" autocomplete="off" spellcheck="false">
     </label>
     <div class="qv-fields">
       ${fields.length ? fields.map((field) => `
@@ -38329,10 +39337,10 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
             ${field.column?.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
             ${columnType(field.column) ? `<em>${esc(columnType(field.column))}</em>` : ""}
             <span class="pane-spacer"></span>
-            <button class="ibtn sm" type="button" data-action="copy-field" data-row="${rowIndex}" data-col="${field.index}" title="\u590D\u5236\u5B57\u6BB5\u503C">${icon("copy")}</button>
+            <button class="ibtn sm" type="button" data-action="copy-field" data-row="${rowIndex}" data-col="${field.index}" title="${t("\u590D\u5236\u5B57\u6BB5\u503C")}">${icon("copy")}</button>
           </div>
           <pre class="qv-value ${field.value === null || field.value === void 0 ? "null" : ""}">${esc(detailValueText(field.value))}</pre>
-        </div>`).join("") : `<div class="sec-empty">\u6CA1\u6709\u5339\u914D\u7684\u5B57\u6BB5</div>`}
+        </div>`).join("") : `<div class="sec-empty">${t("\u6CA1\u6709\u5339\u914D\u7684\u5B57\u6BB5")}</div>`}
     </div>`;
   }
   function renderResultTable() {
@@ -38349,7 +39357,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const start = (state.resultView.page - 1) * state.resultView.pageSize;
     const pageRows = rows.slice(start, start + state.resultView.pageSize);
     if (!columns.length) {
-      main.innerHTML = `<div class="result-empty"><b>\u6240\u6709\u5217\u5DF2\u9690\u85CF</b><span>\u5728\u201C\u5217\u201D\u83DC\u5355\u4E2D\u91CD\u65B0\u52FE\u9009\u9700\u8981\u5C55\u793A\u7684\u5B57\u6BB5\u3002</span></div>`;
+      main.innerHTML = `<div class="result-empty"><b>${t("\u6240\u6709\u5217\u5DF2\u9690\u85CF")}</b><span>${t("\u5728\u201C\u5217\u201D\u83DC\u5355\u4E2D\u91CD\u65B0\u52FE\u9009\u9700\u8981\u5C55\u793A\u7684\u5B57\u6BB5\u3002")}</span></div>`;
     } else if (state.resultView.view === "json") {
       main.innerHTML = renderResultJson(set, columns, pageRows);
     } else {
@@ -38360,20 +39368,20 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const from = total ? start + 1 : 0;
     const to = Math.min(start + state.resultView.pageSize, total);
     foot.innerHTML = `
-    <span>\u663E\u793A ${fmtNumber(from)}\u2013${fmtNumber(to)} / ${fmtNumber(total)} \u884C</span>
-    ${state.resultView.view === "json" ? '<span class="muted">JSON \u89C6\u56FE\u6309\u5F53\u524D\u9875\u5C55\u793A</span>' : ""}
+    <span>${t("\u663E\u793A")} ${fmtNumber(from)}\u2013${fmtNumber(to)} / ${fmtNumber(total)} ${t("\u884C")}</span>
+    ${state.resultView.view === "json" ? `<span class="muted">${t("JSON \u89C6\u56FE\u6309\u5F53\u524D\u9875\u5C55\u793A")}</span>` : ""}
     <span class="pane-spacer"></span>
-    <label class="foot-pick">\u6BCF\u9875
+    <label class="foot-pick">${t("\u6BCF\u9875")}
       <select id="resultPageSize">
         ${[100, 500, 1e3, 5e3].map((size) => `<option value="${size}" ${size === state.resultView.pageSize ? "selected" : ""}>${size}</option>`).join("")}
       </select>
     </label>
-    <button class="ibtn sm" type="button" data-action="result-page" data-dir="prev" ${state.resultView.page <= 1 ? "disabled" : ""} title="\u4E0A\u4E00\u9875">${icon("chevronRight", false)}</button>
+    <button class="ibtn sm" type="button" data-action="result-page" data-dir="prev" ${state.resultView.page <= 1 ? "disabled" : ""} title="${t("\u4E0A\u4E00\u9875")}">${icon("chevronRight", false)}</button>
     <span class="foot-page">${state.resultView.page} / ${pages}</span>
-    <button class="ibtn sm" type="button" data-action="result-page" data-dir="next" ${state.resultView.page >= pages ? "disabled" : ""} title="\u4E0B\u4E00\u9875">${icon("chevronRight")}</button>`;
+    <button class="ibtn sm" type="button" data-action="result-page" data-dir="next" ${state.resultView.page >= pages ? "disabled" : ""} title="${t("\u4E0B\u4E00\u9875")}">${icon("chevronRight")}</button>`;
     const count = document.getElementById("resultCount");
     if (count) {
-      count.textContent = state.resultView.filter ? `\u5339\u914D ${fmtNumber(total)} \u884C` : `\u5171 ${fmtNumber(total)} \u884C`;
+      count.textContent = state.resultView.filter ? `${t("\u5339\u914D")} ${fmtNumber(total)} ${t("\u884C")}` : `${t("\u5171")} ${fmtNumber(total)} ${t("\u884C")}`;
     }
     const editSlot = document.getElementById("gridEditSlot");
     if (editSlot) {
@@ -38451,7 +39459,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       if (state.consoleTab === "history") {
         renderHistory();
       }
-    }).catch(() => toast("\u6267\u884C\u5386\u53F2\u4FDD\u5B58\u5931\u8D25", "err"));
+    }).catch(() => toast(t("\u6267\u884C\u5386\u53F2\u4FDD\u5B58\u5931\u8D25"), "err"));
   }
   async function clearHistory() {
     state.history = [];
@@ -38464,29 +39472,29 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       dom.legacyConsole.innerHTML = `
       <div class="logs-empty">
         ${icon("history")}
-        <b>\u6682\u65E0\u6267\u884C\u5386\u53F2</b>
-        <span>\u6BCF\u6B21\u6267\u884C SQL \u540E\u4F1A\u8BB0\u5F55\u8BED\u53E5\u3001\u8017\u65F6\u4E0E\u7ED3\u679C\u884C\u6570\u3002</span>
+        <b>${t("\u6682\u65E0\u6267\u884C\u5386\u53F2")}</b>
+        <span>${t("\u6BCF\u6B21\u6267\u884C SQL \u540E\u4F1A\u8BB0\u5F55\u8BED\u53E5\u3001\u8017\u65F6\u4E0E\u7ED3\u679C\u884C\u6570\u3002")}</span>
       </div>`;
       return;
     }
     dom.legacyConsole.innerHTML = `
     <div class="history-view">
       ${state.history.map((item) => `
-        <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="\u8F7D\u5165\u5230\u7F16\u8F91\u5668">
+        <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="${t("\u8F7D\u5165\u5230\u7F16\u8F91\u5668")}">
           <span class="history-time">${formatLogTime(item.at)}</span>
           <span class="history-main">
             <code class="history-sql">${esc(String(item.sql || "").replace(/\s+/g, " ").slice(0, 240))}</code>
             <span class="history-meta">
               <span>${esc(item.connection || "")}</span>
               ${item.database ? `<span>${esc(item.database)}</span>` : ""}
-              <span>${item.error ? "\u5931\u8D25" : `${fmtNumber(item.rows)} \u884C`}</span>
+              <span>${item.error ? t("\u5931\u8D25") : `${fmtNumber(item.rows)} ${t("\u884C")}`}</span>
               <span>${fmtNumber(item.ms)} ms</span>
             </span>
             ${item.error ? `<span class="history-error">${esc(item.error)}</span>` : ""}
           </span>
           <span class="history-actions">
-            <button class="ibtn" type="button" data-action="history-run" data-id="${esc(item.id)}" title="\u91CD\u65B0\u6267\u884C">${icon("play", true)}</button>
-            <button class="ibtn" type="button" data-action="history-copy" data-id="${esc(item.id)}" title="\u590D\u5236 SQL">${icon("copy")}</button>
+            <button class="ibtn" type="button" data-action="history-run" data-id="${esc(item.id)}" title="${t("\u91CD\u65B0\u6267\u884C")}">${icon("play", true)}</button>
+            <button class="ibtn" type="button" data-action="history-copy" data-id="${esc(item.id)}" title="${t("\u590D\u5236 SQL")}">${icon("copy")}</button>
           </span>
         </div>`).join("")}
     </div>`;
@@ -38510,7 +39518,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   function renderLogs() {
     showLegacyConsole();
     if (!state.logs.length) {
-      dom.legacyConsole.innerHTML = `<div class="logs-empty">${icon("empty")}<b>\u6682\u65E0\u65E5\u5FD7</b><span>\u8FDE\u63A5\u3001\u67E5\u8BE2\u4E0E\u9519\u8BEF\u4FE1\u606F\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002</span></div>`;
+      dom.legacyConsole.innerHTML = `<div class="logs-empty">${icon("empty")}<b>${t("\u6682\u65E0\u65E5\u5FD7")}</b><span>${t("\u8FDE\u63A5\u3001\u67E5\u8BE2\u4E0E\u9519\u8BEF\u4FE1\u606F\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002")}</span></div>`;
       return;
     }
     dom.legacyConsole.innerHTML = `
@@ -38537,8 +39545,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     state.logsController?.abort();
     state.logsController = null;
     dom.globalDot.dataset.state = "err";
-    dom.globalStatus.textContent = "\u4F1A\u8BDD\u5DF2\u5931\u6548";
-    persistentNotice("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens", "err");
+    dom.globalStatus.textContent = t("\u4F1A\u8BDD\u5DF2\u5931\u6548");
+    persistentNotice(t("\u9875\u9762\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u4ECE magpie \u4FA7\u680F\u91CD\u65B0\u6253\u5F00 Sqlens"), "err");
   }
   async function connectLogs() {
     clearTimeout(logRetryTimer);
@@ -38589,12 +39597,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   async function openSavedQuery(connectionId, name2) {
     const query = findSavedQuery(connectionId, name2);
     if (!query) {
-      toast("\u6536\u85CF SQL \u4E0D\u5B58\u5728\uFF0C\u53EF\u80FD\u5DF2\u88AB\u5176\u4ED6\u7F16\u8F91\u5668\u5220\u9664", "err");
+      toast(t("\u6536\u85CF SQL \u4E0D\u5B58\u5728\uFF0C\u53EF\u80FD\u5DF2\u88AB\u5176\u4ED6\u7F16\u8F91\u5668\u5220\u9664"), "err");
       await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
       return;
     }
     addEditorTab(query.sql, query.name);
-    toast(`\u5DF2\u6253\u5F00\u6536\u85CF\u300C${query.name}\u300D`, "ok");
+    toast(`${t("\u5DF2\u6253\u5F00\u6536\u85CF\u300C")}${query.name}${t("\u300D")}`, "ok");
     const conn = state.connections.find((item) => item.id === connectionId);
     if (!conn || conn.id === state.activeId) {
       return;
@@ -38602,7 +39610,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     if (conn.connected) {
       await selectConnection(conn.id);
     } else {
-      toast(`\u8BE5\u6536\u85CF\u5C5E\u4E8E\u300C${conn.name}\u300D\uFF0C\u8FD0\u884C\u524D\u8BF7\u5148\u8FDE\u63A5`, "");
+      toast(`${t("\u8BE5\u6536\u85CF\u5C5E\u4E8E\u300C")}${conn.name}${t("\u300D\uFF0C\u8FD0\u884C\u524D\u8BF7\u5148\u8FDE\u63A5")}`, "");
     }
   }
   function defaultQueryName(sql2) {
@@ -38612,20 +39620,20 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   function saveCurrentQuery() {
     const conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u8FDE\u63A5", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u8FDE\u63A5"), "err");
       return;
     }
     const sql2 = editor.getValue();
     if (!sql2.trim()) {
-      toast("\u5F53\u524D\u6CA1\u6709\u53EF\u6536\u85CF\u7684 SQL", "err");
+      toast(t("\u5F53\u524D\u6CA1\u6709\u53EF\u6536\u85CF\u7684 SQL"), "err");
       return;
     }
     openPrompt({
-      title: "\u6536\u85CF SQL",
-      label: `\u4FDD\u5B58\u5230\u300C${conn.name}\u300D`,
+      title: t("\u6536\u85CF SQL"),
+      label: `${t("\u4FDD\u5B58\u5230\u300C")}${conn.name}${t("\u300D")}`,
       value: defaultQueryName(sql2),
-      placeholder: "\u6536\u85CF\u540D\u79F0",
-      confirmText: "\u6536\u85CF",
+      placeholder: t("\u6536\u85CF\u540D\u79F0"),
+      confirmText: t("\u6536\u85CF"),
       onConfirm: async (name2) => {
         const data = await api("/saved-queries", {
           method: "POST",
@@ -38634,24 +39642,24 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         closeModal();
         state.sectionCollapsed.delete("saved");
         await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
-        toast(`\u5DF2\u6536\u85CF\u300C${data.query?.name || name2}\u300D`, "ok");
+        toast(`${t("\u5DF2\u6536\u85CF\u300C")}${data.query?.name || name2}${t("\u300D")}`, "ok");
       }
     });
   }
   function renameSavedQuery(connectionId, name2) {
     openPrompt({
-      title: "\u91CD\u547D\u540D\u6536\u85CF",
-      label: "\u6536\u85CF\u540D\u79F0",
+      title: t("\u91CD\u547D\u540D\u6536\u85CF"),
+      label: t("\u6536\u85CF\u540D\u79F0"),
       value: name2,
-      placeholder: "\u6536\u85CF\u540D\u79F0",
-      confirmText: "\u4FDD\u5B58",
+      placeholder: t("\u6536\u85CF\u540D\u79F0"),
+      confirmText: t("\u4FDD\u5B58"),
       onConfirm: async (nextName) => {
         if (nextName !== name2) {
           await api(`/saved-queries/${encodeURIComponent(connectionId)}/${encodeURIComponent(name2)}`, {
             method: "PATCH",
             body: { name: nextName }
           });
-          toast("\u6536\u85CF\u5DF2\u91CD\u547D\u540D", "ok");
+          toast(t("\u6536\u85CF\u5DF2\u91CD\u547D\u540D"), "ok");
         }
         closeModal();
         await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
@@ -38660,16 +39668,16 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   }
   function deleteSavedQuery(connectionId, name2) {
     openConfirm({
-      title: "\u5220\u9664\u6536\u85CF",
-      message: `\u786E\u5B9A\u5220\u9664\u300C${name2}\u300D\uFF1F\u5171\u4EAB\u6536\u85CF\u6587\u4EF6\u4F1A\u4E00\u5E76\u5220\u9664\u3002`,
-      confirmText: "\u5220\u9664",
+      title: t("\u5220\u9664\u6536\u85CF"),
+      message: `${t("\u786E\u5B9A\u5220\u9664\u300C")}${name2}${t("\u300D\uFF1F\u5171\u4EAB\u6536\u85CF\u6587\u4EF6\u4F1A\u4E00\u5E76\u5220\u9664\u3002")}`,
+      confirmText: t("\u5220\u9664"),
       onConfirm: async () => {
         await api(`/saved-queries/${encodeURIComponent(connectionId)}/${encodeURIComponent(name2)}`, {
           method: "DELETE"
         });
         closeModal();
         await loadSavedQueries().catch((error) => toast(error.message || String(error), "err"));
-        toast("\u6536\u85CF\u5DF2\u5220\u9664", "ok");
+        toast(t("\u6536\u85CF\u5DF2\u5220\u9664"), "ok");
       }
     });
   }
@@ -38677,7 +39685,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     let busy = false;
     dom.modal.innerHTML = `
     <div class="modal-head">${esc(options2.title)}
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
       <label class="prompt-field">
@@ -38686,8 +39694,8 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       </label>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn primary" type="button" id="promptConfirm">${esc(options2.confirmText || "\u786E\u5B9A")}</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn primary" type="button" id="promptConfirm">${esc(options2.confirmText || t("\u786E\u5B9A"))}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     const input = dom.modal.querySelector("#promptInput");
@@ -38729,12 +39737,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     let busy = false;
     dom.modal.innerHTML = `
     <div class="modal-head">${esc(options2.title)}
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body"><p class="modal-note">${esc(options2.message)}</p></div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn danger" type="button" id="confirmAction">${esc(options2.confirmText || "\u786E\u5B9A")}</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn danger" type="button" id="confirmAction">${esc(options2.confirmText || t("\u786E\u5B9A"))}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     const confirm = dom.modal.querySelector("#confirmAction");
@@ -38764,34 +39772,34 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }
     state.settings = settings;
     dom.modal.innerHTML = `
-    <div class="modal-head">\u8BBE\u7F6E
-      <button class="ibtn" type="button" data-close title="\u5173\u95ED">${icon("close")}</button>
+    <div class="modal-head">${t("\u8BBE\u7F6E")}
+      <button class="ibtn" type="button" data-close title="${t("\u5173\u95ED")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">AI \u5DE5\u5177\u9ED8\u8BA4\u53EA\u8BFB\uFF1B\u9875\u9762\u624B\u52A8\u6267\u884C\u4ECD\u53D7\u5B89\u5168\u6A21\u5F0F\u7EA6\u675F\u3002\u5199\u8BED\u53E5\u9ED8\u8BA4\u5173\u95ED\uFF0C\u9884\u89C8\u7C7B\u53C2\u6570\u4FDD\u5B58\u540E\u7ACB\u5373\u4F5C\u7528\u4E8E\u5DF2\u6253\u5F00\u7684\u8FDE\u63A5\u3002</p>
-      ${switchField("readOnly", "AI \u53EA\u8BFB", "\u5DE5\u5177\u53EA\u5141\u8BB8\u6267\u884C SELECT \u7B49\u53EA\u8BFB\u8BED\u53E5\u3002", settings.readOnly)}
-      ${switchField("allowWrite", "\u5141\u8BB8\u5199\u8BED\u53E5", "\u5141\u8BB8\u5DE5\u5177\u6267\u884C INSERT\u3001UPDATE\u3001DELETE\uFF1BUPDATE/DELETE \u5FC5\u987B\u5E26 WHERE\u3002", settings.allowWrite)}
-      ${switchField("allowDdl", "\u5141\u8BB8 DDL", "\u5141\u8BB8\u5DE5\u5177\u6267\u884C CREATE\u3001ALTER\u3001DROP \u7B49\u7ED3\u6784\u53D8\u66F4\u3002", settings.allowDdl)}
-      ${switchField("maskSensitiveColumns", "\u63A9\u7801\u654F\u611F\u5217", "\u5DE5\u5177\u7ED3\u679C\u4E2D\u7684\u5BC6\u7801\u3001token \u7B49\u5217\u81EA\u52A8\u66FF\u6362\u4E3A\u63A9\u7801\u3002", settings.maskSensitiveColumns)}
-      ${switchField("safeMode", "\u9875\u9762\u5B89\u5168\u6A21\u5F0F", "\u9875\u9762\u6267\u884C\u5199\u8BED\u53E5\u6216\u7ED3\u6784\u53D8\u66F4\u524D\u8981\u6C42\u4E8C\u6B21\u786E\u8BA4\u3002", settings.safeMode)}
-      ${switchField("autoSaveQueries", "\u81EA\u52A8\u6536\u85CF SQL", "\u6BCF\u6B21\u8FD0\u884C\u524D\u628A\u5F53\u524D SQL \u5199\u5165\u6536\u85CF\u76EE\u5F55\uFF1B\u540C\u4E00\u8FDE\u63A5\u4E0B\u76F8\u540C SQL \u4E0D\u91CD\u590D\u4FDD\u5B58\u3002", settings.autoSaveQueries)}
-      ${switchField("autoUppercaseKeywords", "\u81EA\u52A8\u5927\u5199\u5173\u952E\u5B57", "\u8F93\u5165\u7A7A\u683C\u3001\u62EC\u53F7\u6216\u9017\u53F7\u540E\uFF0C\u628A\u521A\u8F93\u5165\u7684 SQL \u5173\u952E\u5B57\u8F6C\u4E3A\u5927\u5199\u3002", settings.autoUppercaseKeywords)}
-      ${numberField("maxRows", "\u9ED8\u8BA4\u884C\u6570\u4E0A\u9650", "\u5DE5\u5177\u4E0E\u67E5\u8BE2\u7684\u9ED8\u8BA4\u6700\u5927\u8FD4\u56DE\u884C\u6570\u3002", settings.maxRows, 1)}
-      ${numberField("timeoutMs", "\u67E5\u8BE2\u8D85\u65F6\uFF08\u6BEB\u79D2\uFF09", "\u8D85\u8FC7\u8BE5\u65F6\u95F4\u540E\u53D6\u6D88\u67E5\u8BE2\uFF0C\u6700\u5C0F 1000\u3002", settings.timeoutMs, 1e3)}
-      ${numberField("defaultRowsPerPage", "\u7ED3\u679C\u6BCF\u9875\u884C\u6570", "\u7ED3\u679C\u8868\u683C\u9ED8\u8BA4\u6BCF\u9875\u5C55\u793A\u7684\u884C\u6570\uFF0C\u6700\u5C0F 10\u3002", settings.defaultRowsPerPage, 10)}
-      ${numberField("redisScanCount", "Redis \u626B\u63CF\u6279\u91CF", "Redis \u6D4F\u89C8\u952E\u65F6\u6BCF\u6279 SCAN \u7684\u6570\u91CF\u3002", settings.redisScanCount, 1)}
-      ${numberField("redisMaxValuePreview", "Redis \u503C\u9884\u89C8\u5B57\u8282", "Redis \u5B57\u7B26\u4E32\u503C\u5728\u7ED3\u679C\u4E2D\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002", settings.redisMaxValuePreview, 0)}
-      ${numberField("clickhouseStringMaxBytes", "ClickHouse \u5B57\u7B26\u4E32\u9884\u89C8", "ClickHouse \u5B57\u7B26\u4E32\u5217\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002", settings.clickhouseStringMaxBytes, 0)}
-      ${arrayField("mcpAllowedConnections", "AI \u53EF\u7528\u8FDE\u63A5", "\u6309\u8FDE\u63A5 id \u6216\u540D\u79F0\u9650\u5236 AI \u8BBF\u95EE\uFF1B\u7559\u7A7A\u8868\u793A\u5141\u8BB8\u5168\u90E8\u8FDE\u63A5\u3002", settings.mcpAllowedConnections, "\u4F8B\u5982 prod-mysql, \u6D4B\u8BD5\u5E93")}
-      ${arrayField("mcpBlockedTables", "AI \u7981\u6B62\u8868", "\u6309\u88F8\u8868\u540D\u6216 schema.table \u62E6\u622A AI \u67E5\u8BE2\uFF1B\u7559\u7A7A\u8868\u793A\u4E0D\u9650\u5236\u3002", settings.mcpBlockedTables, "\u4F8B\u5982 users, public.orders")}
+      <p class="modal-note">${t("AI \u5DE5\u5177\u9ED8\u8BA4\u53EA\u8BFB\uFF1B\u9875\u9762\u624B\u52A8\u6267\u884C\u4ECD\u53D7\u5B89\u5168\u6A21\u5F0F\u7EA6\u675F\u3002\u5199\u8BED\u53E5\u9ED8\u8BA4\u5173\u95ED\uFF0C\u9884\u89C8\u7C7B\u53C2\u6570\u4FDD\u5B58\u540E\u7ACB\u5373\u4F5C\u7528\u4E8E\u5DF2\u6253\u5F00\u7684\u8FDE\u63A5\u3002")}</p>
+      ${switchField("readOnly", t("AI \u53EA\u8BFB"), t("\u5DE5\u5177\u53EA\u5141\u8BB8\u6267\u884C SELECT \u7B49\u53EA\u8BFB\u8BED\u53E5\u3002"), settings.readOnly)}
+      ${switchField("allowWrite", t("\u5141\u8BB8\u5199\u8BED\u53E5"), t("\u5141\u8BB8\u5DE5\u5177\u6267\u884C INSERT\u3001UPDATE\u3001DELETE\uFF1BUPDATE/DELETE \u5FC5\u987B\u5E26 WHERE\u3002"), settings.allowWrite)}
+      ${switchField("allowDdl", t("\u5141\u8BB8 DDL"), t("\u5141\u8BB8\u5DE5\u5177\u6267\u884C CREATE\u3001ALTER\u3001DROP \u7B49\u7ED3\u6784\u53D8\u66F4\u3002"), settings.allowDdl)}
+      ${switchField("maskSensitiveColumns", t("\u63A9\u7801\u654F\u611F\u5217"), t("\u5DE5\u5177\u7ED3\u679C\u4E2D\u7684\u5BC6\u7801\u3001token \u7B49\u5217\u81EA\u52A8\u66FF\u6362\u4E3A\u63A9\u7801\u3002"), settings.maskSensitiveColumns)}
+      ${switchField("safeMode", t("\u9875\u9762\u5B89\u5168\u6A21\u5F0F"), t("\u9875\u9762\u6267\u884C\u5199\u8BED\u53E5\u6216\u7ED3\u6784\u53D8\u66F4\u524D\u8981\u6C42\u4E8C\u6B21\u786E\u8BA4\u3002"), settings.safeMode)}
+      ${switchField("autoSaveQueries", t("\u81EA\u52A8\u6536\u85CF SQL"), t("\u6BCF\u6B21\u8FD0\u884C\u524D\u628A\u5F53\u524D SQL \u5199\u5165\u6536\u85CF\u76EE\u5F55\uFF1B\u540C\u4E00\u8FDE\u63A5\u4E0B\u76F8\u540C SQL \u4E0D\u91CD\u590D\u4FDD\u5B58\u3002"), settings.autoSaveQueries)}
+      ${switchField("autoUppercaseKeywords", t("\u81EA\u52A8\u5927\u5199\u5173\u952E\u5B57"), t("\u8F93\u5165\u7A7A\u683C\u3001\u62EC\u53F7\u6216\u9017\u53F7\u540E\uFF0C\u628A\u521A\u8F93\u5165\u7684 SQL \u5173\u952E\u5B57\u8F6C\u4E3A\u5927\u5199\u3002"), settings.autoUppercaseKeywords)}
+      ${numberField("maxRows", t("\u9ED8\u8BA4\u884C\u6570\u4E0A\u9650"), t("\u5DE5\u5177\u4E0E\u67E5\u8BE2\u7684\u9ED8\u8BA4\u6700\u5927\u8FD4\u56DE\u884C\u6570\u3002"), settings.maxRows, 1)}
+      ${numberField("timeoutMs", t("\u67E5\u8BE2\u8D85\u65F6\uFF08\u6BEB\u79D2\uFF09"), t("\u8D85\u8FC7\u8BE5\u65F6\u95F4\u540E\u53D6\u6D88\u67E5\u8BE2\uFF0C\u6700\u5C0F 1000\u3002"), settings.timeoutMs, 1e3)}
+      ${numberField("defaultRowsPerPage", t("\u7ED3\u679C\u6BCF\u9875\u884C\u6570"), t("\u7ED3\u679C\u8868\u683C\u9ED8\u8BA4\u6BCF\u9875\u5C55\u793A\u7684\u884C\u6570\uFF0C\u6700\u5C0F 10\u3002"), settings.defaultRowsPerPage, 10)}
+      ${numberField("redisScanCount", t("Redis \u626B\u63CF\u6279\u91CF"), t("Redis \u6D4F\u89C8\u952E\u65F6\u6BCF\u6279 SCAN \u7684\u6570\u91CF\u3002"), settings.redisScanCount, 1)}
+      ${numberField("redisMaxValuePreview", t("Redis \u503C\u9884\u89C8\u5B57\u8282"), t("Redis \u5B57\u7B26\u4E32\u503C\u5728\u7ED3\u679C\u4E2D\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002"), settings.redisMaxValuePreview, 0)}
+      ${numberField("clickhouseStringMaxBytes", t("ClickHouse \u5B57\u7B26\u4E32\u9884\u89C8"), t("ClickHouse \u5B57\u7B26\u4E32\u5217\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002"), settings.clickhouseStringMaxBytes, 0)}
+      ${arrayField("mcpAllowedConnections", t("AI \u53EF\u7528\u8FDE\u63A5"), t("\u6309\u8FDE\u63A5 id \u6216\u540D\u79F0\u9650\u5236 AI \u8BBF\u95EE\uFF1B\u7559\u7A7A\u8868\u793A\u5141\u8BB8\u5168\u90E8\u8FDE\u63A5\u3002"), settings.mcpAllowedConnections, t("\u4F8B\u5982 prod-mysql, \u6D4B\u8BD5\u5E93"))}
+      ${arrayField("mcpBlockedTables", t("AI \u7981\u6B62\u8868"), t("\u6309\u88F8\u8868\u540D\u6216 schema.table \u62E6\u622A AI \u67E5\u8BE2\uFF1B\u7559\u7A7A\u8868\u793A\u4E0D\u9650\u5236\u3002"), settings.mcpBlockedTables, t("\u4F8B\u5982 users, public.orders"))}
       <div class="path-list">
-        <div>\u8FDE\u63A5\u6587\u4EF6\uFF1A<b>~/.config/sqlens/connections.json</b></div>
-        <div>\u63D2\u4EF6\u8BBE\u7F6E\uFF1A<b>~/.config/magpie/sqlens-page/</b></div>
+        <div>${t("\u8FDE\u63A5\u6587\u4EF6\uFF1A")}<b>~/.config/sqlens/connections.json</b></div>
+        <div>${t("\u63D2\u4EF6\u8BBE\u7F6E\uFF1A")}<b>~/.config/magpie/sqlens-page/</b></div>
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>\u53D6\u6D88</button>
-      <button class="btn primary" type="button" id="saveSettings">\u4FDD\u5B58</button>
+      <button class="btn ghost" type="button" data-close>${t("\u53D6\u6D88")}</button>
+      <button class="btn primary" type="button" id="saveSettings">${t("\u4FDD\u5B58")}</button>
     </div>`;
     dom.modalScrim.hidden = false;
     dom.modal.querySelector("#saveSettings").addEventListener("click", saveSettings);
@@ -38852,7 +39860,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       const data = await api("/settings", { method: "PUT", body: next });
       applySettings(data.settings);
       closeModal();
-      toast("\u8BBE\u7F6E\u5DF2\u4FDD\u5B58", "ok");
+      toast(t("\u8BBE\u7F6E\u5DF2\u4FDD\u5B58"), "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
     }
@@ -38876,12 +39884,12 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   function insertCode(code) {
     editor.insert(code);
     editor.focus();
-    toast("\u5DF2\u63D2\u5165\u7F16\u8F91\u5668");
+    toast(t("\u5DF2\u63D2\u5165\u7F16\u8F91\u5668"));
   }
   async function previewTable(schema, table) {
     let conn = activeConnection();
     if (!conn) {
-      toast("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93", "err");
+      toast(t("\u8BF7\u5148\u9009\u62E9\u5E76\u8FDE\u63A5\u6570\u636E\u5E93"), "err");
       return;
     }
     if (!conn.connected) {
@@ -38902,7 +39910,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     state.query.error = "";
     state.query.sql = "";
     state.query.resultIndex = 0;
-    dom.consoleMeta.textContent = "\u52A0\u8F7D\u4E2D\u2026";
+    dom.consoleMeta.textContent = t("\u52A0\u8F7D\u4E2D\u2026");
     renderRail();
     try {
       const query = new URLSearchParams({ table });
@@ -38956,7 +39964,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         hasMore: Boolean(response.hasMore),
         querySql: response.querySql
       });
-      dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} \u884C`;
+      dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} ${t("\u884C")}`;
       console.info("[sqlens] open table grid", schema, table, pageSize, response.hasMore);
       setConsoleTab("result");
     } catch (error) {
@@ -38964,7 +39972,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       state.query.reactInstanceId = "";
       state.query.result = null;
       state.query.error = error.message || String(error);
-      dom.consoleMeta.textContent = "\u52A0\u8F7D\u5931\u8D25";
+      dom.consoleMeta.textContent = t("\u52A0\u8F7D\u5931\u8D25");
       setConsoleTab("result");
       toast(state.query.error, "err");
     }
@@ -39065,7 +40073,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     const keys2 = keyIndexes.length ? keyIndexes : indexes.slice(0, 1);
     const values = indexes.filter((index) => !keys2.includes(index));
     const keyNames = keys2.map((index) => quoteIdent(columnName(set.columns[index]), conn?.type));
-    const hint = keyIndexes.length ? "" : "-- \u672A\u8BC6\u522B\u4E3B\u952E\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F7F\u7528\u7B2C\u4E00\u5217\u4F5C\u4E3A\u5B9A\u4F4D\u6761\u4EF6\uFF0C\u8BF7\u6267\u884C\u524D\u6838\u5BF9\u3002\n";
+    const hint = keyIndexes.length ? "" : t("-- \u672A\u8BC6\u522B\u4E3B\u952E\uFF0C\u4EE5\u4E0B\u8BED\u53E5\u4F7F\u7528\u7B2C\u4E00\u5217\u4F5C\u4E3A\u5B9A\u4F4D\u6761\u4EF6\uFF0C\u8BF7\u6267\u884C\u524D\u6838\u5BF9\u3002") + "\n";
     return hint + outputRows(set).map((row) => {
       const setList = values.map((index) => {
         const position = indexes.indexOf(index);
@@ -39122,19 +40130,19 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   async function copyResult(format) {
     const text2 = serializeResult(format);
     if (!text2) {
-      toast("\u6CA1\u6709\u53EF\u590D\u5236\u7684\u7ED3\u679C", "err");
+      toast(t("\u6CA1\u6709\u53EF\u590D\u5236\u7684\u7ED3\u679C"), "err");
       return;
     }
     const label = {
       csv: "CSV",
-      "csv-noheader": "CSV\uFF08\u65E0\u8868\u5934\uFF09",
+      "csv-noheader": t("CSV\uFF08\u65E0\u8868\u5934\uFF09"),
       tsv: "TSV",
-      "tsv-noheader": "TSV\uFF08\u65E0\u8868\u5934\uFF09",
+      "tsv-noheader": t("TSV\uFF08\u65E0\u8868\u5934\uFF09"),
       json: "JSON",
       xml: "XML",
       insert: "INSERT",
       update: "UPDATE"
-    }[format] || "\u7ED3\u679C";
+    }[format] || t("\u7ED3\u679C");
     try {
       await writeClipboard2(text2, label);
     } catch (error) {
@@ -39144,7 +40152,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
   async function exportResult(format) {
     const text2 = serializeResult(format);
     if (!text2) {
-      toast("\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u7ED3\u679C", "err");
+      toast(t("\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u7ED3\u679C"), "err");
       return;
     }
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
@@ -39157,7 +40165,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     }[format] || [`sqlens-${stamp}.csv`, "text/csv"];
     try {
       const file = await saveExportFile(spec[0], text2);
-      toast(`\u5DF2\u5BFC\u51FA ${file.filename || spec[0]} \u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}`, "ok");
+      toast(`${t("\u5DF2\u5BFC\u51FA")} ${file.filename || spec[0]} ${t("\u5230")} ${file.directory || t("\u4E0B\u8F7D\u76EE\u5F55")}`, "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
     }
@@ -39349,7 +40357,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
       if (action === "refresh-connections") {
-        void loadConnections().then(() => toast("\u8FDE\u63A5\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
+        void loadConnections().then(() => toast(t("\u8FDE\u63A5\u5DF2\u5237\u65B0"), "ok")).catch((error) => toast(error.message, "err"));
         return;
       }
       if (action === "add-connection") {
@@ -39381,7 +40389,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
       if (action === "refresh-saved-queries") {
-        void loadSavedQueries().then(() => toast("\u6536\u85CF\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
+        void loadSavedQueries().then(() => toast(t("\u6536\u85CF\u5DF2\u5237\u65B0"), "ok")).catch((error) => toast(error.message, "err"));
         return;
       }
       if (action === "open-saved-query") {
@@ -39448,7 +40456,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         return;
       }
       if (action === "refresh-redis") {
-        void loadRedisGroups().then(() => toast("Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
+        void loadRedisGroups().then(() => toast(t("Redis \u952E\u5206\u7EC4\u5DF2\u5237\u65B0"), "ok")).catch((error) => toast(error.message, "err"));
         return;
       }
       if (action === "create-table") {
@@ -39510,7 +40518,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       void refreshRedisFilter();
     }, 120));
     $("btnRefreshConnections").addEventListener("click", () => {
-      void loadConnections().then(() => toast("\u8FDE\u63A5\u5DF2\u5237\u65B0", "ok")).catch((error) => toast(error.message, "err"));
+      void loadConnections().then(() => toast(t("\u8FDE\u63A5\u5DF2\u5237\u65B0"), "ok")).catch((error) => toast(error.message, "err"));
     });
     $("btnSettings").addEventListener("click", () => {
       void openSettings();
@@ -39740,7 +40748,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         state.resultView.editMode = !state.resultView.editMode;
         state.resultView.editingCell = null;
         if (!state.resultView.editMode && hasGridChanges()) {
-          toast("\u5DF2\u9000\u51FA\u7F16\u8F91\u6A21\u5F0F\uFF0C\u672A\u4FDD\u5B58\u7684\u4FEE\u6539\u4ECD\u4FDD\u7559", "ok");
+          toast(t("\u5DF2\u9000\u51FA\u7F16\u8F91\u6A21\u5F0F\uFF0C\u672A\u4FDD\u5B58\u7684\u4FEE\u6539\u4ECD\u4FDD\u7559"), "ok");
         }
         renderResultTable();
         return;
@@ -39756,7 +40764,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         const set = activeResultSet();
         const selected = state.resultView.selected;
         if (!set || !selected) {
-          toast("\u8BF7\u5148\u9009\u4E2D\u4E00\u884C", "err");
+          toast(t("\u8BF7\u5148\u9009\u4E2D\u4E00\u884C"), "err");
           return;
         }
         toggleDeleteGridRow(set, selected.row);
@@ -39801,7 +40809,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
           return;
         }
         const record = rowRecord(item.row, set, visibleColumnIndexes(set));
-        void writeClipboard2(JSON.stringify(record, null, 2), "\u884C JSON");
+        void writeClipboard2(JSON.stringify(record, null, 2), t("\u884C JSON"));
         return;
       }
       if (action === "copy-field") {
@@ -39812,7 +40820,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         if (!item) {
           return;
         }
-        void writeClipboard2(outputText(item.row[columnIndex]), "\u5B57\u6BB5\u503C");
+        void writeClipboard2(outputText(item.row[columnIndex]), t("\u5B57\u6BB5\u503C"));
         return;
       }
       if (action === "result-page") {
@@ -40269,7 +41277,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       initial: active?.sql || "SELECT 1;",
       onChange: () => scheduleDraftSave(),
       onCursor: (line, column) => {
-        dom.cursorPos.textContent = `${t("\u884C")} ${line}\uFF0C${t("\u5217")} ${column}`;
+        dom.cursorPos.textContent = `${t("\u884C")} ${line}${t("\uFF0C")}${t("\u5217")} ${column}`;
       },
       onRun: runSelectionOrStatement,
       onRunAll: () => {
@@ -40360,7 +41368,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
         if (editor) {
           editor.replaceSelection(code);
         } else {
-          addEditorTab(code, "AI \u751F\u6210");
+          addEditorTab(code, t("AI \u751F\u6210"));
         }
       },
       runCode: (code) => {
@@ -40384,7 +41392,7 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
     if (sessionExpired) {
       return;
     }
-    setStatus("run", "\u52A0\u8F7D\u4E2D");
+    setStatus("run", t("\u52A0\u8F7D\u4E2D"));
     const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);
     if (sessionExpired) {
       return;

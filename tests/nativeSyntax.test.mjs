@@ -184,8 +184,8 @@ test("Redis 编辑保存走原生网格回读", () => {
 test("编辑器页签右键提供批量关闭菜单", () => {
   const source = mainSource();
   assert.match(source, /target\.closest\("\.editor-tab"\)/);
-  assert.match(source, /menuEntry\("close-other-editor-tabs", "关闭其他"/);
-  assert.match(source, /menuEntry\("close-all-editor-tabs", "关闭全部"\)/);
+  assert.match(source, /menuEntry\("close-other-editor-tabs", t\("关闭其他"\)/);
+  assert.match(source, /menuEntry\("close-all-editor-tabs", t\("关闭全部"\)\)/);
   assert.match(source, /dom\.editorTabs\?\.addEventListener\("contextmenu", openContextMenu\)/);
   assert.match(source, /function closeOtherEditorTabs/);
   assert.match(source, /function closeAllEditorTabs/);
@@ -204,9 +204,10 @@ test("空白区域屏蔽原生右键菜单", () => {
 /** 连接恢复后必须清除上一次发送留下的未连接提示。 */
 test("连接恢复后清除未连接提示", () => {
   const source = assistantSource();
-  assert.match(source, /const CONNECTION_NOTICE = "请先连接数据库后再发送"/);
-  assert.match(source, /if \(connected && els\.notice\.textContent === CONNECTION_NOTICE\)/);
-  assert.match(source, /showNotice\(CONNECTION_NOTICE\)/);
+  assert.match(source, /function connectionNotice\(\)/);
+  assert.match(source, /return t\("请先连接数据库后再发送"\)/);
+  assert.match(source, /if \(connected && els\.notice\.textContent === connectionNotice\(\)\)/);
+  assert.match(source, /showNotice\(connectionNotice\(\)\)/);
 });
 
 /** AI 会话必须等到首次发送时才创建，避免持续产生空白会话。 */

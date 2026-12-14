@@ -516,14 +516,14 @@ function treeComment(comment, limit = 8) {
  * 未取到时省略该项；对象类型仅在与普通表不同时展示（如视图）。
  */
 function tableTooltip(schema, table) {
-  const lines = [`表名：${schema ? `${schema}.` : ""}${table.name}`];
+  const lines = [`${t("表名：")}${schema ? `${schema}.` : ""}${table.name}`];
   const comment = String(table.comment ?? "").replace(/\s+/g, " ").trim();
-  if (comment && comment.toUpperCase() !== "VIEW") { lines.push(`注释：${comment}`); }
+  if (comment && comment.toUpperCase() !== "VIEW") { lines.push(`${t("注释：")}${comment}`); }
   const type = String(table.type || "table");
-  const typeName = { view: "视图", materializedView: "物化视图", foreignTable: "外部表" }[type];
-  if (typeName) { lines.push(`类型：${typeName}`); }
+  const typeName = { view: t("视图"), materializedView: t("物化视图"), foreignTable: t("外部表") }[type];
+  if (typeName) { lines.push(`${t("类型：")}${typeName}`); }
   const rowCount = Number(table.rowCount);
-  if (Number.isFinite(rowCount) && rowCount >= 0) { lines.push(`总记录数：${rowCount.toLocaleString()}（估算）`); }
+  if (Number.isFinite(rowCount) && rowCount >= 0) { lines.push(`${t("总记录数：")}${rowCount.toLocaleString()}${t("（估算）")}`); }
   return lines.join("\n");
 }
 
@@ -533,13 +533,13 @@ function tableTooltip(schema, table) {
  * 类型优先使用规范化类型，缺失时回退到数据库原始类型文本。
  */
 function columnTooltip(column) {
-  const lines = [`字段：${column.name}`];
+  const lines = [`${t("字段：")}${column.name}`];
   const type = String(column.type || column.rawType || "").trim();
-  if (type) { lines.push(`类型：${type}`); }
+  if (type) { lines.push(`${t("类型：")}${type}`); }
   const comment = String(column.comment ?? "").replace(/\s+/g, " ").trim();
-  if (comment) { lines.push(`注释：${comment}`); }
-  if (column.isPrimaryKey) { lines.push("主键"); }
-  if (column.nullable === false) { lines.push("非空"); }
+  if (comment) { lines.push(`${t("注释：")}${comment}`); }
+  if (column.isPrimaryKey) { lines.push(t("主键")); }
+  if (column.nullable === false) { lines.push(t("非空")); }
   return lines.join("\n");
 }
 
@@ -569,7 +569,7 @@ function renderRail() {
   // 会把滚动容器一并重建并让 scrollTop 归零，因此先记录偏移，重绘后写回。
   const panes = [dom.railConnections, dom.railSchema, dom.railSaved];
   const scrollTops = panes.map(container => container?.querySelector(".sec-body")?.scrollTop || 0);
-  dom.railMeta.textContent = `${state.connections.length} 连接`;
+  dom.railMeta.textContent = `${state.connections.length} ${t("连接")}`;
   dom.railConnections.innerHTML = renderConnectionsSection(conn);
   dom.railSchema.innerHTML = renderSchemaSection(conn);
   dom.railSaved.innerHTML = renderSavedQueriesSection();
@@ -766,21 +766,21 @@ function renderConnectionsSection(conn) {
       // 单击选中与当前活动连接分开标记：on 表示已激活，sel 表示刚被单击选中。
       const selected = state.selectedConnectionId === item.id;
       return `
-        <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` · ${esc(detail)}` : ""}（双击连接）">
+        <div class="row conn-row ${item.active ? "on" : ""} ${selected ? "sel" : ""}" data-action="connection" data-id="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.name)}${detail ? ` · ${esc(detail)}` : ""}${t("（双击连接）")}">
           <span class="conn-dot ${item.connected ? "" : "off"}" style="${dotColor ? `--c:${dotColor}` : ""}"></span>
           <span class="row-name">${esc(item.name)}</span>
           <span class="conn-type-slot">${connectionTypeIcon(item)}</span>
           <span class="row-actions">
-            <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="编辑连接">
+            <button class="ibtn" type="button" data-action="edit-connection" data-id="${esc(item.id)}" title="${t("编辑连接")}">
               ${icon("edit")}
             </button>
-            <button class="ibtn" type="button" data-action="copy-connection-uri" data-id="${esc(item.id)}" title="复制连接 URI">
+            <button class="ibtn" type="button" data-action="copy-connection-uri" data-id="${esc(item.id)}" title="${t("复制连接 URI")}">
               ${icon("link")}
             </button>
-            <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="删除连接">
+            <button class="ibtn" type="button" data-action="delete-connection" data-id="${esc(item.id)}" title="${t("删除连接")}">
               ${icon("trash")}
             </button>
-            <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? "断开" : "连接"}">
+            <button class="ibtn" type="button" data-action="${item.connected ? "disconnect" : "connect"}" data-id="${esc(item.id)}" title="${item.connected ? t("断开") : t("连接")}">
               ${icon(item.connected ? "unplug" : "plug")}
             </button>
           </span>
@@ -799,21 +799,21 @@ function renderConnectionsSection(conn) {
   }).join("");
 
   const empty = state.connections.length
-    ? `<div class="sec-empty">没有匹配的连接</div>`
-    : `<div class="sec-empty">还没有连接。点击右上角“新增连接”即可在页面内添加，配置与 VS Code 扩展共用 <b>~/.config/sqlens/connections.json</b>。</div>`;
+    ? `<div class="sec-empty">${t("没有匹配的连接")}</div>`
+    : `<div class="sec-empty">${t("还没有连接。点击右上角“新增连接”即可在页面内添加，配置与 VS Code 扩展共用")} <b>~/.config/sqlens/connections.json</b>${t("。")}</div>`;
 
   return `
     <section class="sec conn-sec ${isSectionCollapsed("connections") ? "collapsed" : ""}">
       <div class="sec-head">
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="connections">
-          <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>连接<span class="sec-count">${state.connections.length}</span>
+          <span class="sec-caret ${isSectionCollapsed("connections") ? "" : "open"}">${icon("chevronRight")}</span>${t("连接")}<span class="sec-count">${state.connections.length}</span>
         </button>
         <div class="sec-actions">
-          <button class="ibtn" type="button" data-action="import-connections" title="导入连接">${icon("upload")}</button>
-          <button class="ibtn" type="button" data-action="export-connections" title="导出连接">${icon("download")}</button>
-          <button class="ibtn" type="button" data-action="add-group" title="新建分组">${icon("folder")}</button>
-          <button class="ibtn" type="button" data-action="add-connection" title="新增连接">${icon("plus")}</button>
-          <button class="ibtn" type="button" data-action="refresh-connections" title="刷新连接">${icon("refresh")}</button>
+          <button class="ibtn" type="button" data-action="import-connections" title="${t("导入连接")}">${icon("upload")}</button>
+          <button class="ibtn" type="button" data-action="export-connections" title="${t("导出连接")}">${icon("download")}</button>
+          <button class="ibtn" type="button" data-action="add-group" title="${t("新建分组")}">${icon("folder")}</button>
+          <button class="ibtn" type="button" data-action="add-connection" title="${t("新增连接")}">${icon("plus")}</button>
+          <button class="ibtn" type="button" data-action="refresh-connections" title="${t("刷新连接")}">${icon("refresh")}</button>
         </div>
       </div>
       <div class="sec-body">${rows || empty}</div>
@@ -839,27 +839,27 @@ function renderSavedQueriesSection() {
         ${icon("file")}
         <span class="tree-name">${esc(query.name)}</span>
         <span class="tree-actions">
-          <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="重命名">${icon("edit")}</button>
-          <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="删除">${icon("trash")}</button>
+          <button class="ibtn" type="button" data-action="rename-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="${t("重命名")}">${icon("edit")}</button>
+          <button class="ibtn" type="button" data-action="delete-saved-query" data-connection-id="${esc(group.connectionId)}" data-name="${esc(query.name)}" title="${t("删除")}">${icon("trash")}</button>
         </span>
       </div>`);
 
   const empty = state.savedLoading
-    ? `<div class="sec-empty">正在读取收藏…</div>`
+    ? `<div class="sec-empty">${t("正在读取收藏…")}</div>`
     : !conn
-      ? `<div class="sec-empty">双击连接后查看该连接的收藏 SQL。</div>`
+      ? `<div class="sec-empty">${t("双击连接后查看该连接的收藏 SQL。")}</div>`
       : group
-        ? `<div class="sec-empty">没有匹配的收藏 SQL</div>`
-        : `<div class="sec-empty">「<b>${esc(conn.name)}</b>」还没有收藏的 SQL。保存后写入 <b>~/.config/sqlens/saved-queries</b>，与 VS Code 的 Sqlens 扩展共用。</div>`;
+        ? `<div class="sec-empty">${t("没有匹配的收藏 SQL")}</div>`
+        : `<div class="sec-empty">${t("「")}<b>${esc(conn.name)}</b>${t("」还没有收藏的 SQL。保存后写入")} <b>~/.config/sqlens/saved-queries</b>${t("，与 VS Code 的 Sqlens 扩展共用。")}</div>`;
 
   return `
     <section class="sec saved-sec ${isSectionCollapsed("saved") ? "collapsed" : ""}">
       <div class="sec-head">
         <button class="sec-toggle" type="button" data-action="toggle-section" data-section="saved">
-          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>收藏 SQL<span class="sec-count">${queries.length}</span>
+          <span class="sec-caret ${isSectionCollapsed("saved") ? "" : "open"}">${icon("chevronRight")}</span>${t("收藏 SQL")}<span class="sec-count">${queries.length}</span>
         </button>
         <div class="sec-actions">
-          <button class="ibtn" type="button" data-action="refresh-saved-queries" title="刷新收藏">${icon("refresh")}</button>
+          <button class="ibtn" type="button" data-action="refresh-saved-queries" title="${t("刷新收藏")}">${icon("refresh")}</button>
         </div>
       </div>
       <div class="sec-body">${rows.join("") || empty}</div>
@@ -872,13 +872,13 @@ function renderDatabasePicker(conn) {
   const names = databaseNames(conn);
   const current = state.currentDatabase || conn.database || names[0];
   return `
-    <div class="db-pick" title="切换当前数据库">
+    <div class="db-pick" title="${t("切换当前数据库")}">
       ${icon("database")}
-      <button class="db-pick-value" type="button" data-action="toggle-database-menu" aria-label="数据库" aria-haspopup="menu" aria-expanded="false">
+      <button class="db-pick-value" type="button" data-action="toggle-database-menu" aria-label="${t("数据库")}" aria-haspopup="menu" aria-expanded="false">
         <span class="db-pick-name">${esc(current)}</span>
         <span class="db-pick-chevron" aria-hidden="true">${icon("chevronDown")}</span>
       </button>
-      <div class="db-pick-menu" role="menu" aria-label="数据库列表" hidden></div>
+      <div class="db-pick-menu" role="menu" aria-label="${t("数据库列表")}" hidden></div>
     </div>`;
 }
 
@@ -922,17 +922,17 @@ function closeDatabaseMenu() {
 /** Schema 与表树。 */
 function renderSchemaSection(conn) {
   if (!conn) {
-    return sectionShell("schema", "Schema", `<div class="sec-empty">双击连接后加载 schema。</div>`);
+    return sectionShell("schema", "Schema", `<div class="sec-empty">${t("双击连接后加载 schema。")}</div>`);
   }
   if (!conn.connected) {
-    return sectionShell("schema", "Schema", `<div class="sec-empty">连接 <b>${esc(conn.name)}</b> 后加载数据库结构。</div>`);
+    return sectionShell("schema", "Schema", `<div class="sec-empty">${t("连接")} <b>${esc(conn.name)}</b> ${t("后加载数据库结构。")}</div>`);
   }
   // Redis 没有 schema 概念，左栏按 key 类型分组展示，单独渲染。
   if (isRedisConnection(conn)) {
     return renderRedisSection(conn);
   }
   if (!state.schemas.length) {
-    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">没有可显示的 schema，或当前数据库暂不支持结构浏览。</div>`);
+    return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}<div class="sec-empty">${t("没有可显示的 schema，或当前数据库暂不支持结构浏览。")}</div>`);
   }
 
   const filtering = Boolean(state.filter);
@@ -964,11 +964,11 @@ function renderSchemaSection(conn) {
       if (!expanded) { continue; }
     }
     if (loading) {
-      rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">正在加载表…</div>`);
+      rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${t("正在加载表…")}</div>`);
       continue;
     }
     if (!visibleTables.length) {
-      rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${tables.length || filtering ? "没有匹配的表" : "没有表"}</div>`);
+      rows.push(`<div class="tree-loading ${showSchemaRoot ? "nested" : "root"}">${tables.length || filtering ? t("没有匹配的表") : t("没有表")}</div>`);
       continue;
     }
     const groupClass = showSchemaRoot ? "nested" : "root";
@@ -1000,14 +1000,14 @@ function renderSchemaSection(conn) {
               <span class="tree-name selectable" title="${esc(tooltip)}">${esc(table.name)}</span>
               ${tableComment ? `<span class="tree-desc" title="${esc(tooltip)}">${esc(tableComment)}</span>` : ""}
               <span class="tree-actions">
-                <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="插入表名">${icon("insert")}</button>
-                <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="预览 100 行">${icon("play", true)}</button>
-                <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="更多表操作">${icon("more")}</button>
+                <button class="ibtn" type="button" data-action="insert-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="${t("插入表名")}">${icon("insert")}</button>
+                <button class="ibtn" type="button" data-action="preview-table" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="${t("预览 100 行")}">${icon("play", true)}</button>
+                <button class="ibtn" type="button" data-action="table-menu" data-schema="${esc(name)}" data-table="${esc(table.name)}" title="${t("更多表操作")}">${icon("more")}</button>
               </span>
             </div>`);
           if (!open) { continue; }
           if (columnLoading) {
-            rows.push(`<div class="tree-loading nested">正在加载列…</div>`);
+            rows.push(`<div class="tree-loading nested">${t("正在加载列…")}</div>`);
             continue;
           }
           for (const column of columns) {
@@ -1030,9 +1030,9 @@ function renderSchemaSection(conn) {
   }
 
   const actions = `
-    <button class="ibtn" type="button" data-action="create-table" title="新建表">${icon("plus")}</button>
-    <button class="ibtn" type="button" data-action="er-diagram" title="ER 图">${icon("share")}</button>
-    <button class="ibtn" type="button" data-action="create-database" title="新建数据库">${icon("database")}</button>`;
+    <button class="ibtn" type="button" data-action="create-table" title="${t("新建表")}">${icon("plus")}</button>
+    <button class="ibtn" type="button" data-action="er-diagram" title="${t("ER 图")}">${icon("share")}</button>
+    <button class="ibtn" type="button" data-action="create-database" title="${t("新建数据库")}">${icon("database")}</button>`;
   return sectionShell("schema", "Schema", `${renderDatabasePicker(conn)}${rows.join("")}`, `<span class="sec-count">${state.schemas.length}</span>`, "schema", isSectionCollapsed("schema") ? "chevronRight" : "chevronDown", actions);
 }
 
@@ -1065,11 +1065,11 @@ function renderRedisSection(conn) {
       </div>`);
     if (!expanded) { continue; }
     if (loading) {
-      rows.push(`<div class="tree-loading">正在扫描键…</div>`);
+      rows.push(`<div class="tree-loading">${t("正在扫描键…")}</div>`);
       continue;
     }
     if (!keys.length) {
-      rows.push(`<div class="tree-loading">${state.filter ? "没有匹配的键" : "没有键"}</div>`);
+      rows.push(`<div class="tree-loading">${state.filter ? t("没有匹配的键") : t("没有键")}</div>`);
       continue;
     }
     for (const item of keys) {
@@ -1081,14 +1081,14 @@ function renderRedisSection(conn) {
         </div>`);
     }
     if (state.redis.hasMore.get(name)) {
-      rows.push(`<div class="tree-row redis-more" data-action="redis-more" data-group="${esc(name)}" tabindex="0" role="button"><span class="tree-name">加载更多键…</span></div>`);
+      rows.push(`<div class="tree-row redis-more" data-action="redis-more" data-group="${esc(name)}" tabindex="0" role="button"><span class="tree-name">${t("加载更多键…")}</span></div>`);
     }
   }
 
   const empty = state.redis.groups.length
-    ? `<div class="sec-empty">没有匹配的键分组</div>`
-    : `<div class="sec-empty">${state.redis.loaded ? "当前库没有可浏览的键分组。" : "正在读取 Redis 键分组…"}</div>`;
-  const actions = `<button class="ibtn" type="button" data-action="refresh-redis" title="刷新键分组">${icon("refresh")}</button>`;
+    ? `<div class="sec-empty">${t("没有匹配的键分组")}</div>`
+    : `<div class="sec-empty">${state.redis.loaded ? t("当前库没有可浏览的键分组。") : t("正在读取 Redis 键分组…")}</div>`;
+  const actions = `<button class="ibtn" type="button" data-action="refresh-redis" title="${t("刷新键分组")}">${icon("refresh")}</button>`;
   return sectionShell(
     "schema",
     "Keys",
@@ -1131,7 +1131,7 @@ function updateContext() {
   dom.editorTarget.textContent = target;
   dom.editorDialect.innerHTML = conn ? editorSyntaxBadge(conn) : "";
   if (!conn?.connected) {
-    setStatus(state.query.running ? "run" : "idle", state.query.running ? "执行中" : "未连接");
+    setStatus(state.query.running ? "run" : "idle", state.query.running ? t("执行中") : t("未连接"));
   } else if (!state.query.running) {
     setStatus("ok", `${conn.name} ${t("已连接")}`);
   }
@@ -1459,104 +1459,104 @@ async function openConnectionForm(options) {
   }
 
   const ssh = connection.ssh || {};
-  const secretHint = connection.hasPassword ? "已保存，留空不修改" : "未设置";
+  const secretHint = connection.hasPassword ? t("已保存，留空不修改") : t("未设置");
   dom.modal.classList.add("conn-modal");
   dom.modal.innerHTML = `
-    <div class="modal-head">${options.mode === "edit" ? "编辑连接" : "新增连接"}
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    <div class="modal-head">${options.mode === "edit" ? t("编辑连接") : t("新增连接")}
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
       <div class="conn-grid">
-        ${connField("名称", "name", connection.name, { placeholder: "例如：生产订单库" })}
-        ${connSelect("类型", "type", CONNECTION_TYPE_OPTIONS, connection.type)}
-        ${connField("分组", "group", connection.group, { placeholder: "未分组" })}
-        ${connField("颜色", "color", connection.color, { placeholder: "#4c8dff" })}
+        ${connField(t("名称"), "name", connection.name, { placeholder: t("例如：生产订单库") })}
+        ${connSelect(t("类型"), "type", CONNECTION_TYPE_OPTIONS, connection.type)}
+        ${connField(t("分组"), "group", connection.group, { placeholder: t("未分组") })}
+        ${connField(t("颜色"), "color", connection.color, { placeholder: "#4c8dff" })}
       </div>
       <div class="conn-grid conn-net">
-        ${connField("主机", "host", connection.host, { placeholder: "127.0.0.1", spellcheck: false })}
-        ${connField("端口", "port", connection.port, { type: "number" })}
-        ${connField("用户名", "username", connection.username, { autocomplete: "off", spellcheck: false })}
-        ${connField("密码", "password", "", { type: "password", placeholder: secretHint, autocomplete: "new-password" })}
-        ${connField("默认数据库", "database", connection.database, { spellcheck: false })}
-        ${connSelect("SSL 模式", "sslMode", [
-          ["disabled", "禁用"],
-          ["preferred", "优先"],
-          ["required", "必需"],
-          ["verify-ca", "校验 CA"],
-          ["verify-full", "完整校验"],
+        ${connField(t("主机"), "host", connection.host, { placeholder: "127.0.0.1", spellcheck: false })}
+        ${connField(t("端口"), "port", connection.port, { type: "number" })}
+        ${connField(t("用户名"), "username", connection.username, { autocomplete: "off", spellcheck: false })}
+        ${connField(t("密码"), "password", "", { type: "password", placeholder: secretHint, autocomplete: "new-password" })}
+        ${connField(t("默认数据库"), "database", connection.database, { spellcheck: false })}
+        ${connSelect(t("SSL 模式"), "sslMode", [
+          ["disabled", t("禁用")],
+          ["preferred", t("优先")],
+          ["required", t("必需")],
+          ["verify-ca", t("校验 CA")],
+          ["verify-full", t("完整校验")],
         ], connection.ssl?.mode || "preferred")}
       </div>
       <div class="conn-grid conn-file" hidden>
-        ${connField("数据库文件", "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
+        ${connField(t("数据库文件"), "filepath", connection.filepath || connection.database, { placeholder: "/path/to/database.db", spellcheck: false })}
       </div>
       <div class="conn-type-options">
         <div class="conn-grid conn-redis" hidden>
-          ${connSelect("Redis 模式", "redisMode", [
-            ["standalone", "单机"],
-            ["cluster", "集群"],
-            ["sentinel", "哨兵"],
+          ${connSelect(t("Redis 模式"), "redisMode", [
+            ["standalone", t("单机")],
+            ["cluster", t("集群")],
+            ["sentinel", t("哨兵")],
           ], connection.options?.redisMode || "standalone")}
-          ${connField("集群/哨兵节点（每行 host:port）", "redisNodes", (connection.options?.redisNodes || []).join("\n"), { type: "textarea", rows: 4, placeholder: "127.0.0.1:7000\n127.0.0.1:7001", spellcheck: false })}
-          ${connField("哨兵主节点名称", "redisSentinelName", connection.options?.redisSentinelName || "", { placeholder: "mymaster", spellcheck: false })}
-          <div class="conn-check"><label><input type="checkbox" data-field="redisTls" ${connection.options?.tls ? "checked" : ""}> 启用 TLS</label></div>
+          ${connField(t("集群/哨兵节点（每行 host:port）"), "redisNodes", (connection.options?.redisNodes || []).join("\n"), { type: "textarea", rows: 4, placeholder: "127.0.0.1:7000\n127.0.0.1:7001", spellcheck: false })}
+          ${connField(t("哨兵主节点名称"), "redisSentinelName", connection.options?.redisSentinelName || "", { placeholder: "mymaster", spellcheck: false })}
+          <div class="conn-check"><label><input type="checkbox" data-field="redisTls" ${connection.options?.tls ? "checked" : ""}> ${t("启用 TLS")}</label></div>
         </div>
         <div class="conn-grid conn-mongodb" hidden>
-          ${connField("连接字符串（可选）", "connectionString", connection.options?.connectionString || "", { placeholder: "mongodb+srv://cluster.example.com/db", spellcheck: false })}
-          ${connField("认证源（可选）", "authSource", connection.options?.authSource || "", { placeholder: "admin", spellcheck: false })}
+          ${connField(t("连接字符串（可选）"), "connectionString", connection.options?.connectionString || "", { placeholder: "mongodb+srv://cluster.example.com/db", spellcheck: false })}
+          ${connField(t("认证源（可选）"), "authSource", connection.options?.authSource || "", { placeholder: "admin", spellcheck: false })}
         </div>
         <div class="conn-grid conn-elasticsearch" hidden>
-          ${connField("Cloud ID（可选）", "cloudId", connection.options?.cloudId || "", { placeholder: "deployment:base64...", spellcheck: false })}
-          ${connField("API Key（可选）", "apiKey", "", { type: "password", placeholder: connection.options?.apiKey ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
-          <div class="conn-check"><label><input type="checkbox" data-field="esSkipTlsVerify" ${connection.options?.tlsVerify === false ? "checked" : ""}> 跳过证书校验</label></div>
+          ${connField(t("Cloud ID（可选）"), "cloudId", connection.options?.cloudId || "", { placeholder: "deployment:base64...", spellcheck: false })}
+          ${connField(t("API Key（可选）"), "apiKey", "", { type: "password", placeholder: connection.options?.apiKey ? t("已保存，留空不修改") : t("未设置"), autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="esSkipTlsVerify" ${connection.options?.tlsVerify === false ? "checked" : ""}> ${t("跳过证书校验")}</label></div>
         </div>
         <div class="conn-grid conn-clickhouse" hidden>
-          <div class="conn-check"><label><input type="checkbox" data-field="chTls" ${connection.options?.tls ? "checked" : ""}> 使用 HTTPS</label></div>
+          <div class="conn-check"><label><input type="checkbox" data-field="chTls" ${connection.options?.tls ? "checked" : ""}> ${t("使用 HTTPS")}</label></div>
         </div>
         <div class="conn-grid conn-mssql" hidden>
-          ${connSelect("认证方式", "mssqlAuth", [
-            ["sql", "SQL Server 身份验证"],
+          ${connSelect(t("认证方式"), "mssqlAuth", [
+            ["sql", t("SQL Server 身份验证")],
             ["ntlm", "Windows（NTLM）"],
-            ["azure-active-directory-service-principal-secret", "Azure AD（服务主体）"],
+            ["azure-active-directory-service-principal-secret", t("Azure AD（服务主体）")],
           ], connection.options?.authentication || "sql")}
-          ${connField("域（NTLM）", "mssqlDomain", connection.options?.domain || "", { placeholder: "MYDOMAIN", spellcheck: false })}
-          ${connField("客户端 ID（Azure AD）", "mssqlClientId", connection.options?.clientId || "", { spellcheck: false })}
-          ${connField("租户 ID（Azure AD）", "mssqlTenantId", connection.options?.tenantId || "", { spellcheck: false })}
-          ${connField("客户端密钥（Azure AD）", "mssqlClientSecret", "", { type: "password", placeholder: connection.options?.clientSecret ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
-          <div class="conn-check"><label><input type="checkbox" data-field="mssqlEncrypt" ${connection.options?.encrypt !== false ? "checked" : ""}> 加密连接</label></div>
-          <div class="conn-check"><label><input type="checkbox" data-field="mssqlTrustCert" ${connection.options?.trustServerCertificate ? "checked" : ""}> 信任服务器证书</label></div>
+          ${connField(t("域（NTLM）"), "mssqlDomain", connection.options?.domain || "", { placeholder: "MYDOMAIN", spellcheck: false })}
+          ${connField(t("客户端 ID（Azure AD）"), "mssqlClientId", connection.options?.clientId || "", { spellcheck: false })}
+          ${connField(t("租户 ID（Azure AD）"), "mssqlTenantId", connection.options?.tenantId || "", { spellcheck: false })}
+          ${connField(t("客户端密钥（Azure AD）"), "mssqlClientSecret", "", { type: "password", placeholder: connection.options?.clientSecret ? t("已保存，留空不修改") : t("未设置"), autocomplete: "new-password" })}
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlEncrypt" ${connection.options?.encrypt !== false ? "checked" : ""}> ${t("加密连接")}</label></div>
+          <div class="conn-check"><label><input type="checkbox" data-field="mssqlTrustCert" ${connection.options?.trustServerCertificate ? "checked" : ""}> ${t("信任服务器证书")}</label></div>
         </div>
       </div>
       <label class="conn-check conn-clear-pass">
-        <input type="checkbox" data-field="clearPassword"> 清除已保存的密码
+        <input type="checkbox" data-field="clearPassword"> ${t("清除已保存的密码")}
       </label>
-      <div class="conn-section-title">SSH 隧道</div>
-      ${connSwitch("启用 SSH 隧道", "sshEnabled", ssh.enabled)}
+      <div class="conn-section-title">${t("SSH 隧道")}</div>
+      ${connSwitch(t("启用 SSH 隧道"), "sshEnabled", ssh.enabled)}
       <div class="conn-grid conn-ssh" ${ssh.enabled ? "" : "hidden"}>
-        ${connField("SSH 主机", "sshHost", ssh.host, { placeholder: "跳板机地址", spellcheck: false })}
-        ${connField("SSH 端口", "sshPort", ssh.port || 22, { type: "number" })}
-        ${connField("SSH 用户名", "sshUsername", ssh.username, { autocomplete: "off", spellcheck: false })}
-        ${connSelect("认证方式", "sshAuthMethod", [
-          ["password", "密码"],
-          ["privateKey", "私钥"],
+        ${connField(t("SSH 主机"), "sshHost", ssh.host, { placeholder: t("跳板机地址"), spellcheck: false })}
+        ${connField(t("SSH 端口"), "sshPort", ssh.port || 22, { type: "number" })}
+        ${connField(t("SSH 用户名"), "sshUsername", ssh.username, { autocomplete: "off", spellcheck: false })}
+        ${connSelect(t("认证方式"), "sshAuthMethod", [
+          ["password", t("密码")],
+          ["privateKey", t("私钥")],
           ["agent", "SSH Agent"],
         ], ssh.authMethod || "password")}
-        ${connField("SSH 密码", "sshPassword", "", { type: "password", placeholder: ssh.hasPassword ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
-        ${connField("私钥路径", "sshPrivateKeyPath", ssh.privateKeyPath, { placeholder: "~/.ssh/id_rsa", spellcheck: false })}
-        ${connField("私钥口令", "sshPassphrase", "", { type: "password", placeholder: ssh.hasPassphrase ? "已保存，留空不修改" : "未设置", autocomplete: "new-password" })}
+        ${connField(t("SSH 密码"), "sshPassword", "", { type: "password", placeholder: ssh.hasPassword ? t("已保存，留空不修改") : t("未设置"), autocomplete: "new-password" })}
+        ${connField(t("私钥路径"), "sshPrivateKeyPath", ssh.privateKeyPath, { placeholder: "~/.ssh/id_rsa", spellcheck: false })}
+        ${connField(t("私钥口令"), "sshPassphrase", "", { type: "password", placeholder: ssh.hasPassphrase ? t("已保存，留空不修改") : t("未设置"), autocomplete: "new-password" })}
       </div>
       <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
-        <input type="checkbox" data-field="clearSshPassword"> 清除已保存的 SSH 密码
+        <input type="checkbox" data-field="clearSshPassword"> ${t("清除已保存的 SSH 密码")}
       </label>
       <label class="conn-check conn-ssh" ${ssh.enabled ? "" : "hidden"}>
-        <input type="checkbox" data-field="clearSshPassphrase"> 清除已保存的私钥口令
+        <input type="checkbox" data-field="clearSshPassphrase"> ${t("清除已保存的私钥口令")}
       </label>
-      <p class="modal-note conn-hint">连接配置与 VS Code 扩展共用 <b>~/.config/sqlens/connections.json</b>，密码不会回填到页面。</p>
+      <p class="modal-note conn-hint">${t("连接配置与 VS Code 扩展共用")} <b>~/.config/sqlens/connections.json</b>${t("，密码不会回填到页面。")}</p>
     </div>
     <div class="modal-foot">
       <span class="conn-test-result" id="connTestResult"></span>
-      <button class="btn ghost" type="button" id="connTest">测试连接</button>
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn primary" type="button" id="connSave">保存</button>
+      <button class="btn ghost" type="button" id="connTest">${t("测试连接")}</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn primary" type="button" id="connSave">${t("保存")}</button>
     </div>`;
   // 连接表单为持久弹窗：点击遮罩不再关闭，避免误操作丢失填写内容。
   dom.modalScrim.hidden = false;
@@ -1617,7 +1617,7 @@ async function openConnectionForm(options) {
     const button = event.currentTarget;
     const output = dom.modal.querySelector("#connTestResult");
     button.disabled = true;
-    output.textContent = "测试中…";
+    output.textContent = t("测试中…");
     output.dataset.state = "";
     try {
       const body = readConnectionForm(connection);
@@ -1625,7 +1625,7 @@ async function openConnectionForm(options) {
         method: "POST",
         body: options.mode === "edit" ? { ...body, id: options.id } : body,
       });
-      output.textContent = result.success ? (result.message || "连接成功") : (result.message || "连接失败");
+      output.textContent = result.success ? (result.message || t("连接成功")) : (result.message || t("连接失败"));
       output.dataset.state = result.success ? "ok" : "err";
     } catch (error) {
       output.textContent = error.message || String(error);
@@ -1640,7 +1640,7 @@ async function openConnectionForm(options) {
     const button = event.currentTarget;
       const body = readConnectionForm(connection);
     if (!body.name) {
-      toast("连接名称不能为空", "err");
+      toast(t("连接名称不能为空"), "err");
       dom.modal.querySelector('[data-field="name"]').focus();
       return;
     }
@@ -1657,9 +1657,9 @@ async function openConnectionForm(options) {
       await loadConnections();
       if (wasActive && wasConnected) {
         await connectConnection(options.id, { silent: true })
-          .catch(error => toast(`连接已保存，但重新连接失败：${error.message || error}`, "err"));
+          .catch(error => toast(`${t("连接已保存，但重新连接失败：")}${error.message || error}`, "err"));
       }
-      toast(options.mode === "edit" ? "连接已更新" : "连接已新增", "ok");
+      toast(options.mode === "edit" ? t("连接已更新") : t("连接已新增"), "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
     } finally {
@@ -1679,9 +1679,9 @@ function deleteConnection(id) {
   const conn = state.connections.find(item => item.id === id);
   if (!conn) { return; }
   openConfirm({
-    title: "删除连接",
-    message: `确定删除「${conn.name}」？该操作只删除连接配置，不会修改数据库。`,
-    confirmText: "删除",
+    title: t("删除连接"),
+    message: `${t("确定删除「")}${conn.name}${t("」？该操作只删除连接配置，不会修改数据库。")}`,
+    confirmText: t("删除"),
     onConfirm: async () => {
       const wasActive = state.activeId === id;
       await api(`/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1706,7 +1706,7 @@ function deleteConnection(id) {
       closeModal();
       await loadConnections();
       renderConsole();
-      toast("连接已删除", "ok");
+      toast(t("连接已删除"), "ok");
     },
   });
 }
@@ -1719,13 +1719,13 @@ function deleteConnection(id) {
  */
 function createConnectionGroup() {
   openPrompt({
-    title: "新建分组",
-    label: "分组名称",
-    placeholder: "例如：生产环境",
-    confirmText: "创建",
+    title: t("新建分组"),
+    label: t("分组名称"),
+    placeholder: t("例如：生产环境"),
+    confirmText: t("创建"),
     onConfirm: async name => {
       if (state.declaredGroups.has(name)) {
-        toast("分组已存在", "err");
+        toast(t("分组已存在"), "err");
         return;
       }
       const groups = new Set(state.declaredGroups);
@@ -1736,7 +1736,7 @@ function createConnectionGroup() {
       state.groupCollapsed.delete(name);
       closeModal();
       renderRail();
-      toast(`已创建分组「${name}」`, "ok");
+      toast(`${t("已创建分组「")}${name}${t("」")}`, "ok");
     },
   });
 }
@@ -1757,19 +1757,19 @@ function importPreviewRow(item, selected, edit) {
         <div class="imp-head">
           <span class="imp-type">${esc(item.type)}</span>
           <span class="imp-name">${esc(name)}</span>
-          ${item.hasPassword ? '<span class="imp-badge">含密码</span>' : ""}
+          ${item.hasPassword ? `<span class="imp-badge">${t("含密码")}</span>` : ""}
           ${warnings.length ? `<span class="imp-warn" title="${esc(warnings.join("\n"))}">⚠ ${warnings.length}</span>` : ""}
         </div>
         ${detail ? `<div class="imp-detail">${esc(detail)}</div>` : ""}
         ${selected ? `
           <div class="imp-edit">
             <label class="imp-field">
-              <span class="field-label">名称</span>
+              <span class="field-label">${t("名称")}</span>
               <input class="text-input" type="text" data-imp-name="${item.index}" value="${esc(name)}" autocomplete="off" spellcheck="false">
             </label>
             <label class="imp-field">
-              <span class="field-label">分组</span>
-              <input class="text-input" type="text" data-imp-group="${item.index}" value="${esc(group)}" placeholder="未分组" autocomplete="off" spellcheck="false">
+              <span class="field-label">${t("分组")}</span>
+              <input class="text-input" type="text" data-imp-group="${item.index}" value="${esc(group)}" placeholder="${t("未分组")}" autocomplete="off" spellcheck="false">
             </label>
           </div>` : ""}
         ${selected && warnings.length ? `<div class="imp-issues">${esc(warnings.join(" · "))}</div>` : ""}
@@ -1800,25 +1800,25 @@ function openImportConnections() {
       const rows = preview.items.map(item =>
         importPreviewRow(item, selected.has(item.index), edits[item.index])).join("");
       dom.modal.innerHTML = `
-        <div class="modal-head">导入连接
-          <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+        <div class="modal-head">${t("导入连接")}
+          <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
         </div>
         <div class="modal-body">
           <div class="imp-meta">
-            <span>来源：${esc(preview.formatLabel || preview.format)} · 共 ${preview.items.length} 条</span>
-            ${warningCount ? `<span class="imp-warn">⚠ ${warningCount} 条警告</span>` : ""}
+            <span>${t("来源：")}${esc(preview.formatLabel || preview.format)} ${t("· 共")} ${preview.items.length} ${t("条")}</span>
+            ${warningCount ? `<span class="imp-warn">⚠ ${warningCount} ${t("条警告")}</span>` : ""}
           </div>
-          <div class="imp-list">${rows || '<div class="sec-empty">没有可导入的连接</div>'}</div>
+          <div class="imp-list">${rows || `<div class="sec-empty">${t("没有可导入的连接")}</div>`}</div>
           ${preview.droppedIssues?.length ? `
             <div class="imp-dropped">
-              <div class="imp-dropped-title">已忽略 ${preview.droppedIssues.length} 条记录</div>
+              <div class="imp-dropped-title">${t("已忽略")} ${preview.droppedIssues.length} ${t("条记录")}</div>
               ${preview.droppedIssues.map(issue => `<div>${esc(issue)}</div>`).join("")}
             </div>` : ""}
         </div>
         <div class="modal-foot">
-          <span class="imp-summary">已选 ${selected.size} / ${preview.items.length}</span>
-          <button class="btn ghost" type="button" id="impBack">上一步</button>
-          <button class="btn primary" type="button" id="impCommit" ${selected.size ? "" : "disabled"}>导入 ${selected.size} 条</button>
+          <span class="imp-summary">${t("已选")} ${selected.size} / ${preview.items.length}</span>
+          <button class="btn ghost" type="button" id="impBack">${t("上一步")}</button>
+          <button class="btn primary" type="button" id="impCommit" ${selected.size ? "" : "disabled"}>${t("导入")} ${selected.size} ${t("条")}</button>
         </div>`;
       dom.modal.querySelector("#impBack").addEventListener("click", () => {
         step = "source";
@@ -1848,29 +1848,29 @@ function openImportConnections() {
     }
 
     dom.modal.innerHTML = `
-      <div class="modal-head">导入连接
-        <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      <div class="modal-head">${t("导入连接")}
+        <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">支持 sqlens JSON、连接 URI、CSV / TSV、.env、Spring 配置以及 DBeaver、DataGrip、Navicat、TablePlus 导出文件。</p>
+        <p class="modal-note">${t("支持 sqlens JSON、连接 URI、CSV / TSV、.env、Spring 配置以及 DBeaver、DataGrip、Navicat、TablePlus 导出文件。")}</p>
         <label class="imp-file">
           <input type="file" id="impFile" accept=".json,.csv,.tsv,.txt,.env,.ncx,.yml,.yaml,.properties">
-          <span class="btn sm">${icon("upload")}选择文件</span>
-          <span class="imp-file-name">${text ? "已读取内容，可在下方核对" : "未选择文件"}</span>
+          <span class="btn sm">${icon("upload")}${t("选择文件")}</span>
+          <span class="imp-file-name">${text ? t("已读取内容，可在下方核对") : t("未选择文件")}</span>
         </label>
         <label class="prompt-field">
-          <span class="field-label">或粘贴连接内容</span>
-          <textarea class="text-input imp-textarea" id="impText" rows="8" spellcheck="false" placeholder="示例：mysql://user@host:3306/db&#10;或 DATABASE_URL=postgres://host/db">${esc(text)}</textarea>
+          <span class="field-label">${t("或粘贴连接内容")}</span>
+          <textarea class="text-input imp-textarea" id="impText" rows="8" spellcheck="false" placeholder="${t("示例：mysql://user@host:3306/db&#10;或 DATABASE_URL=postgres://host/db")}">${esc(text)}</textarea>
         </label>
         <label class="prompt-field">
-          <span class="field-label">默认分组（可选）</span>
-          <input class="text-input" type="text" id="impGroup" value="${esc(defaultGroup)}" placeholder="留空则沿用文件中的分组" autocomplete="off" spellcheck="false">
+          <span class="field-label">${t("默认分组（可选）")}</span>
+          <input class="text-input" type="text" id="impGroup" value="${esc(defaultGroup)}" placeholder="${t("留空则沿用文件中的分组")}" autocomplete="off" spellcheck="false">
         </label>
         ${preview?.error ? `<div class="imp-error">${esc(preview.error)}</div>` : ""}
       </div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-close>取消</button>
-        <button class="btn primary" type="button" id="impPreview" ${text.trim() ? "" : "disabled"}>预览</button>
+        <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+        <button class="btn primary" type="button" id="impPreview" ${text.trim() ? "" : "disabled"}>${t("预览")}</button>
       </div>`;
 
     const fileInput = dom.modal.querySelector("#impFile");
@@ -1884,7 +1884,7 @@ function openImportConnections() {
         text = await file.text();
         defaultGroup = defaultGroup || groupFromFilename(file.name);
         render();
-        toast(`已读取 ${file.name}`, "ok");
+        toast(`${t("已读取")} ${file.name}`, "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
       }
@@ -1907,7 +1907,7 @@ function openImportConnections() {
   const parse = async () => {
     if (busy) { return; }
     if (!text.trim()) {
-      toast("请先粘贴连接内容或选择文件", "err");
+      toast(t("请先粘贴连接内容或选择文件"), "err");
       return;
     }
     busy = true;
@@ -1950,7 +1950,7 @@ function openImportConnections() {
         };
       });
     if (!picks.length) {
-      toast("请至少选择一条连接", "err");
+      toast(t("请至少选择一条连接"), "err");
       return;
     }
     busy = true;
@@ -1960,7 +1960,7 @@ function openImportConnections() {
       const result = await api("/connections/import", { method: "POST", body: { text, picks } });
       closeModal();
       await loadConnections();
-      toast(`已导入 ${result?.count ?? picks.length} 条连接`, "ok");
+      toast(`${t("已导入")} ${result?.count ?? picks.length} ${t("条连接")}`, "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
       if (button) { button.disabled = false; }
@@ -1981,7 +1981,7 @@ function openImportConnections() {
  */
 function openExportConnections() {
   if (!state.connections.length) {
-    toast("还没有可导出的连接", "err");
+    toast(t("还没有可导出的连接"), "err");
     return;
   }
   let selected = new Set(state.connections.map(item => item.id));
@@ -2000,29 +2000,29 @@ function openExportConnections() {
       </label>`).join("");
     dom.modal.classList.add("import-modal");
     dom.modal.innerHTML = `
-      <div class="modal-head">导出连接
-        <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      <div class="modal-head">${t("导出连接")}
+        <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">导出为 sqlens JSON，可在其他机器或 VS Code 扩展中导入。</p>
+        <p class="modal-note">${t("导出为 sqlens JSON，可在其他机器或 VS Code 扩展中导入。")}</p>
         <div class="exp-list">${rows}</div>
         <label class="conn-check exp-secret">
           <input type="checkbox" id="expPasswords" ${includePasswords ? "checked" : ""}>
-          包含密码与 SSH 凭据（明文保存，请谨慎使用）
+          ${t("包含密码与 SSH 凭据（明文保存，请谨慎使用）")}
         </label>
         ${confirmingSecrets ? `
           <div class="imp-error exp-confirm">
-            <div>导出文件会包含数据库密码与 SSH 凭据，任何拿到文件的人都能读取。</div>
+            <div>${t("导出文件会包含数据库密码与 SSH 凭据，任何拿到文件的人都能读取。")}</div>
             <div class="exp-confirm-actions">
-              <button class="btn sm ghost" type="button" id="expSecretCancel">取消</button>
-              <button class="btn sm danger" type="button" id="expSecretOk">确认包含明文密码</button>
+              <button class="btn sm ghost" type="button" id="expSecretCancel">${t("取消")}</button>
+              <button class="btn sm danger" type="button" id="expSecretOk">${t("确认包含明文密码")}</button>
             </div>
           </div>` : ""}
       </div>
       <div class="modal-foot">
-        <span class="imp-summary">已选 ${selected.size} / ${state.connections.length}</span>
-        <button class="btn ghost" type="button" data-close>取消</button>
-        <button class="btn primary" type="button" id="expSubmit" ${selected.size && !confirmingSecrets ? "" : "disabled"}>导出</button>
+        <span class="imp-summary">${t("已选")} ${selected.size} / ${state.connections.length}</span>
+        <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+        <button class="btn primary" type="button" id="expSubmit" ${selected.size && !confirmingSecrets ? "" : "disabled"}>${t("导出")}</button>
       </div>`;
     dom.modal.querySelector("#expPasswords").addEventListener("change", event => {
       const input = event.target;
@@ -2044,7 +2044,7 @@ function openExportConnections() {
       includePasswords = true;
       confirmingSecrets = false;
       render();
-      toast("已启用明文凭据导出", "err");
+      toast(t("已启用明文凭据导出"), "err");
     });
     for (const input of dom.modal.querySelectorAll("[data-exp-id]")) {
       input.addEventListener("change", event => {
@@ -2068,7 +2068,7 @@ function openExportConnections() {
       // 与查询结果导出共用 daemon 写盘，避免受限 iframe 静默丢弃下载。
       const file = await saveExportFile(result.filename, result.content);
       closeModal();
-      toast(`已导出 ${result.count} 条连接到 ${file.directory || "下载目录"}`, "ok");
+      toast(`${t("已导出")} ${result.count} ${t("条连接到")} ${file.directory || t("下载目录")}`, "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
       button.disabled = false;
@@ -2091,9 +2091,9 @@ async function copyConnectionUri(id) {
   if (!conn) { return; }
   try {
     const data = await api(`/connections/${encodeURIComponent(id)}/uri`);
-    await writeClipboard(data.uri || "", `「${conn.name}」的 URI`);
+    await writeClipboard(data.uri || "", `${t("「")}${conn.name}${t("」的 URI")}`);
   } catch (error) {
-    toast(error.message || "复制失败，请检查剪贴板权限", "err");
+    toast(error.message || t("复制失败，请检查剪贴板权限"), "err");
   }
 }
 
@@ -2101,16 +2101,16 @@ async function copyConnectionUri(id) {
 async function connectConnection(id, options = {}) {
   const conn = state.connections.find(item => item.id === id);
   if (!conn) { return; }
-  if (!options.silent) { toast(`正在连接 ${conn.name}…`); }
-  setStatus("run", "连接中");
+  if (!options.silent) { toast(`${t("正在连接")} ${conn.name}…`); }
+  setStatus("run", t("连接中"));
   try {
     await api(`/connections/${encodeURIComponent(id)}/connect`, { method: "POST", retry: true });
     state.activeId = id;
     await loadConnections();
     await loadDatabaseContext();
-    if (!options.silent) { toast(`已连接 ${conn.name}`, "ok"); }
+    if (!options.silent) { toast(`${t("已连接")} ${conn.name}`, "ok"); }
   } catch (error) {
-    setStatus("err", "连接失败");
+    setStatus("err", t("连接失败"));
     throw error;
   }
 }
@@ -2473,31 +2473,31 @@ function tableMenuEntries(menu) {
   const relational = supportsRelationalTableAdmin(conn);
   const dataCapable = supportsTableData(conn);
   const isView = menu.type !== "table";
-  const entries = [{ action: "open", label: "打开表" }];
+  const entries = [{ action: "open", label: t("打开表") }];
   if (dataCapable) {
     entries.push({ divider: true });
     if (!isView && relational) {
       entries.push(
-        { action: "structure", label: "查看结构" },
-        { action: "ddl", label: "查看 DDL" },
+        { action: "structure", label: t("查看结构") },
+        { action: "ddl", label: t("查看 DDL") },
       );
     }
-    entries.push({ action: "copy-ddl", label: "复制建表语句" });
+    entries.push({ action: "copy-ddl", label: t("复制建表语句") });
     if (!isView && relational) {
-      entries.push({ action: "test-data", label: "生成测试数据" });
+      entries.push({ action: "test-data", label: t("生成测试数据") });
     }
-    entries.push({ action: "export", label: "导出数据" });
+    entries.push({ action: "export", label: t("导出数据") });
     if (!isView) {
-      entries.push({ action: "import", label: "导入数据" });
+      entries.push({ action: "import", label: t("导入数据") });
     }
     if (!isView && relational) {
       entries.push(
         { divider: true },
-        { action: "rename", label: "重命名" },
-        { action: "copy", label: "复制表" },
+        { action: "rename", label: t("重命名") },
+        { action: "copy", label: t("复制表") },
         { divider: true },
-        { action: "truncate", label: "清空表", danger: true },
-        { action: "drop", label: "删除表", danger: true },
+        { action: "truncate", label: t("清空表"), danger: true },
+        { action: "drop", label: t("删除表"), danger: true },
       );
     }
   }
@@ -2563,7 +2563,7 @@ async function runTableMenuAction(action) {
   closeTableMenu();
   try {
     if (action === "copy-table-name") {
-      await writeClipboard(qualifiedTable(table, schema), "表名");
+      await writeClipboard(qualifiedTable(table, schema), t("表名"));
       return;
     }
     if (action === "insert-table-name") {
@@ -2593,15 +2593,15 @@ async function runTableMenuAction(action) {
  * 优先使用异步剪贴板 API；宿主沙箱未授予权限时回退到隐藏文本域，
  * 两条路径都失败再提示用户，避免右键复制静默无效。
  */
-async function writeClipboard(text, label = "内容") {
+async function writeClipboard(text, label = t("内容")) {
   const value = String(text ?? "");
   if (!value) {
-    toast(`没有可复制的${label}`, "err");
+    toast(`${t("没有可复制的")}${label}`, "err");
     return false;
   }
   try {
     await navigator.clipboard.writeText(value);
-    toast(`已复制${label}`, "ok");
+    toast(`${t("已复制")}${label}`, "ok");
     return true;
   } catch (error) {
     console.info("[sqlens] async clipboard unavailable, fallback to execCommand", error?.message || error);
@@ -2621,13 +2621,13 @@ async function writeClipboard(text, label = "内容") {
     const ok = document.execCommand("copy");
     textarea.remove();
     if (ok) {
-      toast(`已复制${label}`, "ok");
+      toast(`${t("已复制")}${label}`, "ok");
       return true;
     }
   } catch (error) {
     console.info("[sqlens] execCommand clipboard failed", error?.message || error);
   }
-  toast("复制失败，请检查剪贴板权限", "err");
+  toast(t("复制失败，请检查剪贴板权限"), "err");
   return false;
 }
 
@@ -2651,10 +2651,10 @@ function contextMenuEntries(target) {
       kind: "editor-tab",
       context: { tabId },
       entries: [
-        menuEntry("close-other-editor-tabs", "关闭其他", {
+        menuEntry("close-other-editor-tabs", t("关闭其他"), {
           disabled: state.editorTabs.length <= 1,
         }),
-        menuEntry("close-all-editor-tabs", "关闭全部"),
+        menuEntry("close-all-editor-tabs", t("关闭全部")),
       ],
     };
   }
@@ -2668,13 +2668,13 @@ function contextMenuEntries(target) {
       kind: "connection",
       context: { id: item.id },
       entries: [
-        menuEntry("toggle-connect", item.connected ? "断开连接" : "连接"),
-        menuEntry("edit", "编辑连接"),
-        menuEntry("copy-uri", "复制连接 URI"),
-        menuEntry("save-current", "收藏当前 SQL"),
+        menuEntry("toggle-connect", item.connected ? t("断开连接") : t("连接")),
+        menuEntry("edit", t("编辑连接")),
+        menuEntry("copy-uri", t("复制连接 URI")),
+        menuEntry("save-current", t("收藏当前 SQL")),
         { divider: true },
-        menuEntry("refresh", "刷新连接"),
-        menuEntry("delete", "删除连接", { danger: true }),
+        menuEntry("refresh", t("刷新连接")),
+        menuEntry("delete", t("删除连接"), { danger: true }),
       ],
     };
   }
@@ -2686,11 +2686,11 @@ function contextMenuEntries(target) {
       kind: "group",
       context: { group: groupHead.dataset.group || "" },
       entries: [
-        menuEntry("toggle", "展开 / 收起"),
-        menuEntry("add-group", "新建分组"),
-        menuEntry("rename-group", "重命名分组"),
+        menuEntry("toggle", t("展开 / 收起")),
+        menuEntry("add-group", t("新建分组")),
+        menuEntry("rename-group", t("重命名分组")),
         { divider: true },
-        menuEntry("delete-group", "删除分组", { danger: true }),
+        menuEntry("delete-group", t("删除分组"), { danger: true }),
       ],
     };
   }
@@ -2705,11 +2705,11 @@ function contextMenuEntries(target) {
         name: savedRow.dataset.name || "",
       },
       entries: [
-        menuEntry("open", "打开"),
-        menuEntry("copy-sql", "复制 SQL"),
+        menuEntry("open", t("打开")),
+        menuEntry("copy-sql", t("复制 SQL")),
         { divider: true },
-        menuEntry("rename", "重命名"),
-        menuEntry("delete", "删除", { danger: true }),
+        menuEntry("rename", t("重命名")),
+        menuEntry("delete", t("删除"), { danger: true }),
       ],
     };
   }
@@ -2724,10 +2724,10 @@ function contextMenuEntries(target) {
       kind: "column",
       context: { schema, table, column },
       entries: [
-        menuEntry("copy-column", "复制列名"),
-        menuEntry("copy-qualified", "复制表名.列名"),
+        menuEntry("copy-column", t("复制列名")),
+        menuEntry("copy-qualified", t("复制表名.列名")),
         { divider: true },
-        menuEntry("insert-column", "插入列名"),
+        menuEntry("insert-column", t("插入列名")),
       ],
     };
   }
@@ -2745,8 +2745,8 @@ function contextMenuEntries(target) {
           type: tableRow.dataset.type || "",
         },
         entries: [
-          menuEntry("open-redis-key", "打开键值"),
-          menuEntry("copy-redis-key", "复制键名"),
+          menuEntry("open-redis-key", t("打开键值")),
+          menuEntry("copy-redis-key", t("复制键名")),
         ],
       };
     }
@@ -2760,8 +2760,8 @@ function contextMenuEntries(target) {
     });
     entries.push(
       { divider: true },
-      menuEntry("copy-table-name", "复制表名"),
-      menuEntry("insert-table-name", "插入表名"),
+      menuEntry("copy-table-name", t("复制表名")),
+      menuEntry("insert-table-name", t("插入表名")),
     );
     return {
       kind: "table-row",
@@ -2778,8 +2778,8 @@ function contextMenuEntries(target) {
         kind: "schema",
         context: { group: schemaRow.dataset.group || "" },
         entries: [
-          menuEntry("toggle-redis", "展开 / 收起"),
-          menuEntry("refresh-redis", "刷新键分组"),
+          menuEntry("toggle-redis", t("展开 / 收起")),
+          menuEntry("refresh-redis", t("刷新键分组")),
         ],
       };
     }
@@ -2787,12 +2787,12 @@ function contextMenuEntries(target) {
       kind: "schema",
       context: { schema: schemaRow.dataset.schema || "" },
       entries: [
-        menuEntry("toggle", "展开 / 收起"),
-        menuEntry("refresh-schema", "刷新表"),
+        menuEntry("toggle", t("展开 / 收起")),
+        menuEntry("refresh-schema", t("刷新表")),
         { divider: true },
-        menuEntry("create-table", "新建表"),
-        menuEntry("create-database", "新建数据库"),
-        menuEntry("er-diagram", "查看 ER 图"),
+        menuEntry("create-table", t("新建表")),
+        menuEntry("create-database", t("新建数据库")),
+        menuEntry("er-diagram", t("查看 ER 图")),
       ],
     };
   }
@@ -2806,9 +2806,9 @@ function contextMenuEntries(target) {
         kind: "section",
         context: { section },
         entries: [
-          menuEntry("add-connection", "新增连接"),
-          menuEntry("add-group", "新建分组"),
-          menuEntry("refresh", "刷新连接"),
+          menuEntry("add-connection", t("新增连接")),
+          menuEntry("add-group", t("新建分组")),
+          menuEntry("refresh", t("刷新连接")),
         ],
       };
     }
@@ -2817,8 +2817,8 @@ function contextMenuEntries(target) {
         kind: "section",
         context: { section },
         entries: [
-          menuEntry("save-current", "收藏当前 SQL"),
-          menuEntry("refresh", "刷新收藏"),
+          menuEntry("save-current", t("收藏当前 SQL")),
+          menuEntry("refresh", t("刷新收藏")),
         ],
       };
     }
@@ -2827,10 +2827,10 @@ function contextMenuEntries(target) {
         kind: "section",
         context: { section },
         entries: [
-          menuEntry("create-table", "新建表"),
-          menuEntry("create-database", "新建数据库"),
-          menuEntry("refresh-schema", "刷新 Schema"),
-          menuEntry("er-diagram", "查看 ER 图"),
+          menuEntry("create-table", t("新建表")),
+          menuEntry("create-database", t("新建数据库")),
+          menuEntry("refresh-schema", t("刷新 Schema")),
+          menuEntry("er-diagram", t("查看 ER 图")),
         ],
       };
     }
@@ -2893,11 +2893,11 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
   if (action === "refresh") {
     if (kind === "saved") {
       await loadSavedQueries();
-      toast("收藏已刷新", "ok");
+      toast(t("收藏已刷新"), "ok");
       return;
     }
     await loadConnections();
-    toast("连接已刷新", "ok");
+    toast(t("连接已刷新"), "ok");
     return;
   }
   if (action === "add-group") { createConnectionGroup(); return; }
@@ -2922,7 +2922,7 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
   }
   if (action === "refresh-redis") {
     await loadRedisGroups();
-    toast("Redis 键分组已刷新", "ok");
+    toast(t("Redis 键分组已刷新"), "ok");
     return;
   }
   if (action === "toggle-connect") {
@@ -2944,13 +2944,13 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
   if (action === "rename") { renameSavedQuery(context.connectionId, context.name); return; }
   if (action === "copy-sql") {
     const query = findSavedQuery(context.connectionId, context.name);
-    if (!query) { toast("收藏 SQL 不存在，可能已被其他编辑器删除", "err"); return; }
+    if (!query) { toast(t("收藏 SQL 不存在，可能已被其他编辑器删除"), "err"); return; }
     await writeClipboard(query.sql, " SQL");
     return;
   }
-  if (action === "copy-column") { await writeClipboard(context.column, "列名"); return; }
+  if (action === "copy-column") { await writeClipboard(context.column, t("列名")); return; }
   if (action === "copy-qualified") {
-    await writeClipboard(`${qualifiedTable(context.table, context.schema)}.${quoteIdent(context.column, conn?.type)}`, "表名.列名");
+    await writeClipboard(`${qualifiedTable(context.table, context.schema)}.${quoteIdent(context.column, conn?.type)}`, t("表名.列名"));
     return;
   }
   if (action === "insert-column") {
@@ -2960,14 +2960,14 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
   }
   if (action === "refresh-schema") {
     await loadDatabaseContext();
-    toast("Schema 已刷新", "ok");
+    toast(t("Schema 已刷新"), "ok");
     return;
   }
   if (action === "open-redis-key") {
     await openRedisKey(context.group, context.key, context.type);
     return;
   }
-  if (action === "copy-redis-key") { await writeClipboard(context.key, "键名"); return; }
+  if (action === "copy-redis-key") { await writeClipboard(context.key, t("键名")); return; }
   if (action === "create-table") { openCreateTable(); return; }
   if (action === "create-database") { openCreateDatabase(); return; }
   if (action === "er-diagram") { await openErDiagram(); return; }
@@ -2982,15 +2982,15 @@ async function runContextMenuAction(action, context, menu = state.tableMenu) {
  */
 function renameConnectionGroup(group) {
   openPrompt({
-    title: "重命名分组",
-    label: "分组名称",
+    title: t("重命名分组"),
+    label: t("分组名称"),
     value: group,
-    placeholder: "例如：生产环境",
-    confirmText: "保存",
+    placeholder: t("例如：生产环境"),
+    confirmText: t("保存"),
     onConfirm: async nextName => {
       if (!nextName || nextName === group) { closeModal(); return; }
       if (state.declaredGroups.has(nextName) || state.knownGroups.has(nextName)) {
-        toast("分组已存在", "err");
+        toast(t("分组已存在"), "err");
         return;
       }
       const members = state.connections.filter(item => connectionGroupName(item) === group);
@@ -3010,7 +3010,7 @@ function renameConnectionGroup(group) {
       state.groupCollapsed.delete(nextName);
       closeModal();
       await loadConnections();
-      toast(`分组已重命名为「${nextName}」`, "ok");
+      toast(`${t("分组已重命名为「")}${nextName}${t("」")}`, "ok");
     },
   });
 }
@@ -3023,11 +3023,11 @@ function renameConnectionGroup(group) {
 function deleteConnectionGroup(group) {
   const members = state.connections.filter(item => connectionGroupName(item) === group);
   openConfirm({
-    title: "删除分组",
+    title: t("删除分组"),
     message: members.length
-      ? `确定删除分组「${group}」？组内 ${members.length} 个连接将移动到“未分组”，连接配置本身不会删除。`
-      : `确定删除空分组「${group}」？`,
-    confirmText: "删除",
+      ? `${t("确定删除分组「")}${group}${t("」？组内")} ${members.length} ${t("个连接将移动到“未分组”，连接配置本身不会删除。")}`
+      : `${t("确定删除空分组「")}${group}${t("」？")}`,
+    confirmText: t("删除"),
     onConfirm: async () => {
       for (const item of members) {
         await api(`/connections/${encodeURIComponent(item.id)}`, {
@@ -3043,7 +3043,7 @@ function deleteConnectionGroup(group) {
       state.groupCollapsed.delete(group);
       closeModal();
       await loadConnections();
-      toast("分组已删除", "ok");
+      toast(t("分组已删除"), "ok");
     },
   });
 }
@@ -3051,7 +3051,7 @@ function deleteConnectionGroup(group) {
 /** 读取表的完整结构，包括列、索引、外键与 DDL。 */
 async function fetchTableStructure(schema, table) {
   const conn = activeConnection();
-  if (!conn) { throw new Error("请先选择并连接数据库"); }
+  if (!conn) { throw new Error(t("请先选择并连接数据库")); }
   const query = new URLSearchParams({ table });
   if (schema) { query.set("schema", schema); }
   return api(`/connections/${encodeURIComponent(conn.id)}/tables/structure?${query}`);
@@ -3065,7 +3065,7 @@ async function fetchTableStructure(schema, table) {
  */
 async function openTableStructure(schema, table) {
   let conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (!conn.connected) {
     try { await connectConnection(conn.id); conn = activeConnection(); }
     catch (error) { toast(error.message || String(error), "err"); return; }
@@ -3084,7 +3084,7 @@ async function openTableStructure(schema, table) {
   showReactConsole();
   state.consoleTab = "result";
   setConsoleTab("result");
-  dom.consoleMeta.textContent = `表结构 · ${table}`;
+  dom.consoleMeta.textContent = `${t("表结构 ·")} ${table}`;
   console.info("[sqlens] dispatch table structure", instanceId);
 }
 
@@ -3096,9 +3096,9 @@ async function openTableStructure(schema, table) {
  */
 async function openErDiagram() {
   let conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (!supportsRelationalTableAdmin(conn)) {
-    toast(`${conn.type} 连接不支持 ER 图，请选择关系型数据库`, "err");
+    toast(`${conn.type} ${t("连接不支持 ER 图，请选择关系型数据库")}`, "err");
     return;
   }
   if (!conn.connected) {
@@ -3121,7 +3121,7 @@ async function openErDiagram() {
   showReactConsole();
   state.consoleTab = "result";
   setConsoleTab("result");
-  dom.consoleMeta.textContent = scope ? `ER 图 · ${scope}` : "ER 图";
+  dom.consoleMeta.textContent = scope ? `${t("ER 图 ·")} ${scope}` : t("ER 图");
   console.info("[sqlens] dispatch er diagram", conn.id, scope || "all");
 }
 
@@ -3138,7 +3138,7 @@ function openMcpServer() {
   showReactConsole();
   state.consoleTab = "result";
   setConsoleTab("result");
-  dom.consoleMeta.textContent = "MCP 配置";
+  dom.consoleMeta.textContent = t("MCP 配置");
   console.info("[sqlens] dispatch mcp config tab");
 }
 
@@ -3155,55 +3155,55 @@ function openAiActivity() {
   showReactConsole();
   state.consoleTab = "result";
   setConsoleTab("result");
-  dom.consoleMeta.textContent = "AI 活动";
+  dom.consoleMeta.textContent = t("AI 活动");
   console.info("[sqlens] dispatch ai activity tab");
 }
 
 /** 查看表 DDL。 */
 async function showTableDdl(schema, table) {
   const conn = activeConnection();
-  if (!conn) { throw new Error("请先选择并连接数据库"); }
+  if (!conn) { throw new Error(t("请先选择并连接数据库")); }
   const query = new URLSearchParams({ table });
   if (schema) { query.set("schema", schema); }
   const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/ddl?${query}`);
   dom.modal.classList.add("wide");
   dom.modal.innerHTML = `
     <div class="modal-head">${esc(table)} DDL
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
-    <div class="modal-body"><pre class="ddl-pre">${esc(data.ddl || "该驱动没有返回建表语句")}</pre></div>`;
+    <div class="modal-body"><pre class="ddl-pre">${esc(data.ddl || t("该驱动没有返回建表语句"))}</pre></div>`;
   dom.modalScrim.hidden = false;
 }
 
 /** 复制建表语句。 */
 async function copyCreateTable(schema, table) {
   const data = await fetchTableStructure(schema, table);
-  if (!data.ddl) { throw new Error("该驱动没有返回建表语句"); }
-  await writeClipboard(data.ddl, "建表语句");
+  if (!data.ddl) { throw new Error(t("该驱动没有返回建表语句")); }
+  await writeClipboard(data.ddl, t("建表语句"));
 }
 
 /** 打开测试数据行数输入框，生成语句后插入编辑器。 */
 function openTestDataForm(schema, table) {
   openPrompt({
-    title: "生成测试数据",
-    label: "生成行数（1–1000）",
+    title: t("生成测试数据"),
+    label: t("生成行数（1–1000）"),
     value: "10",
-    confirmText: "生成",
+    confirmText: t("生成"),
     onConfirm: async value => {
       const rowCount = Number(value);
       if (!Number.isInteger(rowCount) || rowCount < 1 || rowCount > 1000) {
-        toast("请输入 1 到 1000 之间的整数", "err");
+        toast(t("请输入 1 到 1000 之间的整数"), "err");
         return;
       }
       const conn = activeConnection();
-      if (!conn) { throw new Error("请先选择并连接数据库"); }
+      if (!conn) { throw new Error(t("请先选择并连接数据库")); }
       const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/test-data`, {
         method: "POST",
         body: { connectionId: conn.id, table, schema, rowCount },
       });
       closeModal();
       insertCode(data.sql || "");
-      toast(`已生成 ${data.statements || rowCount} 条 INSERT 语句`, "ok");
+      toast(`${t("已生成")} ${data.statements || rowCount} ${t("条 INSERT 语句")}`, "ok");
     },
   });
 }
@@ -3211,7 +3211,7 @@ function openTestDataForm(schema, table) {
 /** 读取整表数据，不追加行数限制。 */
 async function fetchTableExport(schema, table) {
   const conn = activeConnection();
-  if (!conn) { throw new Error("请先选择并连接数据库"); }
+  if (!conn) { throw new Error(t("请先选择并连接数据库")); }
   const query = new URLSearchParams({ table });
   if (schema) { query.set("schema", schema); }
   return api(`/connections/${encodeURIComponent(conn.id)}/tables/export?${query}`);
@@ -3250,23 +3250,23 @@ function serializeExportSql(schema, table, columns, rows) {
 function openExportTable(schema, table) {
   let busy = false;
   dom.modal.innerHTML = `
-    <div class="modal-head">导出数据 · ${esc(table)}
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    <div class="modal-head">${t("导出数据 ·")} ${esc(table)}
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">导出整表数据，不受结果集预览行数限制。</p>
+      <p class="modal-note">${t("导出整表数据，不受结果集预览行数限制。")}</p>
       <label class="prompt-field">
-        <span class="field-label">导出格式</span>
+        <span class="field-label">${t("导出格式")}</span>
         <select class="text-input" id="exportTableFormat">
           <option value="csv">CSV</option>
           <option value="json">JSON</option>
-          <option value="sql">SQL（INSERT 语句）</option>
+          <option value="sql">${t("SQL（INSERT 语句）")}</option>
         </select>
       </label>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn primary" type="button" id="exportTableConfirm">导出</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn primary" type="button" id="exportTableConfirm">${t("导出")}</button>
     </div>`;
   dom.modalScrim.hidden = false;
 
@@ -3275,7 +3275,7 @@ function openExportTable(schema, table) {
     if (busy) { return; }
     busy = true;
     confirm.disabled = true;
-    confirm.textContent = "导出中…";
+    confirm.textContent = t("导出中…");
     try {
       const format = dom.modal.querySelector("#exportTableFormat").value;
       const data = await fetchTableExport(schema, table);
@@ -3294,12 +3294,12 @@ function openExportTable(schema, table) {
       const base = String(table || "table").replace(/[^\w.-]/g, "_");
       const file = await saveExportFile(`${base}-${stamp}.${extension}`, content);
       closeModal();
-      toast(`已导出 ${rows.length} 行到 ${file.path || file.filename}`, "ok");
+      toast(`${t("已导出")} ${rows.length} ${t("行到")} ${file.path || file.filename}`, "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
       busy = false;
       confirm.disabled = false;
-      confirm.textContent = "导出";
+      confirm.textContent = t("导出");
     }
   });
   confirm.focus();
@@ -3351,11 +3351,11 @@ function parseCsvText(text) {
 function csvToRows(text) {
   const parsed = parseCsvText(text);
   if (parsed.length < 2) {
-    throw new Error("CSV 至少需要表头行和一行数据");
+    throw new Error(t("CSV 至少需要表头行和一行数据"));
   }
   const headers = parsed[0].map(name => name.trim());
   if (!headers.some(Boolean)) {
-    throw new Error("CSV 表头不能为空");
+    throw new Error(t("CSV 表头不能为空"));
   }
   const rows = [];
   for (let index = 1; index < parsed.length; index += 1) {
@@ -3369,7 +3369,7 @@ function csvToRows(text) {
     rows.push(record);
   }
   if (!rows.length) {
-    throw new Error("CSV 没有可导入的数据行");
+    throw new Error(t("CSV 没有可导入的数据行"));
   }
   return rows;
 }
@@ -3380,14 +3380,14 @@ function jsonToRows(text) {
   try {
     parsed = JSON.parse(String(text || "").replace(/^\uFEFF/, ""));
   } catch {
-    throw new Error("JSON 文件格式不正确");
+    throw new Error(t("JSON 文件格式不正确"));
   }
   if (!Array.isArray(parsed)) {
-    throw new Error("JSON 文件必须是对象数组");
+    throw new Error(t("JSON 文件必须是对象数组"));
   }
   const rows = parsed.filter(item => item && typeof item === "object" && !Array.isArray(item));
   if (!rows.length) {
-    throw new Error("JSON 没有可导入的对象行");
+    throw new Error(t("JSON 没有可导入的对象行"));
   }
   return rows;
 }
@@ -3399,22 +3399,22 @@ function openImportTable(schema, table) {
   let offset = 0;
   dom.modal.classList.add("import-modal");
   dom.modal.innerHTML = `
-    <div class="modal-head">导入数据 · ${esc(table)}
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    <div class="modal-head">${t("导入数据 ·")} ${esc(table)}
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">支持 CSV（首行为表头）与 JSON（对象数组）。数据按每批 100 行提交。</p>
+      <p class="modal-note">${t("支持 CSV（首行为表头）与 JSON（对象数组）。数据按每批 100 行提交。")}</p>
       <label class="imp-file">
         <input type="file" id="importTableFile" accept=".csv,.json">
-        <span class="btn sm">${icon("upload")}选择文件</span>
-        <span class="imp-file-name" id="importTableFileName">未选择文件</span>
+        <span class="btn sm">${icon("upload")}${t("选择文件")}</span>
+        <span class="imp-file-name" id="importTableFileName">${t("未选择文件")}</span>
       </label>
       <div class="imp-meta" id="importTableSummary"></div>
       <div class="imp-error" id="importTableError" hidden></div>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn primary" type="button" id="importTableConfirm" disabled>导入</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn primary" type="button" id="importTableConfirm" disabled>${t("导入")}</button>
     </div>`;
   dom.modalScrim.hidden = false;
 
@@ -3443,9 +3443,9 @@ function openImportTable(schema, table) {
       const text = await file.text();
       rows = file.name.toLowerCase().endsWith(".json") ? jsonToRows(text) : csvToRows(text);
       const columns = Object.keys(rows[0] || {});
-      summary.textContent = `共 ${rows.length} 行 · ${columns.length} 列：${columns.slice(0, 6).join(", ")}${columns.length > 6 ? "…" : ""}`;
+      summary.textContent = `${t("共")} ${rows.length} ${t("行 ·")} ${columns.length} ${t("列：")}${columns.slice(0, 6).join(", ")}${columns.length > 6 ? "…" : ""}`;
       confirm.disabled = false;
-      toast(`已读取 ${file.name}`, "ok");
+      toast(`${t("已读取")} ${file.name}`, "ok");
     } catch (error) {
       showError(error.message || String(error));
     }
@@ -3455,13 +3455,13 @@ function openImportTable(schema, table) {
     if (busy || !rows.length) { return; }
     busy = true;
     confirm.disabled = true;
-    confirm.textContent = "导入中…";
+    confirm.textContent = t("导入中…");
     const conn = activeConnection();
     if (!conn) {
-      showError("请先选择并连接数据库");
+      showError(t("请先选择并连接数据库"));
       busy = false;
       confirm.disabled = false;
-      confirm.textContent = "导入";
+      confirm.textContent = t("导入");
       return;
     }
     let inserted = 0;
@@ -3469,7 +3469,7 @@ function openImportTable(schema, table) {
     try {
       for (let index = offset; index < rows.length; index += 100) {
         const chunk = rows.slice(index, index + 100);
-        summary.textContent = `正在导入 ${index + 1}–${index + chunk.length} / ${rows.length} 行…`;
+        summary.textContent = `${t("正在导入")} ${index + 1}–${index + chunk.length} / ${rows.length} ${t("行…")}`;
         const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/import`, {
           method: "POST",
           body: { connectionId: conn.id, table, schema, rows: chunk },
@@ -3484,23 +3484,23 @@ function openImportTable(schema, table) {
         offset = index + chunk.length;
       }
       if (errors.length) {
-        summary.textContent = `本次已导入 ${inserted} 行，剩余 ${rows.length - offset} 行待重试`;
+        summary.textContent = `${t("本次已导入")} ${inserted} ${t("行，剩余")} ${rows.length - offset} ${t("行待重试")}`;
         showError(errors.slice(0, 3).join("；"));
-        toast(`导入完成，${errors.length} 个批次失败`, "err");
+        toast(`${t("导入完成，")}${errors.length} ${t("个批次失败")}`, "err");
         busy = false;
         confirm.disabled = false;
-        confirm.textContent = "重试";
+        confirm.textContent = t("重试");
         return;
       }
       closeModal();
       await loadTables(schema).catch(() => undefined);
-      toast(`已导入 ${inserted} 行`, "ok");
+      toast(`${t("已导入")} ${inserted} ${t("行")}`, "ok");
     } catch (error) {
       showError(error.message || String(error));
-      toast("导入失败", "err");
+      toast(t("导入失败"), "err");
       busy = false;
       confirm.disabled = false;
-      confirm.textContent = "重试";
+      confirm.textContent = t("重试");
     }
   });
 }
@@ -3509,17 +3509,17 @@ function openImportTable(schema, table) {
 function openRenameTable(schema, table, action) {
   const copy = action === "copy";
   openPrompt({
-    title: copy ? "复制表" : "重命名表",
-    label: copy ? "新表名" : "新表名",
+    title: copy ? t("复制表") : t("重命名表"),
+    label: copy ? t("新表名") : t("新表名"),
     value: copy ? `${table}_copy` : table,
-    confirmText: copy ? "复制" : "重命名",
+    confirmText: copy ? t("复制") : t("重命名"),
     onConfirm: async newName => {
       if (newName === table) {
-        toast("新表名与原表名相同", "err");
+        toast(t("新表名与原表名相同"), "err");
         return;
       }
       const conn = activeConnection();
-      if (!conn) { throw new Error("请先选择并连接数据库"); }
+      if (!conn) { throw new Error(t("请先选择并连接数据库")); }
       const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
         method: "POST",
         body: { connectionId: conn.id, table, schema, newName },
@@ -3528,7 +3528,7 @@ function openRenameTable(schema, table, action) {
       state.columns.delete(`${schema}\u0000${data.name}`);
       closeModal();
       await loadTables(schema);
-      toast(copy ? `已复制为 ${data.name}` : `已重命名为 ${data.name}`, "ok");
+      toast(copy ? `${t("已复制为")} ${data.name}` : `${t("已重命名为")} ${data.name}`, "ok");
     },
   });
 }
@@ -3537,14 +3537,14 @@ function openRenameTable(schema, table, action) {
 function confirmTableAction(schema, table, action) {
   const drop = action === "drop";
   openConfirm({
-    title: drop ? "删除表" : "清空表",
+    title: drop ? t("删除表") : t("清空表"),
     message: drop
-      ? `确定删除表「${table}」？该操作不可恢复。`
-      : `确定清空表「${table}」的全部数据？该操作不可恢复。`,
-    confirmText: drop ? "删除" : "清空",
+      ? `${t("确定删除表「")}${table}${t("」？该操作不可恢复。")}`
+      : `${t("确定清空表「")}${table}${t("」的全部数据？该操作不可恢复。")}`,
+    confirmText: drop ? t("删除") : t("清空"),
     onConfirm: async () => {
       const conn = activeConnection();
-      if (!conn) { throw new Error("请先选择并连接数据库"); }
+      if (!conn) { throw new Error(t("请先选择并连接数据库")); }
       await api(`/connections/${encodeURIComponent(conn.id)}/tables/${action}`, {
         method: "POST",
         body: { connectionId: conn.id, table, schema },
@@ -3558,7 +3558,7 @@ function confirmTableAction(schema, table, action) {
       }
       closeModal();
       await loadTables(schema);
-      toast(drop ? `已删除表 ${table}` : `已清空表 ${table}`, "ok");
+      toast(drop ? `${t("已删除表")} ${table}` : `${t("已清空表")} ${table}`, "ok");
     },
   });
 }
@@ -3568,23 +3568,23 @@ function createTableColumnRow(values = {}) {
   const types = COMMON_COLUMN_TYPES[String(activeConnection()?.type || "").toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
   return `
     <div class="ct-col" data-col-row>
-      <input class="text-input" data-col="name" value="${esc(values.name || "")}" placeholder="列名" autocomplete="off" spellcheck="false">
-      <input class="text-input mono" data-col="type" list="ctTypeList" value="${esc(values.type || "")}" placeholder="类型" autocomplete="off" spellcheck="false">
-      <label class="ct-check" title="可空"><input type="checkbox" data-col="nullable" ${values.nullable === false ? "" : "checked"}>空</label>
-      <input class="text-input" data-col="default" value="${esc(values.defaultValue || "")}" placeholder="默认值" autocomplete="off" spellcheck="false">
-      <label class="ct-check" title="主键"><input type="checkbox" data-col="pk" ${values.isPrimaryKey ? "checked" : ""}>主键</label>
-      <label class="ct-check" title="自增"><input type="checkbox" data-col="auto" ${values.isAutoIncrement ? "checked" : ""}>自增</label>
-      <input class="text-input" data-col="comment" value="${esc(values.comment || "")}" placeholder="注释" autocomplete="off" spellcheck="false">
-      <button class="ibtn" type="button" data-ct-remove title="删除该列">${icon("trash")}</button>
+      <input class="text-input" data-col="name" value="${esc(values.name || "")}" placeholder="${t("列名")}" autocomplete="off" spellcheck="false">
+      <input class="text-input mono" data-col="type" list="ctTypeList" value="${esc(values.type || "")}" placeholder="${t("类型")}" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="${t("可空")}"><input type="checkbox" data-col="nullable" ${values.nullable === false ? "" : "checked"}>${t("空")}</label>
+      <input class="text-input" data-col="default" value="${esc(values.defaultValue || "")}" placeholder="${t("默认值")}" autocomplete="off" spellcheck="false">
+      <label class="ct-check" title="${t("主键")}"><input type="checkbox" data-col="pk" ${values.isPrimaryKey ? "checked" : ""}>${t("主键")}</label>
+      <label class="ct-check" title="${t("自增")}"><input type="checkbox" data-col="auto" ${values.isAutoIncrement ? "checked" : ""}>${t("自增")}</label>
+      <input class="text-input" data-col="comment" value="${esc(values.comment || "")}" placeholder="${t("注释")}" autocomplete="off" spellcheck="false">
+      <button class="ibtn" type="button" data-ct-remove title="${t("删除该列")}">${icon("trash")}</button>
     </div>`;
 }
 
 /** 打开建表弹窗。 */
 function openCreateTable() {
   const conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (!supportsRelationalTableAdmin(conn)) {
-    toast(`${conn.type} 暂不支持页面建表`, "err");
+    toast(`${conn.type} ${t("暂不支持页面建表")}`, "err");
     return;
   }
   const types = COMMON_COLUMN_TYPES[String(conn.type).toLowerCase()] || COMMON_COLUMN_TYPES.mysql;
@@ -3592,30 +3592,30 @@ function openCreateTable() {
   const schema = schemas.includes(state.currentDatabase) ? state.currentDatabase : (schemas[0] || "");
   dom.modal.classList.add("wide");
   dom.modal.innerHTML = `
-    <div class="modal-head">新建表
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    <div class="modal-head">${t("新建表")}
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
       <div class="ct-head">
-        <label class="ct-field"><span class="field-label">表名</span>
+        <label class="ct-field"><span class="field-label">${t("表名")}</span>
           <input class="text-input" id="ctTableName" type="text" autocomplete="off" spellcheck="false" placeholder="table_name">
         </label>
         ${schemas.length ? `<label class="ct-field"><span class="field-label">Schema</span>
           <select class="text-input" id="ctSchema">${schemas.map(name => `<option value="${esc(name)}" ${name === schema ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>
         </label>` : ""}
-        <label class="ct-field"><span class="field-label">表注释</span>
-          <input class="text-input" id="ctComment" type="text" autocomplete="off" spellcheck="false" placeholder="可选，仅 MySQL 生效">
+        <label class="ct-field"><span class="field-label">${t("表注释")}</span>
+          <input class="text-input" id="ctComment" type="text" autocomplete="off" spellcheck="false" placeholder="${t("可选，仅 MySQL 生效")}">
         </label>
       </div>
       <datalist id="ctTypeList">${types.map(type => `<option value="${esc(type)}"></option>`).join("")}</datalist>
-      <div class="ct-cols-head"><span>列定义</span><button class="btn ghost sm" type="button" id="ctAddColumn">${icon("plus")}添加列</button></div>
+      <div class="ct-cols-head"><span>${t("列定义")}</span><button class="btn ghost sm" type="button" id="ctAddColumn">${icon("plus")}${t("添加列")}</button></div>
       <div class="ct-cols" id="ctColumns">
         ${createTableColumnRow({ name: "id", type: types[0] || "INT", nullable: false, isPrimaryKey: true, isAutoIncrement: true })}
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn primary" type="button" id="ctSubmit">创建</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn primary" type="button" id="ctSubmit">${t("创建")}</button>
     </div>`;
   dom.modalScrim.hidden = false;
 
@@ -3626,13 +3626,13 @@ function openCreateTable() {
     if (!event.target.closest("[data-ct-remove]")) { return; }
     const row = event.target.closest("[data-col-row]");
     const rows = dom.modal.querySelectorAll("[data-col-row]");
-    if (rows.length <= 1) { toast("至少保留一列", "err"); return; }
+    if (rows.length <= 1) { toast(t("至少保留一列"), "err"); return; }
     row?.remove();
   });
   dom.modal.querySelector("#ctSubmit").addEventListener("click", async event => {
     const button = event.currentTarget;
     const table = dom.modal.querySelector("#ctTableName").value.trim();
-    if (!table) { toast("表名不能为空", "err"); return; }
+    if (!table) { toast(t("表名不能为空"), "err"); return; }
     const columns = [...dom.modal.querySelectorAll("[data-col-row]")].map(row => {
       const field = name => row.querySelector(`[data-col="${name}"]`);
       return {
@@ -3645,7 +3645,7 @@ function openCreateTable() {
         comment: field("comment").value.trim(),
       };
     }).filter(column => column.name || column.type);
-    if (!columns.length) { toast("至少填写一列", "err"); return; }
+    if (!columns.length) { toast(t("至少填写一列"), "err"); return; }
     button.disabled = true;
     try {
       const body = {
@@ -3658,7 +3658,7 @@ function openCreateTable() {
       const data = await api(`/connections/${encodeURIComponent(conn.id)}/tables/create`, { method: "POST", body });
       closeModal();
       await loadTables(body.schema || state.currentDatabase || "");
-      toast(`已创建表 ${table}`, "ok");
+      toast(`${t("已创建表")} ${table}`, "ok");
       console.info("[sqlens] created table", data.sql);
     } catch (error) {
       toast(error.message || String(error), "err");
@@ -3672,16 +3672,16 @@ function openCreateTable() {
 /** 打开建库弹窗，仅网络型数据库支持。 */
 function openCreateDatabase() {
   const conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (isFileConnection(conn) || !CREATE_DATABASE_TYPES.has(String(conn.type).toLowerCase())) {
-    toast(`${conn.type} 不支持在页面新建数据库`, "err");
+    toast(`${conn.type} ${t("不支持在页面新建数据库")}`, "err");
     return;
   }
   openPrompt({
-    title: "新建数据库",
-    label: "数据库名称",
-    placeholder: "例如：orders",
-    confirmText: "创建",
+    title: t("新建数据库"),
+    label: t("数据库名称"),
+    placeholder: t("例如：orders"),
+    confirmText: t("创建"),
     onConfirm: async database => {
       await api(`/connections/${encodeURIComponent(conn.id)}/databases`, {
         method: "POST",
@@ -3693,7 +3693,7 @@ function openCreateDatabase() {
         .filter(Boolean);
       closeModal();
       renderRail();
-      toast(`已创建数据库 ${database}`, "ok");
+      toast(`${t("已创建数据库")} ${database}`, "ok");
     },
   });
 }
@@ -3818,7 +3818,7 @@ async function openRedisKey(group, key, type) {
     hasMore: Boolean(data.hasMore),
     querySql: "",
   });
-  dom.consoleMeta.textContent = `${fmtNumber(data.result?.rows?.length || 0)} 行`;
+  dom.consoleMeta.textContent = `${fmtNumber(data.result?.rows?.length || 0)} ${t("行")}`;
   renderRail();
   setConsoleTab("result");
   console.info("[sqlens] dispatch redis key grid", state.query.reactInstanceId, type || "string");
@@ -3921,7 +3921,7 @@ function captureActiveTab() {
 /** 返回页签展示标题；空页签显示“未命名”。 */
 function editorTabTitle(tab) {
   if (tab.title) { return tab.title; }
-  return String(tab.sql || "").trim() ? queryTabTitle(tab.sql) : "未命名";
+  return String(tab.sql || "").trim() ? queryTabTitle(tab.sql) : t("未命名");
 }
 
 /** 渲染编辑器页签栏，并把当前页签滚入可视区域。 */
@@ -3937,7 +3937,7 @@ function renderEditorTabs() {
     const title = editorTabTitle(tab);
     return `<div class="editor-tab ${active ? "active" : ""}" role="presentation">
       <button class="editor-tab-label" type="button" role="tab" aria-selected="${active}" data-action="editor-tab" data-tab="${esc(tab.id)}" title="${esc(title)}">${esc(title)}</button>
-      <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="关闭页签" aria-label="关闭页签">×</button>
+      <button class="editor-tab-close" type="button" data-action="editor-tab-close" data-tab="${esc(tab.id)}" title="${t("关闭页签")}" aria-label="${t("关闭页签")}">×</button>
     </div>`;
   }).join("") + `<button class="editor-tab-add" type="button" data-action="editor-tab-add" title="${esc(t("新建查询"))}">+</button>`;
   host.querySelector(".editor-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -4157,11 +4157,11 @@ function isRecoverableQueryError(error) {
 async function runQuery(sqlOverride, options = {}) {
   if (state.query.running) { return; }
   const sql = String(sqlOverride ?? editor.getValue()).trim();
-  if (!sql) { toast("SQL 为空", "err"); return; }
+  if (!sql) { toast(t("SQL 为空"), "err"); return; }
   if (sqlOverride !== undefined && !options.keepEditor) { editor.setValue(sql, true); }
 
   let conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (!conn.connected) {
     try { await connectConnection(conn.id); conn = activeConnection(); }
     catch (error) { toast(error.message || String(error), "err"); return; }
@@ -4170,9 +4170,9 @@ async function runQuery(sqlOverride, options = {}) {
   // 安全模式只约束页面入口；AI 工具仍按 readOnly、allowWrite、allowDdl 独立判定。
   if (state.settings?.safeMode !== false && !options.confirmed && isWriteSql(sql, conn.type)) {
     openConfirm({
-      title: "确认执行写语句",
-      message: `当前连接为「${conn.name}」，以下语句会修改数据或结构：\n${sql.slice(0, 600)}${sql.length > 600 ? "…" : ""}`,
-      confirmText: "执行",
+      title: t("确认执行写语句"),
+      message: `${t("当前连接为「")}${conn.name}${t("」，以下语句会修改数据或结构：\\n")}${sql.slice(0, 600)}${sql.length > 600 ? "…" : ""}`,
+      confirmText: t("执行"),
       onConfirm: async () => {
         closeModal();
         await runQuery(sql, { ...options, confirmed: true });
@@ -4183,7 +4183,7 @@ async function runQuery(sqlOverride, options = {}) {
 
   // 自动收藏在真正执行前完成，失败不阻断查询。
   if (state.settings?.autoSaveQueries) {
-    await autoSaveQuery(conn, sql).catch(error => toast(`自动收藏失败：${error.message || error}`, "err"));
+    await autoSaveQuery(conn, sql).catch(error => toast(`${t("自动收藏失败：")}${error.message || error}`, "err"));
   }
 
   await saveDraftNow();
@@ -4202,8 +4202,8 @@ async function runQuery(sqlOverride, options = {}) {
   state.query.controller = new AbortController();
   dom.btnRun.disabled = true;
   dom.btnCancel.hidden = false;
-  dom.consoleMeta.textContent = "执行中…";
-  setStatus("run", "查询执行中");
+  dom.consoleMeta.textContent = t("执行中…");
+  setStatus("run", t("查询执行中"));
   renderConsole();
   const startedAt = Date.now();
 
@@ -4278,9 +4278,9 @@ async function runQuery(sqlOverride, options = {}) {
       console.info("[sqlens] dispatch react execution result", instanceId, result?.affectedRows ?? 0);
     }
     dom.consoleMeta.textContent = result.affectedRows
-      ? `${fmtNumber(result.affectedRows)} 行受影响 · ${result.executionTime} ms`
-      : `${fmtNumber(result.rows?.length || 0)} 行 · ${result.executionTime} ms${result.truncated ? " · 已截断" : ""}`;
-    setStatus("ok", "查询完成");
+      ? `${fmtNumber(result.affectedRows)} ${t("行受影响 ·")} ${result.executionTime} ms`
+      : `${fmtNumber(result.rows?.length || 0)} ${t("行 ·")} ${result.executionTime} ms${result.truncated ? " " + t("· 已截断") : ""}`;
+    setStatus("ok", t("查询完成"));
     pushHistory({
       sql,
       at: startedAt,
@@ -4303,12 +4303,12 @@ async function runQuery(sqlOverride, options = {}) {
         connectionId: conn.id,
         sql,
         tabTitle: queryTabTitle(sql),
-        data: { error: `查询失败：${state.query.error}` },
+        data: { error: `${t("查询失败：")}${state.query.error}` },
       });
       showReactConsole();
       console.info("[sqlens] dispatch react query error", instanceId, state.query.error);
-      dom.consoleMeta.textContent = "执行失败";
-      setStatus("err", "查询失败");
+      dom.consoleMeta.textContent = t("执行失败");
+      setStatus("err", t("查询失败"));
       pushHistory({
         sql,
         at: startedAt,
@@ -4320,8 +4320,8 @@ async function runQuery(sqlOverride, options = {}) {
         database: state.currentDatabase || "",
       });
     } else {
-      dom.consoleMeta.textContent = "已取消";
-      setStatus("ok", "已取消");
+      dom.consoleMeta.textContent = t("已取消");
+      setStatus("ok", t("已取消"));
     }
   } finally {
     state.query.running = false;
@@ -4431,17 +4431,17 @@ function stripSqlTerminator(sql) {
  */
 async function explainQuery() {
   let conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (!conn.connected) {
     try { await connectConnection(conn.id); conn = activeConnection(); }
     catch (error) { toast(error.message || String(error), "err"); return; }
   }
   if (!conn) { return; }
   const sql = stripSqlTerminator(editor.getValue());
-  if (!sql) { toast("SQL 为空", "err"); return; }
+  if (!sql) { toast(t("SQL 为空"), "err"); return; }
 
-  dom.consoleMeta.textContent = "生成执行计划…";
-  setStatus("run", "生成执行计划");
+  dom.consoleMeta.textContent = t("生成执行计划…");
+  setStatus("run", t("生成执行计划"));
   try {
     const response = await api("/explain", {
       method: "POST",
@@ -4461,14 +4461,14 @@ async function explainQuery() {
     showReactConsole();
     state.consoleTab = "result";
     setConsoleTab("result");
-    dom.consoleMeta.textContent = "执行计划";
-    setStatus("ok", "计划已生成");
+    dom.consoleMeta.textContent = t("执行计划");
+    setStatus("ok", t("计划已生成"));
     console.info("[sqlens] dispatch query plan", instanceId, response.driverType);
   } catch (error) {
     const message = error.message || String(error);
-    dom.consoleMeta.textContent = "计划失败";
-    setStatus("err", "计划失败");
-    toast(`生成执行计划失败：${message}`, "err");
+    dom.consoleMeta.textContent = t("计划失败");
+    setStatus("err", t("计划失败"));
+    toast(`${t("生成执行计划失败：")}${message}`, "err");
     console.error("[sqlens] explain failed", error);
   }
 }
@@ -4545,20 +4545,20 @@ function compareCells(left, right) {
 
 /** 列筛选支持的操作符与显示文案。 */
 const COLUMN_FILTER_OPERATORS = [
-  { value: "contains", label: "包含", needsValue: true },
-  { value: "eq", label: "等于", needsValue: true },
-  { value: "neq", label: "不等于", needsValue: true },
-  { value: "gt", label: "大于", needsValue: true },
-  { value: "gte", label: "大于等于", needsValue: true },
-  { value: "lt", label: "小于", needsValue: true },
-  { value: "lte", label: "小于等于", needsValue: true },
-  { value: "startsWith", label: "前缀", needsValue: true },
-  { value: "endsWith", label: "后缀", needsValue: true },
-  { value: "regex", label: "正则", needsValue: true },
-  { value: "empty", label: "空字符串", needsValue: false },
-  { value: "notEmpty", label: "非空字符串", needsValue: false },
-  { value: "null", label: "为 NULL", needsValue: false },
-  { value: "notNull", label: "非 NULL", needsValue: false },
+  { value: "contains", label: t("包含"), needsValue: true },
+  { value: "eq", label: t("等于"), needsValue: true },
+  { value: "neq", label: t("不等于"), needsValue: true },
+  { value: "gt", label: t("大于"), needsValue: true },
+  { value: "gte", label: t("大于等于"), needsValue: true },
+  { value: "lt", label: t("小于"), needsValue: true },
+  { value: "lte", label: t("小于等于"), needsValue: true },
+  { value: "startsWith", label: t("前缀"), needsValue: true },
+  { value: "endsWith", label: t("后缀"), needsValue: true },
+  { value: "regex", label: t("正则"), needsValue: true },
+  { value: "empty", label: t("空字符串"), needsValue: false },
+  { value: "notEmpty", label: t("非空字符串"), needsValue: false },
+  { value: "null", label: t("为 NULL"), needsValue: false },
+  { value: "notNull", label: t("非 NULL"), needsValue: false },
 ];
 
 /** 根据列类型选择默认筛选操作符，数值列默认使用“大于”。 */
@@ -4749,7 +4749,7 @@ function discardGridEdits() {
   state.resultView.editingCell = null;
   state.resultView.quickRow = null;
   renderResult();
-  toast("已放弃未保存的修改");
+  toast(t("已放弃未保存的修改"));
 }
 
 /** 按列类型把输入文本转换为可提交的值。 */
@@ -4845,7 +4845,7 @@ function addGridRow(set) {
   });
   state.resultView.page = Math.max(1, Math.ceil(gridRows(set).length / state.resultView.pageSize));
   renderResultTable();
-  toast("已新增一行，双击单元格填写数据", "ok");
+  toast(t("已新增一行，双击单元格填写数据"), "ok");
 }
 
 /**
@@ -4971,22 +4971,22 @@ function gridRequest(set) {
 /** 预览待保存的变更 SQL，并在弹窗中展示与复制。 */
 async function previewGridChanges() {
   const set = activeResultSet();
-  if (!set || !hasGridChanges()) { toast("没有需要保存的变更", "err"); return; }
+  if (!set || !hasGridChanges()) { toast(t("没有需要保存的变更"), "err"); return; }
   try {
     const data = await api("/grid/preview", { method: "POST", body: gridRequest(set) });
     const sql = String(data?.sql || "");
     dom.modal.innerHTML = `
-      <div class="modal-head">变更预览
-        <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      <div class="modal-head">${t("变更预览")}
+        <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
       </div>
-      <div class="modal-body"><pre class="sql-preview">${esc(sql || "-- 没有可执行的语句")}</pre></div>
+      <div class="modal-body"><pre class="sql-preview">${esc(sql || t("-- 没有可执行的语句"))}</pre></div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-close>关闭</button>
-        <button class="btn" type="button" id="copyPreviewSql">复制 SQL</button>
+        <button class="btn ghost" type="button" data-close>${t("关闭")}</button>
+        <button class="btn" type="button" id="copyPreviewSql">${t("复制 SQL")}</button>
       </div>`;
     dom.modalScrim.hidden = false;
     dom.modal.querySelector("#copyPreviewSql")?.addEventListener("click", () => {
-      void writeClipboard(sql, "预览 SQL");
+      void writeClipboard(sql, t("预览 SQL"));
     });
   } catch (error) {
     toast(error.message || String(error), "err");
@@ -5008,7 +5008,7 @@ async function saveGridChanges() {
     state.resultView.redoStack = [];
     state.resultView.editingCell = null;
     state.resultView.quickRow = null;
-    toast(`已保存 ${fmtNumber(applied)} 处变更`, "ok");
+    toast(`${t("已保存")} ${fmtNumber(applied)} ${t("处变更")}`, "ok");
     if (state.redis.current) {
       // Redis 键条目与键列表都直接回读，不能用 showResult 时的标题当命令执行。
       const { group, key, type } = state.redis.current;
@@ -5069,7 +5069,7 @@ function setConsoleTab(tab) {
     button.classList.toggle("on", active);
     button.setAttribute("aria-selected", active ? "true" : "false");
   }
-  $("btnClearConsole").title = tab === "logs" ? "清空日志" : tab === "history" ? "清空执行历史" : "清空结果";
+  $("btnClearConsole").title = tab === "logs" ? t("清空日志") : tab === "history" ? t("清空执行历史") : t("清空结果");
   // 结果页签按当前结果来源选择 React 或旧视图；历史与日志始终使用旧视图。
   if (tab === "result" && shouldUseReactResult()) {
     showReactConsole();
@@ -5095,7 +5095,7 @@ function renderSqlEcho() {
     <div class="result-sql" title="${esc(sql)}">
       <span class="result-sql-label">SQL</span>
       <code>${esc(sql.replace(/\s+/g, " ").trim())}</code>
-      <button class="ibtn sm" type="button" data-action="copy-sql" title="复制 SQL">${icon("copy")}</button>
+      <button class="ibtn sm" type="button" data-action="copy-sql" title="${t("复制 SQL")}">${icon("copy")}</button>
     </div>`;
 }
 
@@ -5144,8 +5144,8 @@ function renderResultMenu(set, menu) {
   if (menu === "columns") {
     return `
       <div class="result-menu">
-        <div class="result-menu-head">显示列
-          <button class="result-menu-link" type="button" data-action="show-all-columns">全部显示</button>
+        <div class="result-menu-head">${t("显示列")}
+          <button class="result-menu-link" type="button" data-action="show-all-columns">${t("全部显示")}</button>
         </div>
         ${set.columns.map((column, index) => `
           <label class="result-menu-item">
@@ -5157,15 +5157,15 @@ function renderResultMenu(set, menu) {
   }
   if (menu === "export") {
     const items = [
-      ["csv", "CSV 文件"],
-      ["tsv", "TSV 文件"],
-      ["json", "JSON 文件"],
-      ["sql", "SQL 脚本"],
-      ["xml", "XML 文件"],
+      ["csv", t("CSV 文件")],
+      ["tsv", t("TSV 文件")],
+      ["json", t("JSON 文件")],
+      ["sql", t("SQL 脚本")],
+      ["xml", t("XML 文件")],
     ];
     return `
       <div class="result-menu">
-        <div class="result-menu-head">导出当前筛选结果</div>
+        <div class="result-menu-head">${t("导出当前筛选结果")}</div>
         ${items.map(([format, label]) => `
           <button class="result-menu-item" type="button" data-action="export-format" data-format="${format}">
             <span>${label}</span>
@@ -5173,18 +5173,18 @@ function renderResultMenu(set, menu) {
       </div>`;
   }
   const items = [
-    ["csv", "CSV（含表头）"],
-    ["csv-noheader", "CSV（无表头）"],
-    ["tsv", "TSV（含表头）"],
-    ["tsv-noheader", "TSV（无表头）"],
+    ["csv", t("CSV（含表头）")],
+    ["csv-noheader", t("CSV（无表头）")],
+    ["tsv", t("TSV（含表头）")],
+    ["tsv-noheader", t("TSV（无表头）")],
     ["json", "JSON"],
     ["xml", "XML"],
-    ["insert", "INSERT 语句"],
-    ["update", "UPDATE 语句"],
+    ["insert", t("INSERT 语句")],
+    ["update", t("UPDATE 语句")],
   ];
   return `
     <div class="result-menu">
-      <div class="result-menu-head">复制当前筛选结果</div>
+      <div class="result-menu-head">${t("复制当前筛选结果")}</div>
       ${items.map(([format, label]) => `
         <button class="result-menu-item" type="button" data-action="copy-format" data-format="${format}">
           <span>${label}</span>
@@ -5213,15 +5213,15 @@ function renderGridEditBar(set) {
   const selected = state.resultView.selected;
   return `
     <div class="grid-edit-bar ${state.resultView.editMode ? "on" : ""}">
-      <button class="result-tool ${state.resultView.editMode ? "on" : ""}" type="button" data-action="toggle-grid-edit" title="开启后可双击单元格编辑">${icon("edit")}编辑模式</button>
+      <button class="result-tool ${state.resultView.editMode ? "on" : ""}" type="button" data-action="toggle-grid-edit" title="${t("开启后可双击单元格编辑")}">${icon("edit")}${t("编辑模式")}</button>
       ${state.resultView.editMode ? `
-        <button class="result-tool" type="button" data-action="add-grid-row" title="在结果末尾新增一行">${icon("plus")}新增行</button>
-        <button class="result-tool" type="button" data-action="delete-grid-row" ${selected ? "" : "disabled"} title="标记选中行待删除">${icon("trash")}删除行</button>
-        <button class="result-tool" type="button" data-action="undo-grid" ${state.resultView.undoStack.length ? "" : "disabled"} title="撤销">撤销</button>
-        <button class="result-tool" type="button" data-action="redo-grid" ${state.resultView.redoStack.length ? "" : "disabled"} title="重做">重做</button>
-        <button class="result-tool" type="button" data-action="preview-grid" ${dirty ? "" : "disabled"} title="预览将要执行的 SQL">预览 SQL</button>
-        <button class="result-tool primary" type="button" data-action="save-grid" ${dirty ? "" : "disabled"} title="保存全部变更">${icon("download")}保存${dirty ? ` (${gridChanges(set).length})` : ""}</button>
-        <button class="result-tool" type="button" data-action="discard-grid" ${dirty ? "" : "disabled"} title="放弃全部未保存修改">放弃</button>
+        <button class="result-tool" type="button" data-action="add-grid-row" title="${t("在结果末尾新增一行")}">${icon("plus")}${t("新增行")}</button>
+        <button class="result-tool" type="button" data-action="delete-grid-row" ${selected ? "" : "disabled"} title="${t("标记选中行待删除")}">${icon("trash")}${t("删除行")}</button>
+        <button class="result-tool" type="button" data-action="undo-grid" ${state.resultView.undoStack.length ? "" : "disabled"} title="${t("撤销")}">${t("撤销")}</button>
+        <button class="result-tool" type="button" data-action="redo-grid" ${state.resultView.redoStack.length ? "" : "disabled"} title="${t("重做")}">${t("重做")}</button>
+        <button class="result-tool" type="button" data-action="preview-grid" ${dirty ? "" : "disabled"} title="${t("预览将要执行的 SQL")}">${t("预览 SQL")}</button>
+        <button class="result-tool primary" type="button" data-action="save-grid" ${dirty ? "" : "disabled"} title="${t("保存全部变更")}">${icon("download")}${t("保存")}${dirty ? ` (${gridChanges(set).length})` : ""}</button>
+        <button class="result-tool" type="button" data-action="discard-grid" ${dirty ? "" : "disabled"} title="${t("放弃全部未保存修改")}">${t("放弃")}</button>
       ` : ""}
     </div>`;
 }
@@ -5229,18 +5229,18 @@ function renderGridEditBar(set) {
 /** 渲染结果状态条，集中展示耗时、影响行数与服务端消息。 */
 function renderResultStatus(result, total) {
   const affected = Number(result.affectedRows) > 0
-    ? `<span><b>${fmtNumber(result.affectedRows)}</b> 行受影响</span>`
+    ? `<span><b>${fmtNumber(result.affectedRows)}</b> ${t("行受影响")}</span>`
     : "";
   const messages = (result.messages || []).filter(Boolean);
   const messageText = messages.length
     ? `<span class="result-message" title="${esc(messages.join("\n"))}">${esc(messages[0])}</span>`
     : "";
-  const warning = result.truncated ? `<span class="warn">结果已截断</span>` : "";
+  const warning = result.truncated ? `<span class="warn">${t("结果已截断")}</span>` : "";
   const time = Number.isFinite(Number(result.executionTime))
     ? `<span class="result-time"><b>${fmtNumber(result.executionTime)}</b> ms</span>`
     : "";
   return `
-    <span class="result-count" id="resultCount">${state.resultView.filter ? `匹配 ${fmtNumber(total)} 行` : `共 ${fmtNumber(total)} 行`}</span>
+    <span class="result-count" id="resultCount">${state.resultView.filter ? `${t("匹配")} ${fmtNumber(total)} ${t("行")}` : `${t("共")} ${fmtNumber(total)} ${t("行")}`}</span>
     ${time}${warning}${affected}${messageText}`;
 }
 
@@ -5261,7 +5261,7 @@ function showResult(result, sql) {
   resetResultView();
   state.consoleTab = "result";
   setConsoleTab("result");
-  dom.consoleMeta.textContent = `${fmtNumber(result?.rows?.length || 0)} 行`;
+  dom.consoleMeta.textContent = `${fmtNumber(result?.rows?.length || 0)} ${t("行")}`;
 }
 
 /** 渲染查询结果主视图。 */
@@ -5276,7 +5276,7 @@ function renderResult() {
       <div class="result-view">
         ${renderSqlEcho()}
         <div class="result-error">
-          <b>查询失败</b>
+          <b>${t("查询失败")}</b>
           <pre>${esc(state.query.error)}</pre>
         </div>
       </div>`;
@@ -5297,7 +5297,7 @@ function renderResult() {
   const index = Math.min(state.query.resultIndex, sets.length - 1);
   const active = sets[index];
   const tabs = sets.length > 1
-    ? `<div class="result-tabs">${sets.map((_, i) => `<button class="result-tab ${i === index ? "on" : ""}" type="button" data-action="result-set" data-index="${i}">结果 ${i + 1}</button>`).join("")}</div>`
+    ? `<div class="result-tabs">${sets.map((_, i) => `<button class="result-tab ${i === index ? "on" : ""}" type="button" data-action="result-set" data-index="${i}">${t("结果")} ${i + 1}</button>`).join("")}</div>`
     : "";
   const total = filteredResultRows(active).length;
   const hasFilters = Object.values(state.resultView.columnFilters).some(isColumnFilterActive);
@@ -5308,26 +5308,26 @@ function renderResult() {
         ${tabs}
         <label class="result-filter">
           ${icon("search")}
-          <input id="resultFilter" type="search" placeholder="筛选结果" value="${esc(state.resultView.filter)}" autocomplete="off" spellcheck="false">
+          <input id="resultFilter" type="search" placeholder="${t("筛选结果")}" value="${esc(state.resultView.filter)}" autocomplete="off" spellcheck="false">
         </label>
-        <button class="result-tool ${state.resultView.filterRow ? "on" : ""}" type="button" data-action="toggle-filter-row" title="按列筛选">${icon("filter")}列筛选</button>
-        <div class="view-switch" role="group" aria-label="结果视图">
-          <button type="button" class="${state.resultView.view === "table" ? "on" : ""}" data-action="view-mode" data-view="table" title="表格视图">表格</button>
-          <button type="button" class="${state.resultView.view === "json" ? "on" : ""}" data-action="view-mode" data-view="json" title="JSON 视图">JSON</button>
+        <button class="result-tool ${state.resultView.filterRow ? "on" : ""}" type="button" data-action="toggle-filter-row" title="${t("按列筛选")}">${icon("filter")}${t("列筛选")}</button>
+        <div class="view-switch" role="group" aria-label="${t("结果视图")}">
+          <button type="button" class="${state.resultView.view === "table" ? "on" : ""}" data-action="view-mode" data-view="table" title="${t("表格视图")}">${t("表格")}</button>
+          <button type="button" class="${state.resultView.view === "json" ? "on" : ""}" data-action="view-mode" data-view="json" title="${t("JSON 视图")}">JSON</button>
         </div>
         <div class="result-menu-anchor">
-          <button class="result-tool ${state.resultView.menu === "columns" ? "on" : ""}" type="button" data-action="result-menu" data-menu="columns">${icon("columns")}列</button>
+          <button class="result-tool ${state.resultView.menu === "columns" ? "on" : ""}" type="button" data-action="result-menu" data-menu="columns">${icon("columns")}${t("列")}</button>
           ${state.resultView.menu === "columns" ? renderResultMenu(active, "columns") : ""}
         </div>
         <div class="result-menu-anchor">
-          <button class="result-tool ${state.resultView.menu === "copy" ? "on" : ""}" type="button" data-action="result-menu" data-menu="copy">${icon("copy")}复制</button>
+          <button class="result-tool ${state.resultView.menu === "copy" ? "on" : ""}" type="button" data-action="result-menu" data-menu="copy">${icon("copy")}${t("复制")}</button>
           ${state.resultView.menu === "copy" ? renderResultMenu(active, "copy") : ""}
         </div>
         <div class="result-menu-anchor">
-          <button class="result-tool ${state.resultView.menu === "export" ? "on" : ""}" type="button" data-action="result-menu" data-menu="export">${icon("download")}导出</button>
+          <button class="result-tool ${state.resultView.menu === "export" ? "on" : ""}" type="button" data-action="result-menu" data-menu="export">${icon("download")}${t("导出")}</button>
           ${state.resultView.menu === "export" ? renderResultMenu(active, "export") : ""}
         </div>
-        ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">清空列筛选</button>` : ""}
+        ${hasFilters ? `<button class="result-tool" type="button" data-action="clear-column-filters">${t("清空列筛选")}</button>` : ""}
         <div class="grid-edit-slot" id="gridEditSlot">${renderGridEditBar(active)}</div>
         <span class="pane-spacer"></span>
         ${renderResultStatus(result, total)}
@@ -5340,8 +5340,8 @@ function renderResult() {
       ${toolbar}
       ${active.columns.length
         ? `<div class="result-body"><div class="result-main" id="resultMain"></div><aside class="quick-view" id="quickView" hidden></aside></div><div class="result-foot" id="resultFoot"></div>`
-        : `<div class="result-empty"><b>语句执行完成</b><span>${Number(result.affectedRows) > 0 ? `${fmtNumber(result.affectedRows)} 行受影响。` : "没有返回结果集。"}</span></div>`}
-      ${result.truncated ? `<div class="more-rows">结果已按 LIMIT 截断，可在编辑器上方调整行数上限。</div>` : ""}
+        : `<div class="result-empty"><b>${t("语句执行完成")}</b><span>${Number(result.affectedRows) > 0 ? `${fmtNumber(result.affectedRows)} ${t("行受影响。")}` : t("没有返回结果集。")}</span></div>`}
+      ${result.truncated ? `<div class="more-rows">${t("结果已按 LIMIT 截断，可在编辑器上方调整行数上限。")}</div>` : ""}
     </div>`;
   renderResultTable();
 }
@@ -5354,10 +5354,10 @@ function renderColumnFilter(set, index) {
   const needsValue = !spec || spec.needsValue;
   return `
     <div class="col-filter">
-      <select data-action="filter-operator" data-index="${index}" title="筛选方式">
+      <select data-action="filter-operator" data-index="${index}" title="${t("筛选方式")}">
         ${COLUMN_FILTER_OPERATORS.map(item => `<option value="${item.value}" ${item.value === filter.operator ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
       </select>
-      <input type="search" data-action="filter-value" data-index="${index}" value="${esc(filter.value || "")}" placeholder="${needsValue ? "输入筛选值" : "无需输入"}" ${needsValue ? "" : "disabled"} autocomplete="off" spellcheck="false">
+      <input type="search" data-action="filter-value" data-index="${index}" value="${esc(filter.value || "")}" placeholder="${needsValue ? t("输入筛选值") : t("无需输入")}" ${needsValue ? "" : "disabled"} autocomplete="off" spellcheck="false">
     </div>`;
 }
 
@@ -5370,7 +5370,7 @@ function renderResultHeader(set, columns) {
     const mark = sorted ? `${sorted.direction === "asc" ? "↑" : "↓"}${state.resultView.sort.length > 1 ? position : ""}` : "";
     return `
       <th class="${column?.isPrimaryKey ? "pk" : ""} ${sorted ? "sorted" : ""}">
-        <button class="th-sort-btn" type="button" data-action="sort-column" data-index="${index}" title="按 ${esc(columnName(column))} 排序；Shift 点击追加多列排序">
+        <button class="th-sort-btn" type="button" data-action="sort-column" data-index="${index}" title="${t("按")} ${esc(columnName(column))} ${t("排序；Shift 点击追加多列排序")}">
           <span class="th-name">${esc(columnName(column))}</span>
           ${columnType(column) ? `<span class="th-type">${esc(columnType(column))}</span>` : ""}
           <span class="th-sort">${mark}</span>
@@ -5395,7 +5395,7 @@ function renderResultGrid(set, columns, pageRows) {
   const editing = state.resultView.editMode ? state.resultView.editingCell : null;
   const body = pageRows.map(item => `
     <tr data-row="${item.index}" class="${state.resultView.quickRow === item.index ? "current" : ""} ${item.status === "added" ? "row-added" : ""} ${item.status === "modified" ? "row-modified" : ""} ${item.status === "deleted" ? "row-deleted" : ""}">
-      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="${item.status === "added" ? "新增行" : "打开行详情"}">${item.status === "added" ? "+" : item.index + 1}</td>
+      <td class="rownum" data-action="row-detail" data-index="${item.index}" title="${item.status === "added" ? t("新增行") : t("打开行详情")}">${item.status === "added" ? "+" : item.index + 1}</td>
       ${columns.map(col => {
         const cell = item.row[col];
         const selected = state.resultView.selected?.row === item.index && state.resultView.selected?.col === col;
@@ -5421,7 +5421,7 @@ function renderResultGrid(set, columns, pageRows) {
           <tr><th class="rownum">#</th>${header}</tr>
           ${renderResultFilterRow(set, columns)}
         </thead>
-        <tbody>${body || `<tr><td colspan="${columns.length + 1}"><span class="muted">没有匹配的数据行</span></td></tr>`}</tbody>
+        <tbody>${body || `<tr><td colspan="${columns.length + 1}"><span class="muted">${t("没有匹配的数据行")}</span></td></tr>`}</tbody>
       </table>
     </div>`;
 }
@@ -5468,14 +5468,14 @@ function renderQuickView(set) {
   host.hidden = false;
   host.innerHTML = `
     <div class="quick-head">
-      <b>${item.status === "added" ? "新增行" : `行 ${rowIndex + 1}`}</b>
+      <b>${item.status === "added" ? t("新增行") : `${t("行")} ${rowIndex + 1}`}</b>
       <span class="pane-spacer"></span>
-      <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="复制整行 JSON">${icon("copy")}</button>
-      <button class="ibtn sm" type="button" data-action="close-quick" title="关闭行详情">${icon("close")}</button>
+      <button class="ibtn sm" type="button" data-action="copy-row-json" data-row="${rowIndex}" title="${t("复制整行 JSON")}">${icon("copy")}</button>
+      <button class="ibtn sm" type="button" data-action="close-quick" title="${t("关闭行详情")}">${icon("close")}</button>
     </div>
     <label class="qv-search">
       ${icon("search")}
-      <input id="quickFilter" type="search" placeholder="筛选字段" value="${esc(state.resultView.quickFilter)}" autocomplete="off" spellcheck="false">
+      <input id="quickFilter" type="search" placeholder="${t("筛选字段")}" value="${esc(state.resultView.quickFilter)}" autocomplete="off" spellcheck="false">
     </label>
     <div class="qv-fields">
       ${fields.length ? fields.map(field => `
@@ -5485,10 +5485,10 @@ function renderQuickView(set) {
             ${field.column?.isPrimaryKey ? '<span class="pk-mark">PK</span>' : ""}
             ${columnType(field.column) ? `<em>${esc(columnType(field.column))}</em>` : ""}
             <span class="pane-spacer"></span>
-            <button class="ibtn sm" type="button" data-action="copy-field" data-row="${rowIndex}" data-col="${field.index}" title="复制字段值">${icon("copy")}</button>
+            <button class="ibtn sm" type="button" data-action="copy-field" data-row="${rowIndex}" data-col="${field.index}" title="${t("复制字段值")}">${icon("copy")}</button>
           </div>
           <pre class="qv-value ${field.value === null || field.value === undefined ? "null" : ""}">${esc(detailValueText(field.value))}</pre>
-        </div>`).join("") : `<div class="sec-empty">没有匹配的字段</div>`}
+        </div>`).join("") : `<div class="sec-empty">${t("没有匹配的字段")}</div>`}
     </div>`;
 }
 
@@ -5507,7 +5507,7 @@ function renderResultTable() {
   const pageRows = rows.slice(start, start + state.resultView.pageSize);
 
   if (!columns.length) {
-    main.innerHTML = `<div class="result-empty"><b>所有列已隐藏</b><span>在“列”菜单中重新勾选需要展示的字段。</span></div>`;
+    main.innerHTML = `<div class="result-empty"><b>${t("所有列已隐藏")}</b><span>${t("在“列”菜单中重新勾选需要展示的字段。")}</span></div>`;
   } else if (state.resultView.view === "json") {
     main.innerHTML = renderResultJson(set, columns, pageRows);
   } else {
@@ -5519,23 +5519,23 @@ function renderResultTable() {
   const from = total ? start + 1 : 0;
   const to = Math.min(start + state.resultView.pageSize, total);
   foot.innerHTML = `
-    <span>显示 ${fmtNumber(from)}–${fmtNumber(to)} / ${fmtNumber(total)} 行</span>
-    ${state.resultView.view === "json" ? '<span class="muted">JSON 视图按当前页展示</span>' : ""}
+    <span>${t("显示")} ${fmtNumber(from)}–${fmtNumber(to)} / ${fmtNumber(total)} ${t("行")}</span>
+    ${state.resultView.view === "json" ? `<span class="muted">${t("JSON 视图按当前页展示")}</span>` : ""}
     <span class="pane-spacer"></span>
-    <label class="foot-pick">每页
+    <label class="foot-pick">${t("每页")}
       <select id="resultPageSize">
         ${[100, 500, 1000, 5000].map(size => `<option value="${size}" ${size === state.resultView.pageSize ? "selected" : ""}>${size}</option>`).join("")}
       </select>
     </label>
-    <button class="ibtn sm" type="button" data-action="result-page" data-dir="prev" ${state.resultView.page <= 1 ? "disabled" : ""} title="上一页">${icon("chevronRight", false)}</button>
+    <button class="ibtn sm" type="button" data-action="result-page" data-dir="prev" ${state.resultView.page <= 1 ? "disabled" : ""} title="${t("上一页")}">${icon("chevronRight", false)}</button>
     <span class="foot-page">${state.resultView.page} / ${pages}</span>
-    <button class="ibtn sm" type="button" data-action="result-page" data-dir="next" ${state.resultView.page >= pages ? "disabled" : ""} title="下一页">${icon("chevronRight")}</button>`;
+    <button class="ibtn sm" type="button" data-action="result-page" data-dir="next" ${state.resultView.page >= pages ? "disabled" : ""} title="${t("下一页")}">${icon("chevronRight")}</button>`;
 
   const count = document.getElementById("resultCount");
   if (count) {
     count.textContent = state.resultView.filter
-      ? `匹配 ${fmtNumber(total)} 行`
-      : `共 ${fmtNumber(total)} 行`;
+      ? `${t("匹配")} ${fmtNumber(total)} ${t("行")}`
+      : `${t("共")} ${fmtNumber(total)} ${t("行")}`;
   }
 
   // 编辑状态变化会改变工具栏按钮的可用性，重绘表格后同步刷新。
@@ -5627,7 +5627,7 @@ function pushHistory(entry) {
       if (Array.isArray(data?.history)) { state.history = data.history.slice(0, 500); }
       if (state.consoleTab === "history") { renderHistory(); }
     })
-    .catch(() => toast("执行历史保存失败", "err"));
+    .catch(() => toast(t("执行历史保存失败"), "err"));
 }
 
 /** 清空服务端与内存中的执行历史。 */
@@ -5644,29 +5644,29 @@ function renderHistory() {
     dom.legacyConsole.innerHTML = `
       <div class="logs-empty">
         ${icon("history")}
-        <b>暂无执行历史</b>
-        <span>每次执行 SQL 后会记录语句、耗时与结果行数。</span>
+        <b>${t("暂无执行历史")}</b>
+        <span>${t("每次执行 SQL 后会记录语句、耗时与结果行数。")}</span>
       </div>`;
     return;
   }
   dom.legacyConsole.innerHTML = `
     <div class="history-view">
       ${state.history.map(item => `
-        <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="载入到编辑器">
+        <div class="history-row ${item.error ? "err" : ""}" data-action="history-load" data-id="${esc(item.id)}" tabindex="0" role="button" title="${t("载入到编辑器")}">
           <span class="history-time">${formatLogTime(item.at)}</span>
           <span class="history-main">
             <code class="history-sql">${esc(String(item.sql || "").replace(/\s+/g, " ").slice(0, 240))}</code>
             <span class="history-meta">
               <span>${esc(item.connection || "")}</span>
               ${item.database ? `<span>${esc(item.database)}</span>` : ""}
-              <span>${item.error ? "失败" : `${fmtNumber(item.rows)} 行`}</span>
+              <span>${item.error ? t("失败") : `${fmtNumber(item.rows)} ${t("行")}`}</span>
               <span>${fmtNumber(item.ms)} ms</span>
             </span>
             ${item.error ? `<span class="history-error">${esc(item.error)}</span>` : ""}
           </span>
           <span class="history-actions">
-            <button class="ibtn" type="button" data-action="history-run" data-id="${esc(item.id)}" title="重新执行">${icon("play", true)}</button>
-            <button class="ibtn" type="button" data-action="history-copy" data-id="${esc(item.id)}" title="复制 SQL">${icon("copy")}</button>
+            <button class="ibtn" type="button" data-action="history-run" data-id="${esc(item.id)}" title="${t("重新执行")}">${icon("play", true)}</button>
+            <button class="ibtn" type="button" data-action="history-copy" data-id="${esc(item.id)}" title="${t("复制 SQL")}">${icon("copy")}</button>
           </span>
         </div>`).join("")}
     </div>`;
@@ -5688,7 +5688,7 @@ function addLog(entry) {
 function renderLogs() {
   showLegacyConsole();
   if (!state.logs.length) {
-    dom.legacyConsole.innerHTML = `<div class="logs-empty">${icon("empty")}<b>暂无日志</b><span>连接、查询与错误信息会显示在这里。</span></div>`;
+    dom.legacyConsole.innerHTML = `<div class="logs-empty">${icon("empty")}<b>${t("暂无日志")}</b><span>${t("连接、查询与错误信息会显示在这里。")}</span></div>`;
     return;
   }
   dom.legacyConsole.innerHTML = `
@@ -5721,8 +5721,8 @@ function handleSessionExpired() {
   state.logsController = null;
   // setStatus 在会话失效后会忽略后续写入，这里直接落到状态灯上。
   dom.globalDot.dataset.state = "err";
-  dom.globalStatus.textContent = "会话已失效";
-  persistentNotice("页面令牌已失效，请从 magpie 侧栏重新打开 Sqlens", "err");
+  dom.globalStatus.textContent = t("会话已失效");
+  persistentNotice(t("页面令牌已失效，请从 magpie 侧栏重新打开 Sqlens"), "err");
 }
 
 /** 建立日志流；断开后自动重连，令牌失效时不再重试。 */
@@ -5780,21 +5780,21 @@ function findSavedQuery(connectionId, name) {
 async function openSavedQuery(connectionId, name) {
   const query = findSavedQuery(connectionId, name);
   if (!query) {
-    toast("收藏 SQL 不存在，可能已被其他编辑器删除", "err");
+    toast(t("收藏 SQL 不存在，可能已被其他编辑器删除"), "err");
     await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
     return;
   }
 
   // 收藏 SQL 在独立页签中打开，保留当前正在编辑的内容。
   addEditorTab(query.sql, query.name);
-  toast(`已打开收藏「${query.name}」`, "ok");
+  toast(`${t("已打开收藏「")}${query.name}${t("」")}`, "ok");
 
   const conn = state.connections.find(item => item.id === connectionId);
   if (!conn || conn.id === state.activeId) { return; }
   if (conn.connected) {
     await selectConnection(conn.id);
   } else {
-    toast(`该收藏属于「${conn.name}」，运行前请先连接`, "");
+    toast(`${t("该收藏属于「")}${conn.name}${t("」，运行前请先连接")}`, "");
   }
 }
 
@@ -5807,16 +5807,16 @@ function defaultQueryName(sql) {
 /** 把当前编辑器中的 SQL 保存为共享收藏。 */
 function saveCurrentQuery() {
   const conn = activeConnection();
-  if (!conn) { toast("请先选择连接", "err"); return; }
+  if (!conn) { toast(t("请先选择连接"), "err"); return; }
   const sql = editor.getValue();
-  if (!sql.trim()) { toast("当前没有可收藏的 SQL", "err"); return; }
+  if (!sql.trim()) { toast(t("当前没有可收藏的 SQL"), "err"); return; }
 
   openPrompt({
-    title: "收藏 SQL",
-    label: `保存到「${conn.name}」`,
+    title: t("收藏 SQL"),
+    label: `${t("保存到「")}${conn.name}${t("」")}`,
     value: defaultQueryName(sql),
-    placeholder: "收藏名称",
-    confirmText: "收藏",
+    placeholder: t("收藏名称"),
+    confirmText: t("收藏"),
     onConfirm: async name => {
       const data = await api("/saved-queries", {
         method: "POST",
@@ -5825,7 +5825,7 @@ function saveCurrentQuery() {
       closeModal();
       state.sectionCollapsed.delete("saved");
       await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
-      toast(`已收藏「${data.query?.name || name}」`, "ok");
+      toast(`${t("已收藏「")}${data.query?.name || name}${t("」")}`, "ok");
     },
   });
 }
@@ -5833,18 +5833,18 @@ function saveCurrentQuery() {
 /** 重命名一条收藏；同名文件由服务端拒绝覆盖。 */
 function renameSavedQuery(connectionId, name) {
   openPrompt({
-    title: "重命名收藏",
-    label: "收藏名称",
+    title: t("重命名收藏"),
+    label: t("收藏名称"),
     value: name,
-    placeholder: "收藏名称",
-    confirmText: "保存",
+    placeholder: t("收藏名称"),
+    confirmText: t("保存"),
     onConfirm: async nextName => {
       if (nextName !== name) {
         await api(`/saved-queries/${encodeURIComponent(connectionId)}/${encodeURIComponent(name)}`, {
           method: "PATCH",
           body: { name: nextName },
         });
-        toast("收藏已重命名", "ok");
+        toast(t("收藏已重命名"), "ok");
       }
       closeModal();
       await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
@@ -5855,16 +5855,16 @@ function renameSavedQuery(connectionId, name) {
 /** 删除一条收藏，删除前要求确认。 */
 function deleteSavedQuery(connectionId, name) {
   openConfirm({
-    title: "删除收藏",
-    message: `确定删除「${name}」？共享收藏文件会一并删除。`,
-    confirmText: "删除",
+    title: t("删除收藏"),
+    message: `${t("确定删除「")}${name}${t("」？共享收藏文件会一并删除。")}`,
+    confirmText: t("删除"),
     onConfirm: async () => {
       await api(`/saved-queries/${encodeURIComponent(connectionId)}/${encodeURIComponent(name)}`, {
         method: "DELETE",
       });
       closeModal();
       await loadSavedQueries().catch(error => toast(error.message || String(error), "err"));
-      toast("收藏已删除", "ok");
+      toast(t("收藏已删除"), "ok");
     },
   });
 }
@@ -5878,7 +5878,7 @@ function openPrompt(options) {
   let busy = false;
   dom.modal.innerHTML = `
     <div class="modal-head">${esc(options.title)}
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
       <label class="prompt-field">
@@ -5887,8 +5887,8 @@ function openPrompt(options) {
       </label>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn primary" type="button" id="promptConfirm">${esc(options.confirmText || "确定")}</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn primary" type="button" id="promptConfirm">${esc(options.confirmText || t("确定"))}</button>
     </div>`;
   dom.modalScrim.hidden = false;
 
@@ -5928,12 +5928,12 @@ function openConfirm(options) {
   let busy = false;
   dom.modal.innerHTML = `
     <div class="modal-head">${esc(options.title)}
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body"><p class="modal-note">${esc(options.message)}</p></div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn danger" type="button" id="confirmAction">${esc(options.confirmText || "确定")}</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn danger" type="button" id="confirmAction">${esc(options.confirmText || t("确定"))}</button>
     </div>`;
   dom.modalScrim.hidden = false;
 
@@ -5966,34 +5966,34 @@ async function openSettings() {
   }
   state.settings = settings;
   dom.modal.innerHTML = `
-    <div class="modal-head">设置
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    <div class="modal-head">${t("设置")}
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body">
-      <p class="modal-note">AI 工具默认只读；页面手动执行仍受安全模式约束。写语句默认关闭，预览类参数保存后立即作用于已打开的连接。</p>
-      ${switchField("readOnly", "AI 只读", "工具只允许执行 SELECT 等只读语句。", settings.readOnly)}
-      ${switchField("allowWrite", "允许写语句", "允许工具执行 INSERT、UPDATE、DELETE；UPDATE/DELETE 必须带 WHERE。", settings.allowWrite)}
-      ${switchField("allowDdl", "允许 DDL", "允许工具执行 CREATE、ALTER、DROP 等结构变更。", settings.allowDdl)}
-      ${switchField("maskSensitiveColumns", "掩码敏感列", "工具结果中的密码、token 等列自动替换为掩码。", settings.maskSensitiveColumns)}
-      ${switchField("safeMode", "页面安全模式", "页面执行写语句或结构变更前要求二次确认。", settings.safeMode)}
-      ${switchField("autoSaveQueries", "自动收藏 SQL", "每次运行前把当前 SQL 写入收藏目录；同一连接下相同 SQL 不重复保存。", settings.autoSaveQueries)}
-      ${switchField("autoUppercaseKeywords", "自动大写关键字", "输入空格、括号或逗号后，把刚输入的 SQL 关键字转为大写。", settings.autoUppercaseKeywords)}
-      ${numberField("maxRows", "默认行数上限", "工具与查询的默认最大返回行数。", settings.maxRows, 1)}
-      ${numberField("timeoutMs", "查询超时（毫秒）", "超过该时间后取消查询，最小 1000。", settings.timeoutMs, 1000)}
-      ${numberField("defaultRowsPerPage", "结果每页行数", "结果表格默认每页展示的行数，最小 10。", settings.defaultRowsPerPage, 10)}
-      ${numberField("redisScanCount", "Redis 扫描批量", "Redis 浏览键时每批 SCAN 的数量。", settings.redisScanCount, 1)}
-      ${numberField("redisMaxValuePreview", "Redis 值预览字节", "Redis 字符串值在结果中最多展示的字节数。", settings.redisMaxValuePreview, 0)}
-      ${numberField("clickhouseStringMaxBytes", "ClickHouse 字符串预览", "ClickHouse 字符串列最多展示的字节数。", settings.clickhouseStringMaxBytes, 0)}
-      ${arrayField("mcpAllowedConnections", "AI 可用连接", "按连接 id 或名称限制 AI 访问；留空表示允许全部连接。", settings.mcpAllowedConnections, "例如 prod-mysql, 测试库")}
-      ${arrayField("mcpBlockedTables", "AI 禁止表", "按裸表名或 schema.table 拦截 AI 查询；留空表示不限制。", settings.mcpBlockedTables, "例如 users, public.orders")}
+      <p class="modal-note">${t("AI 工具默认只读；页面手动执行仍受安全模式约束。写语句默认关闭，预览类参数保存后立即作用于已打开的连接。")}</p>
+      ${switchField("readOnly", t("AI 只读"), t("工具只允许执行 SELECT 等只读语句。"), settings.readOnly)}
+      ${switchField("allowWrite", t("允许写语句"), t("允许工具执行 INSERT、UPDATE、DELETE；UPDATE/DELETE 必须带 WHERE。"), settings.allowWrite)}
+      ${switchField("allowDdl", t("允许 DDL"), t("允许工具执行 CREATE、ALTER、DROP 等结构变更。"), settings.allowDdl)}
+      ${switchField("maskSensitiveColumns", t("掩码敏感列"), t("工具结果中的密码、token 等列自动替换为掩码。"), settings.maskSensitiveColumns)}
+      ${switchField("safeMode", t("页面安全模式"), t("页面执行写语句或结构变更前要求二次确认。"), settings.safeMode)}
+      ${switchField("autoSaveQueries", t("自动收藏 SQL"), t("每次运行前把当前 SQL 写入收藏目录；同一连接下相同 SQL 不重复保存。"), settings.autoSaveQueries)}
+      ${switchField("autoUppercaseKeywords", t("自动大写关键字"), t("输入空格、括号或逗号后，把刚输入的 SQL 关键字转为大写。"), settings.autoUppercaseKeywords)}
+      ${numberField("maxRows", t("默认行数上限"), t("工具与查询的默认最大返回行数。"), settings.maxRows, 1)}
+      ${numberField("timeoutMs", t("查询超时（毫秒）"), t("超过该时间后取消查询，最小 1000。"), settings.timeoutMs, 1000)}
+      ${numberField("defaultRowsPerPage", t("结果每页行数"), t("结果表格默认每页展示的行数，最小 10。"), settings.defaultRowsPerPage, 10)}
+      ${numberField("redisScanCount", t("Redis 扫描批量"), t("Redis 浏览键时每批 SCAN 的数量。"), settings.redisScanCount, 1)}
+      ${numberField("redisMaxValuePreview", t("Redis 值预览字节"), t("Redis 字符串值在结果中最多展示的字节数。"), settings.redisMaxValuePreview, 0)}
+      ${numberField("clickhouseStringMaxBytes", t("ClickHouse 字符串预览"), t("ClickHouse 字符串列最多展示的字节数。"), settings.clickhouseStringMaxBytes, 0)}
+      ${arrayField("mcpAllowedConnections", t("AI 可用连接"), t("按连接 id 或名称限制 AI 访问；留空表示允许全部连接。"), settings.mcpAllowedConnections, t("例如 prod-mysql, 测试库"))}
+      ${arrayField("mcpBlockedTables", t("AI 禁止表"), t("按裸表名或 schema.table 拦截 AI 查询；留空表示不限制。"), settings.mcpBlockedTables, t("例如 users, public.orders"))}
       <div class="path-list">
-        <div>连接文件：<b>~/.config/sqlens/connections.json</b></div>
-        <div>插件设置：<b>~/.config/magpie/sqlens-page/</b></div>
+        <div>${t("连接文件：")}<b>~/.config/sqlens/connections.json</b></div>
+        <div>${t("插件设置：")}<b>~/.config/magpie/sqlens-page/</b></div>
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn ghost" type="button" data-close>取消</button>
-      <button class="btn primary" type="button" id="saveSettings">保存</button>
+      <button class="btn ghost" type="button" data-close>${t("取消")}</button>
+      <button class="btn primary" type="button" id="saveSettings">${t("保存")}</button>
     </div>`;
   dom.modalScrim.hidden = false;
   dom.modal.querySelector("#saveSettings").addEventListener("click", saveSettings);
@@ -6065,7 +6065,7 @@ async function saveSettings() {
     const data = await api("/settings", { method: "PUT", body: next });
     applySettings(data.settings);
     closeModal();
-    toast("设置已保存", "ok");
+    toast(t("设置已保存"), "ok");
   } catch (error) {
     toast(error.message || String(error), "err");
   }
@@ -6100,7 +6100,7 @@ function closeModal() {
 function insertCode(code) {
   editor.insert(code);
   editor.focus();
-  toast("已插入编辑器");
+  toast(t("已插入编辑器"));
 }
 
 /**
@@ -6112,7 +6112,7 @@ function insertCode(code) {
  */
 async function previewTable(schema, table) {
   let conn = activeConnection();
-  if (!conn) { toast("请先选择并连接数据库", "err"); return; }
+  if (!conn) { toast(t("请先选择并连接数据库"), "err"); return; }
   if (!conn.connected) {
     try {
       await connectConnection(conn.id);
@@ -6132,7 +6132,7 @@ async function previewTable(schema, table) {
   state.query.error = "";
   state.query.sql = "";
   state.query.resultIndex = 0;
-  dom.consoleMeta.textContent = "加载中…";
+  dom.consoleMeta.textContent = t("加载中…");
   renderRail();
 
   try {
@@ -6191,7 +6191,7 @@ async function previewTable(schema, table) {
       hasMore: Boolean(response.hasMore),
       querySql: response.querySql,
     });
-    dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} 行`;
+    dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} ${t("行")}`;
     console.info("[sqlens] open table grid", schema, table, pageSize, response.hasMore);
     setConsoleTab("result");
   } catch (error) {
@@ -6199,7 +6199,7 @@ async function previewTable(schema, table) {
     state.query.reactInstanceId = "";
     state.query.result = null;
     state.query.error = error.message || String(error);
-    dom.consoleMeta.textContent = "加载失败";
+    dom.consoleMeta.textContent = t("加载失败");
     setConsoleTab("result");
     toast(state.query.error, "err");
   }
@@ -6338,7 +6338,7 @@ function serializeUpdate(set) {
   const keyNames = keys.map(index => quoteIdent(columnName(set.columns[index]), conn?.type));
   const hint = keyIndexes.length
     ? ""
-    : "-- 未识别主键，以下语句使用第一列作为定位条件，请执行前核对。\n";
+    : t("-- 未识别主键，以下语句使用第一列作为定位条件，请执行前核对。") + "\n";
   return hint + outputRows(set).map(row => {
     const setList = values.map(index => {
       const position = indexes.indexOf(index);
@@ -6385,17 +6385,17 @@ async function saveExportFile(filename, content) {
 /** 复制当前筛选结果为指定格式。 */
 async function copyResult(format) {
   const text = serializeResult(format);
-  if (!text) { toast("没有可复制的结果", "err"); return; }
+  if (!text) { toast(t("没有可复制的结果"), "err"); return; }
   const label = {
     csv: "CSV",
-    "csv-noheader": "CSV（无表头）",
+    "csv-noheader": t("CSV（无表头）"),
     tsv: "TSV",
-    "tsv-noheader": "TSV（无表头）",
+    "tsv-noheader": t("TSV（无表头）"),
     json: "JSON",
     xml: "XML",
     insert: "INSERT",
     update: "UPDATE",
-  }[format] || "结果";
+  }[format] || t("结果");
   try {
     await writeClipboard(text, label);
   } catch (error) {
@@ -6406,7 +6406,7 @@ async function copyResult(format) {
 /** 导出当前筛选结果为文件。 */
 async function exportResult(format) {
   const text = serializeResult(format);
-  if (!text) { toast("没有可导出的结果", "err"); return; }
+  if (!text) { toast(t("没有可导出的结果"), "err"); return; }
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
   const spec = {
     csv: [`sqlens-${stamp}.csv`, "text/csv"],
@@ -6417,7 +6417,7 @@ async function exportResult(format) {
   }[format] || [`sqlens-${stamp}.csv`, "text/csv"];
   try {
     const file = await saveExportFile(spec[0], text);
-    toast(`已导出 ${file.filename || spec[0]} 到 ${file.directory || "下载目录"}`, "ok");
+    toast(`${t("已导出")} ${file.filename || spec[0]} ${t("到")} ${file.directory || t("下载目录")}`, "ok");
   } catch (error) {
     toast(error.message || String(error), "err");
   }
@@ -6612,7 +6612,7 @@ function wireRail() {
     }
     if (action === "connect") { void connectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
     if (action === "disconnect") { void disconnectConnection(target.dataset.id).catch(error => toast(error.message, "err")); return; }
-    if (action === "refresh-connections") { void loadConnections().then(() => toast("连接已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
+    if (action === "refresh-connections") { void loadConnections().then(() => toast(t("连接已刷新"), "ok")).catch(error => toast(error.message, "err")); return; }
     if (action === "add-connection") { void openConnectionForm({ mode: "create" }); return; }
     if (action === "edit-connection") { void openConnectionForm({ mode: "edit", id: target.dataset.id }); return; }
     if (action === "delete-connection") { deleteConnection(target.dataset.id); return; }
@@ -6620,7 +6620,7 @@ function wireRail() {
     if (action === "export-connections") { openExportConnections(); return; }
     if (action === "add-group") { createConnectionGroup(); return; }
     if (action === "copy-connection-uri") { void copyConnectionUri(target.dataset.id); return; }
-    if (action === "refresh-saved-queries") { void loadSavedQueries().then(() => toast("收藏已刷新", "ok")).catch(error => toast(error.message, "err")); return; }
+    if (action === "refresh-saved-queries") { void loadSavedQueries().then(() => toast(t("收藏已刷新"), "ok")).catch(error => toast(error.message, "err")); return; }
     if (action === "open-saved-query") { void openSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "rename-saved-query") { renameSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
     if (action === "delete-saved-query") { deleteSavedQuery(target.dataset.connectionId, target.dataset.name); return; }
@@ -6664,7 +6664,7 @@ function wireRail() {
       return;
     }
     if (action === "refresh-redis") {
-      void loadRedisGroups().then(() => toast("Redis 键分组已刷新", "ok")).catch(error => toast(error.message, "err"));
+      void loadRedisGroups().then(() => toast(t("Redis 键分组已刷新"), "ok")).catch(error => toast(error.message, "err"));
       return;
     }
     if (action === "create-table") { openCreateTable(); return; }
@@ -6713,7 +6713,7 @@ function wireRail() {
   }, 120));
 
   $("btnRefreshConnections").addEventListener("click", () => {
-    void loadConnections().then(() => toast("连接已刷新", "ok")).catch(error => toast(error.message, "err"));
+    void loadConnections().then(() => toast(t("连接已刷新"), "ok")).catch(error => toast(error.message, "err"));
   });
   $("btnSettings").addEventListener("click", () => { void openSettings(); });
 }
@@ -6911,7 +6911,7 @@ function wireWorkbench() {
       state.resultView.editMode = !state.resultView.editMode;
       state.resultView.editingCell = null;
       if (!state.resultView.editMode && hasGridChanges()) {
-        toast("已退出编辑模式，未保存的修改仍保留", "ok");
+        toast(t("已退出编辑模式，未保存的修改仍保留"), "ok");
       }
       renderResultTable();
       return;
@@ -6924,7 +6924,7 @@ function wireWorkbench() {
     if (action === "delete-grid-row") {
       const set = activeResultSet();
       const selected = state.resultView.selected;
-      if (!set || !selected) { toast("请先选中一行", "err"); return; }
+      if (!set || !selected) { toast(t("请先选中一行"), "err"); return; }
       toggleDeleteGridRow(set, selected.row);
       return;
     }
@@ -6965,7 +6965,7 @@ function wireWorkbench() {
       const item = set ? gridRowByIndex(set, rowIndex) : null;
       if (!item) { return; }
       const record = rowRecord(item.row, set, visibleColumnIndexes(set));
-      void writeClipboard(JSON.stringify(record, null, 2), "行 JSON");
+      void writeClipboard(JSON.stringify(record, null, 2), t("行 JSON"));
       return;
     }
     if (action === "copy-field") {
@@ -6974,7 +6974,7 @@ function wireWorkbench() {
       const columnIndex = Number(target.dataset.col);
       const item = set ? gridRowByIndex(set, rowIndex) : null;
       if (!item) { return; }
-      void writeClipboard(outputText(item.row[columnIndex]), "字段值");
+      void writeClipboard(outputText(item.row[columnIndex]), t("字段值"));
       return;
     }
     if (action === "result-page") {
@@ -7120,8 +7120,8 @@ function openRowDetail(rowIndex) {
       </div>`;
   }).join("");
   dom.modal.innerHTML = `
-    <div class="modal-head">${item.status === "added" ? "新增行" : `行 ${Number(rowIndex) + 1}`}
-      <button class="ibtn" type="button" data-close title="关闭">${icon("close")}</button>
+    <div class="modal-head">${item.status === "added" ? t("新增行") : `${t("行")} ${Number(rowIndex) + 1}`}
+      <button class="ibtn" type="button" data-close title="${t("关闭")}">${icon("close")}</button>
     </div>
     <div class="modal-body"><div class="detail-grid">${fields}</div></div>`;
   dom.modalScrim.hidden = false;
@@ -7472,7 +7472,7 @@ function initEditor() {
     parent: dom.editorHost,
     initial: active?.sql || "SELECT 1;",
     onChange: () => scheduleDraftSave(),
-    onCursor: (line, column) => { dom.cursorPos.textContent = `${t("行")} ${line}，${t("列")} ${column}`; },
+    onCursor: (line, column) => { dom.cursorPos.textContent = `${t("行")} ${line}${t("，")}${t("列")} ${column}`; },
     onRun: runSelectionOrStatement,
     onRunAll: () => { void runQuery(editor.getValue()); },
     completion: provideSqlCompletions,
@@ -7585,7 +7585,7 @@ async function boot() {
       if (editor) {
         editor.replaceSelection(code);
       } else {
-        addEditorTab(code, "AI 生成");
+        addEditorTab(code, t("AI 生成"));
       }
     },
     runCode: code => { void runQuery(code, { keepEditor: true }); },
@@ -7607,7 +7607,7 @@ async function boot() {
   await loadHistory().catch(() => undefined);
   if (sessionExpired) { return; }
 
-  setStatus("run", "加载中");
+  setStatus("run", t("加载中"));
   const results = await Promise.allSettled([loadConnections(), loadSavedQueries()]);
   if (sessionExpired) { return; }
   for (const result of results) {
