@@ -7,7 +7,7 @@
  */
 
 import { api, stream } from "./api.js";
-import { getLocale, localeFromHash, setLocale } from "./locale.js";
+import { localeFromHash, setLocale, t } from "./locale.js";
 
 const DEFAULT_PAGE_SIZE = 1000;
 /** 图表最多渲染的行数，与 React 图表组件的上限保持一致。 */
@@ -40,19 +40,9 @@ let activityAutoOpened = false;
 /** 订阅建立时的首条记录 id，用于区分历史回放与新调用。 */
 let activityBaselineId = "";
 
-/** 读取当前页面语言。 */
-function locale() {
-  return currentLocale();
-}
-
 /** 读取 URL fragment 中的页面参数。 */
 function pageParams() {
   return new URLSearchParams(location.hash.replace(/^#/, ""));
-}
-
-/** 当前页面语言，供面板本地化与标题使用。 */
-function currentLocale() {
-  return getLocale();
 }
 
 /** 生成稳定且可读的结果页签标题。 */
@@ -61,7 +51,7 @@ function titleFor(message, context) {
   if (context?.tableName) {
     return context.schemaName ? `${context.schemaName}.${context.tableName}` : context.tableName;
   }
-  return currentLocale() === "zh" ? "查询结果" : "Query Result";
+  return t("Query Result");
 }
 
 /**
@@ -74,40 +64,39 @@ function sqlTitle(sql) {
     .split("\n")
     .map(item => item.replace(/--[^\n]*/, "").trim())
     .find(item => item.length > 0);
-  const text = (line || (locale() === "zh" ? "查询" : "Query")).replace(/\s+/g, " ");
+  const text = (line || t("Query")).replace(/\s+/g, " ");
   return text.length > 28 ? `${text.slice(0, 28)}…` : text;
 }
 
 /** 生成表结构页签标题。 */
 function structureTitle(table) {
-  return locale() === "zh" ? `表结构 · ${table}` : `Structure: ${table}`;
+  return t("Structure: {0}", table);
 }
 
 /** 生成图表页签标题。 */
 function chartTitle(context) {
-  if (!context?.tableName) { return locale() === "zh" ? "图表" : "Chart"; }
-  return locale() === "zh" ? `图表 · ${context.tableName}` : `Chart · ${context.tableName}`;
+  if (!context?.tableName) { return t("Chart"); }
+  return t("Chart · {0}", context.tableName);
 }
 
 /** 生成仪表盘页签标题。 */
 function dashboardTitle() {
-  return locale() === "zh" ? "仪表盘" : "Dashboard";
+  return t("Dashboard");
 }
 
 /** 生成 ER 图页签标题。 */
 function erDiagramTitle(schema) {
-  if (locale() !== "zh") { return schema ? `ER Diagram: ${schema}` : "ER Diagram"; }
-  return schema ? `ER 图 · ${schema}` : "ER 图";
+  return schema ? t("ER Diagram: {0}", schema) : t("ER Diagram");
 }
 
 /** 生成 MCP 配置页签标题。 */
 function mcpTitle() {
-  return locale() === "zh" ? "MCP 配置" : "MCP Config";
+  return t("MCP Config");
 }
 
 /** 生成 AI 活动页签标题。 */
 function aiActivityTitle() {
-  return locale() === "zh" ? "AI 活动" : "AI Activity";
+  return t("AI Activity");
 }
 
 /** 转义 HTML 文本与属性值，供桥接层自建的弹层使用。 */
@@ -274,7 +263,7 @@ function showQueryPlan(payload) {
     type: "planData",
     instanceId,
     tabKind: "queryPlan",
-    tabTitle: payload.tabTitle || (locale() === "zh" ? "执行计划" : "Query Plan"),
+    tabTitle: payload.tabTitle || t("Query Plan"),
     activate: payload.activate !== false,
     querySql: payload.sql,
     data: {
@@ -376,7 +365,7 @@ async function loadErDiagram(instanceId) {
     emit({
       type: "error",
       instanceId,
-      data: { message: `加载 ER 图失败：${errorText(error)}` },
+      data: { message: `${t("加载 ER 图失败：")}${errorText(error)}` },
     });
   }
 }
@@ -414,7 +403,7 @@ function visualizeResult(message) {
     : (source.columns || []);
   const rows = Array.isArray(result.rows) ? result.rows : [];
   if (!columns.length || rows.length === 0) {
-    notify(locale() === "zh" ? "当前结果没有可可视化的数据" : "Nothing to visualize here.", "err");
+    notify(t("Nothing to visualize here."), "err");
     return;
   }
 
@@ -486,7 +475,7 @@ async function loadStructure(instanceId, options = {}) {
     emit(message);
   } catch (error) {
     console.error("[panel-bridge] load structure failed", error);
-    notify(`读取表结构失败：${errorText(error)}`, "err");
+    notify(`${t("读取表结构失败：")}${errorText(error)}`, "err");
     emit({
       type: "structureData",
       instanceId,
@@ -514,7 +503,7 @@ async function executeDdl(message) {
   const sql = String(message.data?.sql || "");
   const renameTo = message.data?.renameTo;
   if (!context.connectionId) {
-    notify("当前页签缺少连接信息", "err");
+    notify(t("当前页签缺少连接信息"), "err");
     return;
   }
   try {
@@ -528,11 +517,11 @@ async function executeDdl(message) {
         tabTitle: structureTitle(renameTo),
       });
     }
-    notify(locale() === "zh" ? "结构已更新" : "Structure updated", "ok");
+    notify(t("Structure updated"), "ok");
     await loadStructure(instanceId, { tabTitle: contextOf(instanceId).tabTitle });
     notifySchemaChanged(context.connectionId, context.schemaName);
   } catch (error) {
-    notify(`结构变更失败：${errorText(error)}`, "err");
+    notify(`${t("结构变更失败：")}${errorText(error)}`, "err");
   }
 }
 
@@ -621,7 +610,7 @@ async function loadMcpStatus(instanceId = MCP_INSTANCE_ID) {
     emit({ type: "mcpStatus", instanceId, data: status });
     console.info("[panel-bridge] mcp status loaded", status?.endpoint, status?.writeMode);
   } catch (error) {
-    emit({ type: "error", instanceId, data: { message: `读取 MCP 配置失败：${errorText(error)}` } });
+    emit({ type: "error", instanceId, data: { message: `${t("读取 MCP 配置失败：")}${errorText(error)}` } });
   }
 }
 
@@ -664,7 +653,7 @@ async function loadAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
     emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
     console.info("[panel-bridge] ai activity loaded", activitySnapshot.entries.length);
   } catch (error) {
-    emit({ type: "error", instanceId, data: { message: `读取 AI 活动失败：${errorText(error)}` } });
+    emit({ type: "error", instanceId, data: { message: `${t("读取 AI 活动失败：")}${errorText(error)}` } });
   }
 }
 
@@ -736,10 +725,10 @@ async function clearAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
     activitySnapshot = { entries: [], pending: [] };
     activityBaselineId = "";
     emit({ type: "aiActivityData", instanceId, data: activitySnapshot });
-    notify("AI 活动已清空", "ok");
+    notify(t("AI 活动已清空"), "ok");
     console.info("[panel-bridge] ai activity cleared");
   } catch (error) {
-    notify(`清空 AI 活动失败：${errorText(error)}`, "err");
+    notify(`${t("清空 AI 活动失败：")}${errorText(error)}`, "err");
   }
 }
 
@@ -751,11 +740,11 @@ async function clearAiActivity(instanceId = AI_ACTIVITY_INSTANCE_ID) {
 async function copyMcpConfig(instanceId = MCP_INSTANCE_ID) {
   try {
     const config = await api("/mcp/config");
-    const ok = await writeClipboard(JSON.stringify(config, null, 2), "MCP 配置");
-    notify(ok ? "MCP 配置已复制到剪贴板" : "已打开手动复制窗口，请按 ⌘C 复制", ok ? "ok" : "err");
+    const ok = await writeClipboard(JSON.stringify(config, null, 2), t("MCP 配置"));
+    notify(ok ? t("MCP 配置已复制到剪贴板") : t("已打开手动复制窗口，请按 ⌘C 复制"), ok ? "ok" : "err");
     console.info("[panel-bridge] mcp config copied", ok);
   } catch (error) {
-    notify(`复制 MCP 配置失败：${errorText(error)}`, "err");
+    notify(`${t("复制 MCP 配置失败：")}${errorText(error)}`, "err");
   }
 }
 
@@ -769,10 +758,10 @@ async function updateMcpPolicy(instanceId, patch) {
   try {
     await api("/settings", { method: "PUT", body: patch });
     await loadMcpStatus(instanceId);
-    notify("MCP 访问策略已更新", "ok");
+    notify(t("MCP 访问策略已更新"), "ok");
     console.info("[panel-bridge] mcp policy updated", JSON.stringify(patch));
   } catch (error) {
-    notify(`更新 MCP 策略失败：${errorText(error)}`, "err");
+    notify(`${t("更新 MCP 策略失败：")}${errorText(error)}`, "err");
   }
 }
 
@@ -831,7 +820,7 @@ async function refreshDashboard(options = {}) {
     console.info("[panel-bridge] refresh dashboard", dashboard.id, Object.keys(results).length);
   } catch (error) {
     console.error("[panel-bridge] refresh dashboard failed", error);
-    notify(`读取仪表盘失败：${errorText(error)}`, "err");
+    notify(`${t("读取仪表盘失败：")}${errorText(error)}`, "err");
   }
 }
 
@@ -849,7 +838,7 @@ async function removeDashboardWidget(message) {
     await refreshDashboard();
   } catch (error) {
     console.error("[panel-bridge] remove dashboard widget failed", error);
-    notify(`删除卡片失败：${errorText(error)}`, "err");
+    notify(`${t("删除卡片失败：")}${errorText(error)}`, "err");
   }
 }
 
@@ -890,7 +879,7 @@ function closeBridgeModal() {
 async function appendDashboardWidget(dashboardId, source) {
   const config = source.chartConfig;
   const body = {
-    title: source.tableName || (config ? (locale() === "zh" ? "图表" : "Chart") : (locale() === "zh" ? "查询" : "Query")),
+    title: source.tableName || (config ? t("Chart") : t("Query")),
     connectionId: source.connectionId,
     sql: source.sql,
     kind: config?.kind || "table",
@@ -903,7 +892,7 @@ async function appendDashboardWidget(dashboardId, source) {
   });
   currentDashboardId = dashboardId;
   closeBridgeModal();
-  notify(locale() === "zh" ? "已添加到仪表盘" : "Added to dashboard", "ok");
+  notify(t("Added to dashboard"), "ok");
   console.info("[panel-bridge] add dashboard widget", dashboardId, body.title);
   if (response?.dashboard?.id) { currentDashboardId = response.dashboard.id; }
   await openDashboard();
@@ -921,7 +910,7 @@ const CLOSE_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" s
 async function addToDashboard(message) {
   const source = dashboardSource(message.instanceId);
   if (!source.sql || !source.connectionId) {
-    notify(locale() === "zh" ? "当前页签没有可添加的查询" : "Nothing to add to a dashboard from this tab.", "err");
+    notify(t("Nothing to add to a dashboard from this tab."), "err");
     return;
   }
 
@@ -929,25 +918,25 @@ async function addToDashboard(message) {
   try {
     dashboards = await listDashboards();
   } catch (error) {
-    notify(`读取仪表盘失败：${errorText(error)}`, "err");
+    notify(`${t("读取仪表盘失败：")}${errorText(error)}`, "err");
     return;
   }
 
   const scrim = document.getElementById("modalScrim");
   const modal = document.getElementById("modal");
   if (!scrim || !modal) {
-    notify(locale() === "zh" ? "页面弹层不可用" : "Modal is unavailable", "err");
+    notify(t("Modal is unavailable"), "err");
     return;
   }
 
   /** 渲染仪表盘选择列表。 */
   const renderChoices = () => {
     modal.innerHTML = `
-      <div class="modal-head">${escapeHtml(locale() === "zh" ? "添加到仪表盘" : "Add to Dashboard")}
-        <button class="ibtn" type="button" data-close title="关闭">${CLOSE_ICON}</button>
+      <div class="modal-head">${escapeHtml(t("Add to Dashboard"))}
+        <button class="ibtn" type="button" data-close title="${t("关闭")}">${CLOSE_ICON}</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">${escapeHtml(locale() === "zh" ? "选择已有仪表盘，或新建一个。" : "Choose an existing dashboard or create a new one.")}</p>
+        <p class="modal-note">${escapeHtml(t("Choose an existing dashboard or create a new one."))}</p>
         <div class="dash-pick-list">
           ${dashboards.map(item => `
             <button class="btn ghost dash-pick" type="button" data-dashboard="${escapeHtml(item.id)}">
@@ -955,7 +944,7 @@ async function addToDashboard(message) {
               <span class="dash-pick-count">${(item.widgets || []).length}</span>
             </button>`).join("")}
           <button class="btn ghost dash-pick" type="button" data-new="1">
-            <span>${escapeHtml(locale() === "zh" ? "新建仪表盘…" : "New Dashboard…")}</span>
+            <span>${escapeHtml(t("New Dashboard…"))}</span>
           </button>
         </div>
       </div>`;
@@ -963,7 +952,7 @@ async function addToDashboard(message) {
       button.addEventListener("click", () => {
         void appendDashboardWidget(button.dataset.dashboard, source).catch(error => {
           console.error("[panel-bridge] add dashboard widget failed", error);
-          notify(`添加失败：${errorText(error)}`, "err");
+          notify(`${t("添加失败：")}${errorText(error)}`, "err");
         });
       });
     });
@@ -973,18 +962,18 @@ async function addToDashboard(message) {
   /** 渲染新建仪表盘表单。 */
   const renderCreateForm = () => {
     modal.innerHTML = `
-      <div class="modal-head">${escapeHtml(locale() === "zh" ? "新建仪表盘" : "New Dashboard")}
-        <button class="ibtn" type="button" data-close title="关闭">${CLOSE_ICON}</button>
+      <div class="modal-head">${escapeHtml(t("New Dashboard"))}
+        <button class="ibtn" type="button" data-close title="${t("关闭")}">${CLOSE_ICON}</button>
       </div>
       <div class="modal-body">
         <label class="prompt-field">
-          <span class="field-label">${escapeHtml(locale() === "zh" ? "名称" : "Name")}</span>
+          <span class="field-label">${escapeHtml(t("Name"))}</span>
           <input class="text-input" id="dashboardName" type="text" value="${escapeHtml(dashboardTitle())}" autocomplete="off" spellcheck="false">
         </label>
       </div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-back>${escapeHtml(locale() === "zh" ? "返回" : "Back")}</button>
-        <button class="btn primary" type="button" id="dashboardCreate">${escapeHtml(locale() === "zh" ? "创建并添加" : "Create and Add")}</button>
+        <button class="btn ghost" type="button" data-back>${escapeHtml(t("Back"))}</button>
+        <button class="btn primary" type="button" id="dashboardCreate">${escapeHtml(t("Create and Add"))}</button>
       </div>`;
     const input = modal.querySelector("#dashboardName");
     const confirm = modal.querySelector("#dashboardCreate");
@@ -996,12 +985,12 @@ async function addToDashboard(message) {
       try {
         const created = await api("/dashboards", { method: "POST", body: { name } });
         const dashboard = created?.dashboard;
-        if (!dashboard) { throw new Error("服务端没有返回仪表盘"); }
+        if (!dashboard) { throw new Error(t("服务端没有返回仪表盘")); }
         await appendDashboardWidget(dashboard.id, source);
       } catch (error) {
         confirm.disabled = false;
         console.error("[panel-bridge] create dashboard failed", error);
-        notify(`新建仪表盘失败：${errorText(error)}`, "err");
+        notify(`${t("新建仪表盘失败：")}${errorText(error)}`, "err");
       }
     };
     confirm.addEventListener("click", () => { void submit(); });
@@ -1047,20 +1036,20 @@ function clearResults() {
  * 异步剪贴板与 execCommand 都会失败；此时把内容放进只读文本域并自动
  * 全选，由用户按系统复制快捷键完成复制。
  */
-function showManualCopy(text, label = "MCP 配置") {
+function showManualCopy(text, label = t("MCP 配置")) {
   const scrim = document.createElement("div");
   scrim.className = "modal-scrim manual-copy-scrim";
   scrim.innerHTML = `
     <div class="modal manual-copy-modal" role="dialog" aria-modal="true">
-      <div class="modal-head">手动复制 ${escapeHtml(label)}
-        <button class="ibtn" type="button" data-close title="关闭">×</button>
+      <div class="modal-head">${t("手动复制")} ${escapeHtml(label)}
+        <button class="ibtn" type="button" data-close title="${t("关闭")}">×</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">当前页面受浏览器沙箱限制，无法直接写入剪贴板。内容已全选，请按 <b>⌘C</b>（Windows 为 <b>Ctrl+C</b>）复制。</p>
+        <p class="modal-note">${t("当前页面受浏览器沙箱限制，无法直接写入剪贴板。内容已全选，请按")} <b>⌘C</b>${t("（Windows 为")} <b>Ctrl+C</b>${t("）复制。")}</p>
         <textarea class="manual-copy-text" readonly spellcheck="false"></textarea>
       </div>
       <div class="modal-foot">
-        <button class="btn ghost" type="button" data-close>关闭</button>
+        <button class="btn ghost" type="button" data-close>${t("关闭")}</button>
       </div>
     </div>`;
   const textarea = scrim.querySelector(".manual-copy-text");
@@ -1124,7 +1113,7 @@ async function writeClipboard(text, label) {
  */
 async function saveImageFile(filename, dataUrl) {
   if (!dataUrl) {
-    notify(locale() === "zh" ? "图片内容为空，无法导出" : "Nothing to export", "err");
+    notify(t("Nothing to export"), "err");
     return;
   }
   try {
@@ -1137,18 +1126,10 @@ async function saveImageFile(filename, dataUrl) {
     });
     const file = response?.export || {};
     console.info("[panel-bridge] image exported", file.path, file.bytes);
-    notify(
-      locale() === "zh"
-        ? `已导出 ${file.filename || filename || "图片"} 到 ${file.directory || "下载目录"}`
-        : `Exported ${file.filename || filename || "image"} to ${file.directory || "Downloads"}`,
-      "ok",
-    );
+    notify(t("Exported {0} to {1}", file.filename || filename || t("image"), file.directory || t("Downloads")), "ok");
   } catch (error) {
     console.error("[panel-bridge] image export failed", errorText(error));
-    notify(
-      locale() === "zh" ? `导出图片失败：${errorText(error)}` : `Image export failed: ${errorText(error)}`,
-      "err",
-    );
+    notify(t("Image export failed: {0}", errorText(error)), "err");
   }
 }
 
@@ -1197,7 +1178,7 @@ async function fetchPage(message) {
   const instanceId = message.instanceId;
   const context = contextOf(instanceId);
   if (!context.tableName) {
-    emit({ type: "error", instanceId, data: { message: "当前结果没有可翻页的表名" } });
+    emit({ type: "error", instanceId, data: { message: t("当前结果没有可翻页的表名") } });
     return;
   }
   const data = message.data || {};
@@ -1329,7 +1310,7 @@ async function copyTableData(message) {
   const instanceId = message.instanceId;
   const context = contextOf(instanceId);
   if (!context.tableName) {
-    emit({ type: "copyResult", instanceId, success: false, message: "当前结果没有可复制的表名" });
+    emit({ type: "copyResult", instanceId, success: false, message: t("当前结果没有可复制的表名") });
     return;
   }
   const data = message.data || {};
@@ -1382,9 +1363,7 @@ async function exportResults(message) {
       type: "copyResult",
       instanceId,
       success: true,
-      message: locale() === "zh"
-        ? `已导出 ${file.filename || "查询结果"} 到 ${file.directory || "下载目录"}`
-        : `Exported ${file.filename || "query result"} to ${file.directory || "Downloads"}`,
+      message: t("Exported {0} to {1}", file.filename || t("query result"), file.directory || t("Downloads")),
     });
   } catch (error) {
     console.error("[panel-bridge] query result export failed", errorText(error));
@@ -1501,7 +1480,7 @@ async function post(message) {
         emit({
           type: "error",
           instanceId: message.instanceId,
-          data: { message: `读取表列表失败：${errorText(error)}` },
+          data: { message: `${t("读取表列表失败：")}${errorText(error)}` },
         });
       }
       return;
@@ -1532,8 +1511,8 @@ async function post(message) {
       return;
     case "mcpCopyEndpoint": {
       const endpoint = message.data?.endpoint || "";
-      const ok = await writeClipboard(endpoint, "MCP 端点");
-      notify(ok ? "MCP 端点已复制" : "已打开手动复制窗口，请按 ⌘C 复制", ok ? "ok" : "err");
+      const ok = await writeClipboard(endpoint, t("MCP 端点"));
+      notify(ok ? t("MCP 端点已复制") : t("已打开手动复制窗口，请按 ⌘C 复制"), ok ? "ok" : "err");
       return;
     }
     case "mcpCopyConfig":
@@ -1562,7 +1541,7 @@ async function post(message) {
     case "openAiResultTab": {
       // 当前 MCP 调用不保留独立结果页签，只提示用户记录中可查看 SQL。
       const entry = activitySnapshot.entries.find(item => item.id === message.activityId);
-      notify(entry?.sql ? `该调用没有独立结果页签，SQL 见活动记录` : "该调用没有独立结果页签", "ok");
+      notify(entry?.sql ? `${t("该调用没有独立结果页签，SQL 见活动记录")}` : t("该调用没有独立结果页签"), "ok");
       return;
     }
     case "aiActivityResult":

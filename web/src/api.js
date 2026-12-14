@@ -5,6 +5,8 @@
  * SSE 也用 fetch 读取，因为 EventSource 无法携带 Authorization 头。
  */
 
+import { t } from "./locale.js";
+
 let pageToken = "";
 
 /** 令牌失效时的回调；由页面外壳注册，用于提示用户重新打开页面。 */
@@ -27,7 +29,7 @@ function sleep(ms) {
  */
 export class UnauthorizedError extends Error {
   constructor() {
-    super("页面令牌已失效，请从 magpie 侧栏重新打开 Sqlens");
+    super(t("页面令牌已失效，请从 magpie 侧栏重新打开 Sqlens"));
     this.name = "UnauthorizedError";
   }
 }
@@ -169,7 +171,7 @@ export async function stream(path, options) {
   });
   if (response.status === 401) { rejectUnauthorized(); }
   if (!response.ok) { throw await toError(response); }
-  if (!response.body) { throw new Error("服务端没有返回数据流"); }
+  if (!response.body) { throw new Error(t("服务端没有返回数据流")); }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

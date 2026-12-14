@@ -8,6 +8,7 @@
 
 import { api, stream } from "./api.js";
 import { enhanceMarkdown, renderMarkdown } from "./markdown.js";
+import { t } from "./locale.js";
 
 const SESSION_KEY = "sqlens.assistant.session";
 const WIDTH_KEY = "sqlens.assistant.width";
@@ -19,8 +20,15 @@ const NARROW_BREAKPOINT = 1100;
 const HISTORY_PAGE = 50;
 const CONFIG_POLL_MS = 30000;
 const CONFIG_STALE_MS = 5000;
-const DISABLED_NOTICE = "请到 magpie Agents 页面启用 Sqlens 并选择模型";
-const CONNECTION_NOTICE = "请先连接数据库后再发送";
+/** 作用：返回未启用 AI 时的提示文案，渲染时再取当前语言。 */
+function disabledNotice() {
+  return t("请到 magpie Agents 页面启用 Sqlens 并选择模型");
+}
+
+/** 作用：返回未连接数据库时的提示文案，渲染时再取当前语言。 */
+function connectionNotice() {
+  return t("请先连接数据库后再发送");
+}
 
 const SPARK_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2l1.4 3.8 3.8 1.4-3.8 1.4L10 13.6 8.6 9.8 4.8 8.4l3.8-1.4z"/><path d="M15.2 13.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></svg>';
 const COPY_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
@@ -156,11 +164,11 @@ export async function initAssistant(hooks) {
     // 左侧栏顶部图标与对话栏折叠状态保持双向同步。
     if (els.toggleButton) {
       els.toggleButton.setAttribute("aria-pressed", collapsed ? "false" : "true");
-      els.toggleButton.title = collapsed ? "打开 AI 对话" : "隐藏 AI 对话";
+      els.toggleButton.title = collapsed ? t("打开 AI 对话") : t("隐藏 AI 对话");
       els.toggleButton.setAttribute("aria-label", els.toggleButton.title);
     }
     if (narrow && collapsed) {
-      els.pane.title = "窗口较窄，对话栏已自动折叠";
+      els.pane.title = t("窗口较窄，对话栏已自动折叠");
     } else {
       els.pane.removeAttribute("title");
     }
@@ -228,7 +236,7 @@ export async function initAssistant(hooks) {
     els.model.innerHTML = "";
     if (!models.length) {
       const option = document.createElement("option");
-      option.textContent = "未配置模型";
+      option.textContent = t("未配置模型");
       option.value = "";
       els.model.appendChild(option);
       els.model.disabled = true;
@@ -248,7 +256,7 @@ export async function initAssistant(hooks) {
     if (state.conversation && state.conversation.model !== selected) {
       state.conversation.model = selected;
     }
-    els.model.title = els.model.options[els.model.selectedIndex]?.textContent || "选择模型";
+    els.model.title = els.model.options[els.model.selectedIndex]?.textContent || t("选择模型");
   }
 
   /**
@@ -269,7 +277,7 @@ export async function initAssistant(hooks) {
     state.enabled = enabled;
     state.models = models;
     if (changed || force) {
-      showNotice(enabled ? "" : (config?.notice || DISABLED_NOTICE));
+      showNotice(enabled ? "" : (config?.notice || disabledNotice()));
       renderModels();
       updateComposer();
     }
@@ -316,15 +324,15 @@ export async function initAssistant(hooks) {
   function updateComposer() {
     const connected = isDatabaseConnected();
     // 连接成功后清掉上一次发送留下的未连接提示，避免按钮已可用而提示仍然常驻。
-    if (connected && els.notice.textContent === CONNECTION_NOTICE) {
+    if (connected && els.notice.textContent === connectionNotice()) {
       showNotice("");
     }
     // 未连接数据库时禁用发送；生成中按钮切换为「停止」并保持可点击。
     const canSend = state.enabled && connected;
     // 发送与停止共用同一按钮：生成中保持可点击，文案切换为「停止」。
     els.send.disabled = state.sending ? !state.enabled : !canSend;
-    els.send.textContent = state.sending ? "停止" : "发送";
-    els.send.title = state.sending ? "停止生成" : (connected ? "发送" : "请先连接数据库");
+    els.send.textContent = state.sending ? t("停止") : t("发送");
+    els.send.title = state.sending ? t("停止生成") : (connected ? t("发送") : t("请先连接数据库"));
     els.send.classList.toggle("stop", state.sending);
     els.input.disabled = !state.enabled;
     els.model.disabled = !state.enabled || !state.models.length;
@@ -352,7 +360,7 @@ export async function initAssistant(hooks) {
     for (const card of root.querySelectorAll(".code-card")) {
       const insert = card.querySelector('[data-action="insert-code"]');
       if (insert) {
-        insert.innerHTML = `${SPARK_ICON}<span>插入</span>`;
+        insert.innerHTML = `${SPARK_ICON}<span>${t("插入")}</span>`;
       }
       const pre = card.querySelector("pre");
       const source = insert?.dataset.code || pre?.textContent || code || "";
@@ -364,9 +372,9 @@ export async function initAssistant(hooks) {
       const head = card.querySelector(".code-card-head");
       if (!head) { continue; }
       if (!head.querySelector('[data-action="copy-code"]')) {
-        const copy = codeButton("copy-code", "复制");
+        const copy = codeButton("copy-code", t("复制"));
         copy.dataset.code = source;
-        copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
+        copy.innerHTML = `${COPY_ICON}<span>${t("复制")}</span>`;
         head.appendChild(copy);
       }
     }
@@ -408,7 +416,7 @@ export async function initAssistant(hooks) {
       if (message) { message.toolsExpanded = expanded; }
       wrap.classList.toggle("expanded", expanded);
       wrap.classList.toggle("collapsed", !expanded && wrap.dataset.overflow === "1");
-      toggle.textContent = expanded ? "收起" : `展开全部（${tools.length}）`;
+      toggle.textContent = expanded ? t("收起") : `${t("展开全部（")}${tools.length}${t("）")}`;
       console.info("[sqlens] AI 工具标签", expanded ? "展开" : "折叠", tools.length);
     });
     wrap.appendChild(strip);
@@ -443,7 +451,7 @@ export async function initAssistant(hooks) {
       const expanded = wrap.dataset.expanded === "1";
       wrap.classList.toggle("expanded", expanded);
       wrap.classList.toggle("collapsed", !expanded);
-      toggle.textContent = expanded ? "收起" : `展开全部（${strip.children.length}）`;
+      toggle.textContent = expanded ? t("收起") : `${t("展开全部（")}${strip.children.length}${t("）")}`;
     }
   }
 
@@ -453,7 +461,7 @@ export async function initAssistant(hooks) {
     node.className = `assistant-msg ${message.role}`;
     const role = document.createElement("div");
     role.className = "assistant-role";
-    role.textContent = message.role === "user" ? "你" : "Sqlens AI";
+    role.textContent = message.role === "user" ? t("你") : "Sqlens AI";
     node.appendChild(role);
 
     const bubble = document.createElement("div");
@@ -498,12 +506,12 @@ export async function initAssistant(hooks) {
     empty.className = "assistant-empty";
     empty.innerHTML = `
       <div class="assistant-empty-icon">${SPARK_ICON}</div>
-      <b>描述要查询的内容</b>
-      <span>可以直接说「统计最近 7 天订单量」，或粘贴一段 SQL 让 AI 改写。生成的语句会先预览，再由你插入编辑器。</span>
+      <b>${t("描述要查询的内容")}</b>
+      <span>${t("可以直接说「统计最近 7 天订单量」，或粘贴一段 SQL 让 AI 改写。生成的语句会先预览，再由你插入编辑器。")}</span>
       <div class="assistant-samples">
-        <button type="button" data-sample="列出当前库中有哪些表，并说明主要用途">列出当前库中的表</button>
-        <button type="button" data-sample="为订单表生成最近 7 天的按天统计 SQL">生成按天统计 SQL</button>
-        <button type="button" data-sample="检查当前编辑器中的 SQL 是否有性能问题">检查当前 SQL</button>
+        <button type="button" data-sample="列出当前库中有哪些表，并说明主要用途">${t("列出当前库中的表")}</button>
+        <button type="button" data-sample="为订单表生成最近 7 天的按天统计 SQL">${t("生成按天统计 SQL")}</button>
+        <button type="button" data-sample="检查当前编辑器中的 SQL 是否有性能问题">${t("检查当前 SQL")}</button>
       </div>`;
     return empty;
   }
@@ -649,7 +657,7 @@ export async function initAssistant(hooks) {
     if (!content || state.sending || !state.enabled) { return; }
     // 未连接数据库时不生成查询，按钮已置为禁用态，Enter 发送同样拦截。
     if (!isDatabaseConnected()) {
-      showNotice(CONNECTION_NOTICE);
+      showNotice(connectionNotice());
       updateComposer();
       return;
     }
@@ -658,7 +666,7 @@ export async function initAssistant(hooks) {
       await refreshConfig();
     }
     if (!state.enabled) {
-      showNotice(DISABLED_NOTICE);
+      showNotice(disabledNotice());
       return;
     }
     if (!state.conversation?.id) {
@@ -666,7 +674,7 @@ export async function initAssistant(hooks) {
     }
     const model = selectedModel();
     if (!model) {
-      showNotice("请先在 magpie Agents 页面为 Sqlens 选择模型");
+      showNotice(t("请先在 magpie Agents 页面为 Sqlens 选择模型"));
       return;
     }
 
@@ -756,18 +764,18 @@ export async function initAssistant(hooks) {
           }
           if (event.type === "error") {
             finished = true;
-            assistantMessage.error = String(event.message || "对话失败");
+            assistantMessage.error = String(event.message || t("对话失败"));
             renderMessages();
           }
         },
       });
       if (!finished && !assistantMessage.content && !assistantMessage.error) {
-        assistantMessage.error = "模型没有返回内容，请重试";
+        assistantMessage.error = t("模型没有返回内容，请重试");
       }
     } catch (error) {
       if (error?.name === "AbortError") {
         if (!assistantMessage.content) {
-          assistantMessage.notice = "已停止生成";
+          assistantMessage.notice = t("已停止生成");
         }
       } else {
         assistantMessage.error = error?.message || String(error);
@@ -793,10 +801,10 @@ export async function initAssistant(hooks) {
       const empty = document.createElement("div");
       empty.className = "assistant-history-empty";
       empty.textContent = state.historyError
-        ? `历史会话读取失败：${state.historyError}`
+        ? `${t("历史会话读取失败：")}${state.historyError}`
         : (state.historyLoading && !state.historyLoaded
-          ? "正在加载历史会话…"
-          : "还没有历史会话。发送第一条消息后，会话会出现在这里。");
+          ? t("正在加载历史会话…")
+          : t("还没有历史会话。发送第一条消息后，会话会出现在这里。"));
       els.historyList.appendChild(empty);
       return;
     }
@@ -812,8 +820,8 @@ export async function initAssistant(hooks) {
       main.dataset.action = "history-open";
       main.dataset.id = item.id;
       main.innerHTML = `
-        <span class="assistant-history-title">${escapeHtml(item.title || "新会话")}</span>
-        <span class="assistant-history-meta">${escapeHtml(formatTime(item.updatedAt))}${item.messageCount ? ` · ${item.messageCount} 条` : ""}${item.model ? ` · ${escapeHtml(item.model)}` : ""}${item.connectionName ? ` · ${escapeHtml(item.connectionName)}` : ""}</span>`;
+        <span class="assistant-history-title">${escapeHtml(item.title || t("新会话"))}</span>
+        <span class="assistant-history-meta">${escapeHtml(formatTime(item.updatedAt))}${item.messageCount ? ` · ${item.messageCount} ${t("条")}` : ""}${item.model ? ` · ${escapeHtml(item.model)}` : ""}${item.connectionName ? ` · ${escapeHtml(item.connectionName)}` : ""}</span>`;
       node.appendChild(main);
 
       const actions = document.createElement("div");
@@ -823,9 +831,9 @@ export async function initAssistant(hooks) {
       rename.className = "ibtn sm";
       rename.dataset.action = "history-rename";
       rename.dataset.id = item.id;
-      rename.dataset.title = item.title || "新会话";
-      rename.title = "重命名";
-      rename.setAttribute("aria-label", "重命名会话");
+      rename.dataset.title = item.title || t("新会话");
+      rename.title = t("重命名");
+      rename.setAttribute("aria-label", t("重命名会话"));
       rename.innerHTML = `
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 16h3.2L16 7.2 12.8 4 4 12.8V16Z"/><path d="M11.3 5.5l3.2 3.2"/>
@@ -835,9 +843,9 @@ export async function initAssistant(hooks) {
       remove.className = "ibtn sm danger";
       remove.dataset.action = "history-delete";
       remove.dataset.id = item.id;
-      remove.dataset.title = item.title || "新会话";
-      remove.title = "删除";
-      remove.setAttribute("aria-label", "删除会话");
+      remove.dataset.title = item.title || t("新会话");
+      remove.title = t("删除");
+      remove.setAttribute("aria-label", t("删除会话"));
       remove.innerHTML = `
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 6h12"/><path d="M8 6V4.5h4V6"/><path d="M5.5 6l.7 9h7.6l.7-9"/><path d="M8.5 9v3.5M11.5 9v3.5"/>
@@ -851,7 +859,7 @@ export async function initAssistant(hooks) {
       const more = document.createElement("button");
       more.type = "button";
       more.className = "assistant-history-more";
-      more.textContent = state.historyLoading ? "加载中…" : "加载更多";
+      more.textContent = state.historyLoading ? t("加载中…") : t("加载更多");
       more.disabled = state.historyLoading;
       more.addEventListener("click", () => { void loadHistory(false); });
       els.historyList.appendChild(more);
@@ -896,7 +904,7 @@ export async function initAssistant(hooks) {
     if (state.sending) { stopGeneration(); }
     const conversation = await loadConversation(id);
     if (!conversation) {
-      hooks.toast?.("会话不存在或已被删除", "err");
+      hooks.toast?.(t("会话不存在或已被删除"), "err");
       await loadHistory(true);
       return;
     }
@@ -909,10 +917,10 @@ export async function initAssistant(hooks) {
   /** 重命名会话。 */
   function renameConversation(id, currentTitle) {
     hooks.prompt?.({
-      title: "重命名会话",
-      label: "会话标题",
-      value: currentTitle || "新会话",
-      confirmText: "保存",
+      title: t("重命名会话"),
+      label: t("会话标题"),
+      value: currentTitle || t("新会话"),
+      confirmText: t("保存"),
       onConfirm: async value => {
         const data = await api(`/assistant/conversations/${encodeURIComponent(id)}`, {
           method: "PUT",
@@ -923,7 +931,7 @@ export async function initAssistant(hooks) {
         }
         hooks.closeModal?.();
         await loadHistory(true);
-        hooks.toast?.("会话已重命名", "ok");
+        hooks.toast?.(t("会话已重命名"), "ok");
       },
     });
   }
@@ -931,9 +939,9 @@ export async function initAssistant(hooks) {
   /** 删除会话。 */
   function deleteConversation(id, title) {
     hooks.confirm?.({
-      title: "删除会话",
-      message: `确定删除「${title || "新会话"}」？删除后无法恢复。`,
-      confirmText: "删除",
+      title: t("删除会话"),
+      message: `${t("确定删除「")}${title || t("新会话")}${t("」？删除后无法恢复。")}`,
+      confirmText: t("删除"),
       onConfirm: async () => {
         try {
           await api(`/assistant/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -945,7 +953,7 @@ export async function initAssistant(hooks) {
           startDraftConversation();
         }
         await loadHistory(true);
-        hooks.toast?.("会话已删除", "ok");
+        hooks.toast?.(t("会话已删除"), "ok");
       },
     });
   }
@@ -953,9 +961,9 @@ export async function initAssistant(hooks) {
   /** 清空全部历史会话，并进入本地草稿继续使用。 */
   function clearConversations() {
     hooks.confirm?.({
-      title: "清空历史会话",
-      message: "确定清空全部历史会话？清空后无法恢复。",
-      confirmText: "清空",
+      title: t("清空历史会话"),
+      message: t("确定清空全部历史会话？清空后无法恢复。"),
+      confirmText: t("清空"),
       onConfirm: async () => {
         // 生成中先中断请求，避免删除后仍有消息写回会话目录。
         if (state.sending) { stopGeneration(); }
@@ -968,7 +976,7 @@ export async function initAssistant(hooks) {
           startDraftConversation();
           await loadHistory(true);
           hooks.closeModal?.();
-          hooks.toast?.(`已清空 ${removed} 个会话`, "ok");
+          hooks.toast?.(`${t("已清空")} ${removed} ${t("个会话")}`, "ok");
         } catch (error) {
           console.info("[sqlens] 清空 AI 会话失败", error?.message || error);
           hooks.closeModal?.();
@@ -993,11 +1001,11 @@ export async function initAssistant(hooks) {
     if (action === "insert-code") {
       if (!code.trim()) { return; }
       hooks.insertCode?.(code);
-      hooks.toast?.("已插入", "ok");
+      hooks.toast?.(t("已插入"), "ok");
       return;
     }
     if (action === "copy-code") {
-      void hooks.copyText?.(code, "生成内容");
+      void hooks.copyText?.(code, t("生成内容"));
       return;
     }
     if (action === "run-code") {
@@ -1067,7 +1075,7 @@ export async function initAssistant(hooks) {
       if (state.sending) { stopGeneration(); }
       startDraftConversation();
       toggleHistory(false);
-      hooks.toast?.("已新建会话", "ok");
+      hooks.toast?.(t("已新建会话"), "ok");
     });
     els.model.addEventListener("change", () => {
       if (state.conversation) {
@@ -1143,14 +1151,14 @@ export async function initAssistant(hooks) {
       try {
         await restoreConversation();
       } catch (error) {
-        showNotice(`会话加载失败：${error?.message || error}`);
+        showNotice(`${t("会话加载失败：")}${error?.message || error}`);
         console.error("[sqlens] AI 会话加载失败", error);
       }
     }
     console.info("[sqlens] AI 对话栏已就绪", config.enabled ? `${state.models.length} 个模型` : "未启用");
   } catch (error) {
     state.enabled = false;
-    showNotice("对话配置读取失败，请确认 magpie 服务正常后刷新页面");
+    showNotice(t("对话配置读取失败，请确认 magpie 服务正常后刷新页面"));
     renderModels();
     updateComposer();
     console.error("[sqlens] AI 对话栏初始化失败", error);
