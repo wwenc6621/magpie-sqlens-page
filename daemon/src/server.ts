@@ -607,9 +607,33 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       {
         maxRows: typeof body.maxRows === 'number' ? body.maxRows : settings.get().maxRows,
         timeoutMs: settings.get().timeoutMs,
+        page: typeof body.page === 'number' ? body.page : undefined,
+        pageSize: typeof body.pageSize === 'number' ? body.pageSize : undefined,
+        filters: {
+          sortStates: Array.isArray(body.sortStates) ? body.sortStates : undefined,
+          whereFilter: typeof body.whereFilter === 'string' ? body.whereFilter : undefined,
+          columnFilters: Array.isArray(body.columnFilters) ? body.columnFilters : undefined,
+          columns: Array.isArray(body.columns) ? body.columns : undefined,
+        },
       },
     );
     sendJson(res, 200, { result });
+    return;
+  }
+
+  if (method === 'POST' && path === '/query/count') {
+    const body = await readJson(req);
+    const count = await queries.count(
+      typeof body.connectionId === 'string' ? body.connectionId : undefined,
+      String(body.sql ?? ''),
+      {
+        sortStates: Array.isArray(body.sortStates) ? body.sortStates : undefined,
+        whereFilter: typeof body.whereFilter === 'string' ? body.whereFilter : undefined,
+        columnFilters: Array.isArray(body.columnFilters) ? body.columnFilters : undefined,
+        columns: Array.isArray(body.columns) ? body.columns : undefined,
+      },
+    );
+    sendJson(res, 200, count);
     return;
   }
 

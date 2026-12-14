@@ -609,6 +609,7 @@ export const messages = Object.freeze({
   "Image": "图片",
   "Failed to export image: ": "导出图片失败：",
   "The current results have no table name to page": "当前结果没有可翻页的表名",
+  "The current result does not support server-side pagination": "当前结果不支持服务端分页",
   "The current results have no table name to copy": "当前结果没有可复制的表名",
   "Failed to read table list: ": "读取表列表失败：",
   "MCP endpoint": "MCP 端点",
