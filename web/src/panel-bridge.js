@@ -40,6 +40,16 @@ let activityAutoOpened = false;
 /** 订阅建立时的首条记录 id，用于区分历史回放与新调用。 */
 let activityBaselineId = "";
 
+/** 监听旧页面主动推送的总数，避免表预览首屏等待 COUNT。 */
+window.addEventListener("sqlens:total-rows", event => {
+  const instanceId = event.detail?.instanceId;
+  const totalRows = event.detail?.totalRows;
+  if (!instanceId || !Number.isFinite(Number(totalRows))) { return; }
+  remember(instanceId, { totalRows: Number(totalRows) });
+  emit({ type: "totalRowsCount", instanceId, data: { totalRows: Number(totalRows) } });
+  console.info("[panel-bridge] table count applied", instanceId, Number(totalRows));
+});
+
 /** 读取 URL fragment 中的页面参数。 */
 function pageParams() {
   return new URLSearchParams(location.hash.replace(/^#/, ""));
@@ -174,6 +184,8 @@ function resultMessage(instanceId, result, context, extra = {}) {
     schemaName: context.schemaName,
     pageSize: context.pageSize || DEFAULT_PAGE_SIZE,
     hasMore: Boolean(context.hasMore),
+    serverPaged: Boolean(context.serverPaged),
+    totalRows: context.totalRows,
     querySql: context.querySql,
     loadingRows: Boolean(extra.loadingRows),
   };
@@ -210,6 +222,8 @@ function showQueryResult(payload) {
     columns: payload.data?.columns || [],
     pageSize: payload.pageSize || DEFAULT_PAGE_SIZE,
     hasMore: Boolean(payload.hasMore),
+    serverPaged: Boolean(payload.serverPaged),
+    totalRows: payload.totalRows,
   });
   const message = resultMessage(instanceId, payload.data, context, payload);
   cacheResult(message);
@@ -1207,7 +1221,7 @@ async function fetchPage(message) {
   const instanceId = message.instanceId;
   const context = contextOf(instanceId);
   if (!context.tableName) {
-    emit({ type: "error", instanceId, data: { message: t("当前结果没有可翻页的表名") } });
+    emit({ type: "error", instanceId, data: { message: t("The current results have no table name to page") } });
     return;
   }
   const data = message.data || {};
@@ -1247,13 +1261,87 @@ async function fetchPage(message) {
   }
 }
 
+/**
+ * 读取任意 SQL 的一页数据并回发 pageData。
+ *
+ * 仅用于 daemon 确认可安全改写的服务端分页结果；复杂 SQL 不会进入此路径，
+ * 避免注入 OFFSET 后改变原有语义。
+ */
+async function fetchQueryPage(message) {
+  const instanceId = message.instanceId;
+  const context = contextOf(instanceId);
+  if (!context.querySql || !context.serverPaged) {
+    emit({ type: "error", instanceId, data: { message: t("The current result does not support server-side pagination") } });
+    return;
+  }
+  const data = message.data || {};
+  const pageSize = context.pageSize || DEFAULT_PAGE_SIZE;
+  try {
+    const response = await api("/query", {
+      method: "POST",
+      body: {
+        connectionId: context.connectionId,
+        sql: context.querySql,
+        maxRows: pageSize,
+        page: data.page || 0,
+        pageSize,
+        sortStates: data.sortStates || [],
+        whereFilter: data.whereFilter,
+        columnFilters: data.columnFilters || [],
+        columns: (context.columns || []).map(column => ({ name: column.name })),
+      },
+    });
+    const result = response.result;
+    const resultColumns = mergeColumnMeta(result?.columns, context.columns);
+    const pageResult = result ? { ...result, columns: resultColumns } : result;
+    const hasMore = Boolean(result?.pagination?.applied && result.pagination?.hasMore);
+    remember(instanceId, { hasMore, columns: resultColumns });
+    emit({
+      type: "pageData",
+      instanceId,
+      data: pageResult,
+      page: data.page || 0,
+      hasMore,
+      pageSize,
+      sortStates: data.sortStates || [],
+      querySql: context.querySql,
+    });
+    console.info("[panel-bridge] query page loaded", instanceId, data.page || 0, hasMore);
+  } catch (error) {
+    emit({ type: "error", instanceId, data: { message: errorText(error) } });
+  }
+}
+
 /** 统计筛选后的总行数并回发 totalRowsCount。 */
 async function countRows(message) {
   const instanceId = message.instanceId;
   const context = contextOf(instanceId);
-  if (!context.tableName) { return; }
   const data = message.data || {};
   try {
+    if (!context.tableName && context.serverPaged && context.querySql) {
+      const response = await api("/query/count", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          sql: context.querySql,
+          whereFilter: data.whereFilter,
+          columnFilters: data.columnFilters || [],
+          columns: context.columns || [],
+        },
+      });
+      if (!response.available) {
+        console.info("[panel-bridge] query count unavailable", instanceId, response.reason || "unknown");
+        return;
+      }
+      emit({
+        type: "totalRowsCount",
+        instanceId,
+        data: { totalRows: response.totalRows },
+        querySql: response.querySql,
+      });
+      return;
+    }
+    if (!context.tableName) { return; }
     const response = await api("/grid/count", {
       method: "POST",
       body: {
@@ -1321,6 +1409,8 @@ async function saveChanges(message) {
       console.info("[panel-bridge] redis grid saved, reloading native rows", instanceId, context.tableName);
     } else if (context.tableName) {
       await fetchPage({ instanceId, data: { page: 0 } });
+    } else if (context.serverPaged && context.querySql) {
+      await fetchQueryPage({ instanceId, data: { page: 0 } });
     } else if (context.querySql) {
       const response = await api("/query", {
         method: "POST",
@@ -1436,7 +1526,11 @@ async function post(message) {
       return;
     }
     case "fetchPage":
-      await fetchPage(message);
+      if (contextOf(message.instanceId).serverPaged) {
+        await fetchQueryPage(message);
+      } else {
+        await fetchPage(message);
+      }
       return;
     case "countRows":
       await countRows(message);
@@ -1457,6 +1551,8 @@ async function post(message) {
       const context = contextOf(message.instanceId);
       if (context.tableName) {
         await fetchPage({ ...message, data: { page: 0 } });
+      } else if (context.serverPaged && context.querySql) {
+        await fetchQueryPage({ ...message, data: { page: 0 } });
       } else if (context.querySql) {
         const response = await api("/query", {
           method: "POST",

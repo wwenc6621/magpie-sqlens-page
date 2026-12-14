@@ -596,6 +596,7 @@
     "Image": "\u56FE\u7247",
     "Failed to export image: ": "\u5BFC\u51FA\u56FE\u7247\u5931\u8D25\uFF1A",
     "The current results have no table name to page": "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u7FFB\u9875\u7684\u8868\u540D",
+    "The current result does not support server-side pagination": "\u5F53\u524D\u7ED3\u679C\u4E0D\u652F\u6301\u670D\u52A1\u7AEF\u5206\u9875",
     "The current results have no table name to copy": "\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u590D\u5236\u7684\u8868\u540D",
     "Failed to read table list: ": "\u8BFB\u53D6\u8868\u5217\u8868\u5931\u8D25\uFF1A",
     "MCP endpoint": "MCP \u7AEF\u70B9",
@@ -33053,6 +33054,16 @@ ${text2}</tr>
   var activityRetryTimer = 0;
   var activityAutoOpened = false;
   var activityBaselineId = "";
+  window.addEventListener("sqlens:total-rows", (event) => {
+    const instanceId = event.detail?.instanceId;
+    const totalRows = event.detail?.totalRows;
+    if (!instanceId || !Number.isFinite(Number(totalRows))) {
+      return;
+    }
+    remember(instanceId, { totalRows: Number(totalRows) });
+    emit({ type: "totalRowsCount", instanceId, data: { totalRows: Number(totalRows) } });
+    console.info("[panel-bridge] table count applied", instanceId, Number(totalRows));
+  });
   function titleFor(message, context) {
     if (message.tabTitle) {
       return String(message.tabTitle);
@@ -33143,6 +33154,8 @@ ${text2}</tr>
       schemaName: context.schemaName,
       pageSize: context.pageSize || DEFAULT_PAGE_SIZE,
       hasMore: Boolean(context.hasMore),
+      serverPaged: Boolean(context.serverPaged),
+      totalRows: context.totalRows,
       querySql: context.querySql,
       loadingRows: Boolean(extra.loadingRows)
     };
@@ -33169,7 +33182,9 @@ ${text2}</tr>
       querySql: payload.querySql,
       columns: payload.data?.columns || [],
       pageSize: payload.pageSize || DEFAULT_PAGE_SIZE,
-      hasMore: Boolean(payload.hasMore)
+      hasMore: Boolean(payload.hasMore),
+      serverPaged: Boolean(payload.serverPaged),
+      totalRows: payload.totalRows
     });
     const message = resultMessage(instanceId, payload.data, context, payload);
     cacheResult(message);
@@ -33963,7 +33978,7 @@ ${text2}</tr>
     const instanceId = message.instanceId;
     const context = contextOf(instanceId);
     if (!context.tableName) {
-      emit({ type: "error", instanceId, data: { message: t("\u5F53\u524D\u7ED3\u679C\u6CA1\u6709\u53EF\u7FFB\u9875\u7684\u8868\u540D") } });
+      emit({ type: "error", instanceId, data: { message: t("The current results have no table name to page") } });
       return;
     }
     const data = message.data || {};
@@ -34000,14 +34015,81 @@ ${text2}</tr>
       emit({ type: "error", instanceId, data: { message: errorText(error) } });
     }
   }
-  async function countRows(message) {
+  async function fetchQueryPage(message) {
     const instanceId = message.instanceId;
     const context = contextOf(instanceId);
-    if (!context.tableName) {
+    if (!context.querySql || !context.serverPaged) {
+      emit({ type: "error", instanceId, data: { message: t("The current result does not support server-side pagination") } });
       return;
     }
     const data = message.data || {};
+    const pageSize = context.pageSize || DEFAULT_PAGE_SIZE;
     try {
+      const response = await api("/query", {
+        method: "POST",
+        body: {
+          connectionId: context.connectionId,
+          sql: context.querySql,
+          maxRows: pageSize,
+          page: data.page || 0,
+          pageSize,
+          sortStates: data.sortStates || [],
+          whereFilter: data.whereFilter,
+          columnFilters: data.columnFilters || [],
+          columns: (context.columns || []).map((column) => ({ name: column.name }))
+        }
+      });
+      const result = response.result;
+      const resultColumns = mergeColumnMeta(result?.columns, context.columns);
+      const pageResult = result ? { ...result, columns: resultColumns } : result;
+      const hasMore = Boolean(result?.pagination?.applied && result.pagination?.hasMore);
+      remember(instanceId, { hasMore, columns: resultColumns });
+      emit({
+        type: "pageData",
+        instanceId,
+        data: pageResult,
+        page: data.page || 0,
+        hasMore,
+        pageSize,
+        sortStates: data.sortStates || [],
+        querySql: context.querySql
+      });
+      console.info("[panel-bridge] query page loaded", instanceId, data.page || 0, hasMore);
+    } catch (error) {
+      emit({ type: "error", instanceId, data: { message: errorText(error) } });
+    }
+  }
+  async function countRows(message) {
+    const instanceId = message.instanceId;
+    const context = contextOf(instanceId);
+    const data = message.data || {};
+    try {
+      if (!context.tableName && context.serverPaged && context.querySql) {
+        const response2 = await api("/query/count", {
+          method: "POST",
+          body: {
+            connectionId: context.connectionId,
+            sql: context.querySql,
+            whereFilter: data.whereFilter,
+            columnFilters: data.columnFilters || [],
+            columns: context.columns || []
+          }
+        });
+        if (!response2.available) {
+          console.info("[panel-bridge] query count unavailable", instanceId, response2.reason || "unknown");
+          return;
+        }
+        emit({
+          type: "totalRowsCount",
+          instanceId,
+          data: { totalRows: response2.totalRows },
+          querySql: response2.querySql
+        });
+        return;
+      }
+      if (!context.tableName) {
+        return;
+      }
       const response = await api("/grid/count", {
         method: "POST",
         body: {
@@ -34069,6 +34151,8 @@ ${text2}</tr>
         console.info("[panel-bridge] redis grid saved, reloading native rows", instanceId, context.tableName);
       } else if (context.tableName) {
         await fetchPage({ instanceId, data: { page: 0 } });
+      } else if (context.serverPaged && context.querySql) {
+        await fetchQueryPage({ instanceId, data: { page: 0 } });
       } else if (context.querySql) {
         const response = await api("/query", {
           method: "POST",
@@ -34172,7 +34256,11 @@ ${text2}</tr>
         return;
       }
       case "fetchPage":
-        await fetchPage(message);
+        if (contextOf(message.instanceId).serverPaged) {
+          await fetchQueryPage(message);
+        } else {
+          await fetchPage(message);
+        }
         return;
       case "countRows":
         await countRows(message);
@@ -34193,6 +34281,8 @@ ${text2}</tr>
         const context = contextOf(message.instanceId);
         if (context.tableName) {
           await fetchPage({ ...message, data: { page: 0 } });
+        } else if (context.serverPaged && context.querySql) {
+          await fetchQueryPage({ ...message, data: { page: 0 } });
         } else if (context.querySql) {
           const response = await api("/query", {
             method: "POST",
@@ -38238,7 +38328,11 @@ ${text2}</tr>
         body: {
           connectionId: conn.id,
           sql: sql2,
-          maxRows
+          maxRows,
+          // 简单 SELECT 由 daemon 改写为 LIMIT pageSize + 1 OFFSET page * pageSize；
+          // 复杂 SQL 会保持原语义，页面按单次取数上限展示。
+          page: 0,
+          pageSize: maxRows
         },
         signal: state.query.controller.signal
       });
@@ -38257,6 +38351,8 @@ ${text2}</tr>
       }
       state.query.result = data.result;
       const result = data.result;
+      const serverPaged = Boolean(result?.pagination?.applied);
+      const hasMore = serverPaged ? Boolean(result.pagination?.hasMore) : false;
       if (result?.columns?.length && !result.resultSets?.length) {
         const instanceId = `query-${conn.id}-${sql2}`;
         state.query.useReact = true;
@@ -38274,10 +38370,12 @@ ${text2}</tr>
           activate: true,
           data: result,
           pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 10,
-          hasMore: false,
+          serverPaged,
+          hasMore,
+          totalRows: null,
           querySql: sql2
         });
-        console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0);
+        console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0, "serverPaged", serverPaged);
       } else {
         const instanceId = `exec-${conn.id}-${sql2}`;
         state.query.useReact = true;
@@ -40071,6 +40169,24 @@ ${text2}</tr>
         pageSize,
         hasMore: Boolean(response.hasMore),
         querySql: response.querySql
+      });
+      void api("/grid/count", {
+        method: "POST",
+        body: {
+          connectionId: conn.id,
+          table,
+          schema,
+          columns: columnInfos
+        }
+      }).then((count) => {
+        if (!Number.isFinite(Number(count.totalRows))) {
+          return;
+        }
+        window.dispatchEvent(new CustomEvent("sqlens:total-rows", {
+          detail: { instanceId, totalRows: Number(count.totalRows) }
+        }));
+      }).catch((error) => {
+        console.info("[sqlens] table count skipped", error?.message || error);
       });
       dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} ${t("\u884C")}`;
       console.info("[sqlens] open table grid", schema, table, pageSize, response.hasMore);

@@ -7310,6 +7310,415 @@ function firstToken(text) {
   return text.trim().split(/[\s(]/)[0]?.slice(0, 40) ?? text.slice(0, 40);
 }
 
+// daemon/src/services/grid.ts
+function escapeLikePattern(value) {
+  return value.replace(/[!%_]/g, (match) => `!${match}`);
+}
+function buildColumnFilterSql(driver, columns, filters) {
+  if (!Array.isArray(filters)) {
+    return [];
+  }
+  const clauses = [];
+  for (const filter of filters) {
+    const colName = columns[filter.column];
+    if (!colName) {
+      continue;
+    }
+    const col = driver.escapeIdentifier(colName);
+    const op = filter.operator || "like";
+    const value = String(filter.value ?? "").trim();
+    const like = (pattern) => `${col} LIKE ${driver.escapeValue(pattern)} ESCAPE ${driver.escapeValue("!")}`;
+    if (op === "null") {
+      clauses.push(`${col} IS NULL`);
+    } else if (op === "notNull") {
+      clauses.push(`${col} IS NOT NULL`);
+    } else if (op === "empty") {
+      clauses.push(`(${col} IS NULL OR ${col} = ${driver.escapeValue("")})`);
+    } else if (op === "notEmpty") {
+      clauses.push(`(${col} IS NOT NULL AND ${col} <> ${driver.escapeValue("")})`);
+    } else {
+      if (!value) {
+        continue;
+      }
+      if (op === "like") {
+        clauses.push(like(`%${escapeLikePattern(value)}%`));
+      } else if (op === "startsWith") {
+        clauses.push(like(`${escapeLikePattern(value)}%`));
+      } else if (op === "endsWith") {
+        clauses.push(like(`%${escapeLikePattern(value)}`));
+      } else if (op === "eq") {
+        clauses.push(`${col} = ${driver.escapeValue(value)}`);
+      } else if (op === "neq") {
+        clauses.push(`${col} <> ${driver.escapeValue(value)}`);
+      } else if (op === "gt") {
+        clauses.push(`${col} > ${driver.escapeValue(value)}`);
+      } else if (op === "gte") {
+        clauses.push(`${col} >= ${driver.escapeValue(value)}`);
+      } else if (op === "lt") {
+        clauses.push(`${col} < ${driver.escapeValue(value)}`);
+      } else if (op === "lte") {
+        clauses.push(`${col} <= ${driver.escapeValue(value)}`);
+      }
+    }
+  }
+  return clauses;
+}
+function appendWhereClauses(sql, whereFilter, columnFilterClauses) {
+  const clauses = [];
+  if (whereFilter && whereFilter.trim()) {
+    clauses.push(`(${whereFilter})`);
+  }
+  clauses.push(...columnFilterClauses.map((clause) => `(${clause})`));
+  return clauses.length > 0 ? `${sql} WHERE ${clauses.join(" AND ")}` : sql;
+}
+function csvEscape(value) {
+  const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return text.includes(",") || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function tsvEscape(value) {
+  const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return text.includes("	") || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function extractSingleTableFromQuery(sql) {
+  if (!sql) {
+    return void 0;
+  }
+  const cleaned = sql.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
+  if (/\b(join|union|group\s+by|having|distinct|intersect|except)\b/i.test(cleaned)) {
+    return void 0;
+  }
+  const ident = '(?:`[^`]+`|"[^"]+"|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
+  const match = cleaned.match(new RegExp(`\\bfrom\\s+(${ident}(?:\\s*\\.\\s*${ident})?)`, "i"));
+  if (!match) {
+    return void 0;
+  }
+  return match[1].replace(/[`"[\]]/g, "");
+}
+function resolveGridEditTarget(tableName, schemaName, querySql) {
+  if (tableName) {
+    return { tableName, schemaName };
+  }
+  const parsed = extractSingleTableFromQuery(querySql);
+  if (!parsed) {
+    return { tableName: void 0, schemaName };
+  }
+  if (parsed.includes(".")) {
+    const [schema, table] = parsed.split(".");
+    return { tableName: table, schemaName: schema };
+  }
+  return { tableName: parsed, schemaName };
+}
+var GridService = class {
+  constructor(connections2, settings2) {
+    this.connections = connections2;
+    this.settings = settings2;
+  }
+  logger = Logger.getInstance();
+  /**
+   * 读取一页网格数据。
+   *
+   * 优先使用驱动自身的分页查询（Elasticsearch、MongoDB 等），该路径与
+   * 源扩展一致，不追加筛选和排序；SQL 驱动则按表名生成 SELECT，并用
+   * limit + 1 判断是否还有下一页。
+   */
+  async page(request) {
+    if (this.isRedisGridRequest(request)) {
+      return this.redisPage(request);
+    }
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    const pageSize = this.pageSize(request.pageSize);
+    const page = Math.max(0, Math.floor(Number(request.page) || 0));
+    const pageAware = driver;
+    if (typeof pageAware.pageQuery === "function") {
+      const querySql = pageAware.pageQuery(table, pageSize + 1, schema, page * pageSize);
+      const result2 = serializeQueryResult(await driver.query(querySql));
+      const hasMore2 = result2.rows.length > pageSize;
+      const pageResult2 = hasMore2 ? { ...result2, rows: result2.rows.slice(0, pageSize) } : result2;
+      this.logger.logInfo(`[grid] page via driver: ${driver.driverType} ${this.displayName(table, schema)} page=${page}`);
+      return { page, hasMore: hasMore2, pageSize, querySql, result: pageResult2 };
+    }
+    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
+    const columnNames = columns.map((column) => column.name);
+    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
+    if (sortStates.length > 0) {
+      const orderParts = sortStates.map((state) => {
+        const colName = columnNames[state.column];
+        if (!colName) {
+          return null;
+        }
+        return `${driver.escapeIdentifier(colName)} ${state.direction === "desc" ? "DESC" : "ASC"}`;
+      }).filter(Boolean).join(", ");
+      if (orderParts) {
+        sql += ` ORDER BY ${orderParts}`;
+      }
+    }
+    sql += ` ${driver.paginationSQL(pageSize + 1, page * pageSize)}`;
+    const result = serializeQueryResult(await driver.query(sql));
+    const hasMore = result.rows.length > pageSize;
+    const pageResult = hasMore ? { ...result, rows: result.rows.slice(0, pageSize) } : result;
+    this.logger.logInfo(`[grid] page: ${driver.driverType} ${this.displayName(table, schema)} page=${page} size=${pageSize}`);
+    return { page, hasMore, pageSize, querySql: sql, result: pageResult };
+  }
+  /**
+   * 统计筛选后的总行数。
+   *
+   * 与源扩展一致，只统计物理表；查询结果页签不提供总数。
+   */
+  async count(request) {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    let sql = `SELECT COUNT(*) AS total FROM ${this.qualified(driver, table, schema)}`;
+    const columnFilterClauses = buildColumnFilterSql(
+      driver,
+      columns.map((column) => column.name),
+      request.columnFilters
+    );
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const result = serializeQueryResult(await driver.query(sql));
+    const firstRow = result.rows[0];
+    const totalRows = Array.isArray(firstRow) ? Number(firstRow[0] ?? 0) : Number(firstRow?.total ?? firstRow?.TOTAL ?? 0);
+    this.logger.logInfo(`[grid] count: ${driver.driverType} ${this.displayName(table, schema)} total=${totalRows}`);
+    return { totalRows, querySql: sql };
+  }
+  /**
+   * 导出整表筛选结果用于复制。
+   *
+   * 复制走服务端是为了拿到全部筛选结果，而不是页面当前页；返回文本
+   * 由页面写入剪贴板，服务端不接触系统剪贴板。
+   */
+  async copy(request) {
+    const { driver, table, schema, columns } = this.prepareQuery(request);
+    const format = request.format === "tsv" ? "tsv" : "csv";
+    const includeHeader = request.includeHeader !== false;
+    const separator = format === "tsv" ? "	" : ",";
+    const escapeCell = format === "tsv" ? tsvEscape : csvEscape;
+    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
+    const columnNames = columns.map((column) => column.name);
+    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
+    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
+    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
+    if (sortStates.length > 0) {
+      const orderParts = sortStates.map((state) => {
+        const colName = columnNames[state.column];
+        if (!colName) {
+          return null;
+        }
+        return `${driver.escapeIdentifier(colName)} ${state.direction === "desc" ? "DESC" : "ASC"}`;
+      }).filter(Boolean).join(", ");
+      if (orderParts) {
+        sql += ` ORDER BY ${orderParts}`;
+      }
+    }
+    const result = await driver.query(sql);
+    const header = columnNames.map((name) => escapeCell(name)).join(separator);
+    const body = result.rows.map((row) => row.map(escapeCell).join(separator)).join("\n");
+    const text = includeHeader ? `${header}
+${body}` : body;
+    this.logger.logInfo(`[grid] copy: ${driver.driverType} ${this.displayName(table, schema)} rows=${result.rows.length} format=${format}`);
+    return { text, rowCount: result.rows.length, querySql: sql };
+  }
+  /**
+   * 校验网格查询请求并解析驱动、表名与列信息。
+   *
+   * 分页、计数和复制都只针对物理表，因此表名缺失时直接拒绝；列信息
+   * 用于列筛选与排序，缺失时允许继续，但相关条件会被忽略。
+   */
+  prepareQuery(request) {
+    const table = String(request.table ?? "").trim();
+    if (!table) {
+      throw new Error("table is required");
+    }
+    const schema = request.schema ? String(request.schema) : void 0;
+    const columns = Array.isArray(request.columns) ? request.columns : [];
+    const { driver } = this.connections.getDriver(request.connectionId);
+    return { driver, table, schema, columns };
+  }
+  /** 读取请求页大小，非法值回退到设置或 1000。 */
+  pageSize(value) {
+    const requested = Number(value);
+    if (Number.isFinite(requested) && requested > 0) {
+      return Math.floor(requested);
+    }
+    const configured = Number(this.settings.get().defaultRowsPerPage);
+    return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1e3;
+  }
+  /**
+   * 判断网格请求是否对应 Redis 的原生数据视图。
+   *
+   * Redis 的键分组与编码键名不是 SQL 表，交给通用分页会生成 SELECT，
+   * 因此这里单独识别，后续按驱动提供的原生读取接口分页。
+   */
+  isRedisGridRequest(request) {
+    const { driver } = this.connections.getDriver(request.connectionId);
+    if (driver.driverType !== "redis") {
+      return false;
+    }
+    return Boolean(
+      request.table && isRedisGroup(request.table) || request.table && decodeRedisKeyTable(request.table)
+    );
+  }
+  /**
+   * 读取 Redis 原生网格的一页数据。
+   *
+   * 键分组走 SCAN，单键条目走 GET/HSCAN/LRANGE 等官方命令，
+   * 保持与左栏键浏览、编辑器命令执行同一套结果结构。
+   */
+  async redisPage(request) {
+    const { driver } = this.connections.getDriver(request.connectionId);
+    const redis = driver;
+    if (typeof redis.getKeyList !== "function" || typeof redis.getEntryList !== "function") {
+      throw new Error("\u5F53\u524D Redis \u9A71\u52A8\u4E0D\u652F\u6301\u539F\u751F\u7F51\u683C\u5206\u9875");
+    }
+    const pageSize = this.pageSize(request.pageSize);
+    const page = Math.max(0, Math.floor(Number(request.page) || 0));
+    const table = String(request.table ?? "");
+    const decoded = decodeRedisKeyTable(table);
+    const data = decoded ? await redis.getEntryList(decoded.type, decoded.key, page, pageSize) : await redis.getKeyList(table, page, pageSize, request.whereFilter || void 0);
+    const result = serializeQueryResult(data.result);
+    const command = decoded ? `${decoded.type.toUpperCase()} ${decoded.key}` : `SCAN ${page} MATCH ${request.whereFilter || "*"}`;
+    this.logger.logInfo(`[grid] page via redis driver: ${this.displayName(table, request.schema)} page=${page}`);
+    return { page, hasMore: data.hasMore, pageSize, querySql: command, result };
+  }
+  /** 生成带 schema 的转义表名。 */
+  qualified(driver, table, schema) {
+    return schema ? `${driver.escapeIdentifier(schema)}.${driver.escapeIdentifier(table)}` : driver.escapeIdentifier(table);
+  }
+  /** 生成日志中的表显示名。 */
+  displayName(table, schema) {
+    return schema ? `${schema}.${table}` : table;
+  }
+  /**
+   * 生成变更预览 SQL。
+   *
+   * 只做字符串拼接，不执行任何语句；目标表无法确定时直接报错。
+   */
+  preview(request) {
+    const { driver, target, columns, rows } = this.prepare(request);
+    const rowPreviewer = driver;
+    if (typeof rowPreviewer.previewRowEdits === "function") {
+      const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
+      const preview = rowPreviewer.previewRowEdits(
+        target.tableName,
+        rows,
+        columns.map((column) => column.name),
+        pkColumns,
+        target.schemaName
+      );
+      this.logger.logInfo(`[grid] preview via driver: ${driver.driverType} ${preview.count} change(s)`);
+      return { sql: preview.text, count: preview.count };
+    }
+    const statements = this.buildStatements(driver, target, columns, rows);
+    const sql = statements.length ? `-- Preview: ${statements.length} changes
+
+${statements.join("\n\n")}
+` : "";
+    return { sql, count: statements.length };
+  }
+  /**
+   * 应用变更。
+   *
+   * 驱动实现 applyRowEdits 时优先使用驱动能力；否则逐条执行生成的 DML。
+   * 返回实际执行的语句数与驱动报告的应用行数。
+   */
+  async apply(request) {
+    const { driver, target, columns, rows } = this.prepare(request);
+    const rowEditor = driver;
+    if (typeof rowEditor.applyRowEdits === "function") {
+      const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
+      const applied = await rowEditor.applyRowEdits(
+        target.tableName,
+        rows,
+        columns.map((column) => column.name),
+        pkColumns,
+        target.schemaName
+      );
+      this.logger.logInfo(`Grid edits applied by driver: ${applied} row(s)`);
+      return { applied, statements: applied, sql: "" };
+    }
+    const statements = this.buildStatements(driver, target, columns, rows);
+    if (!statements.length) {
+      return { applied: 0, statements: 0, sql: "" };
+    }
+    for (const statement of statements) {
+      await driver.query(statement);
+    }
+    this.logger.logInfo(`Grid edits applied: ${statements.length} statement(s)`);
+    return { applied: statements.length, statements: statements.length, sql: statements.join("\n\n") };
+  }
+  /** 校验请求并解析连接、驱动与目标表。 */
+  prepare(request) {
+    const columns = Array.isArray(request.columns) ? request.columns : [];
+    const rows = Array.isArray(request.rows) ? request.rows : [];
+    if (!columns.length) {
+      throw new Error("\u7ED3\u679C\u5217\u4FE1\u606F\u7F3A\u5931\uFF0C\u65E0\u6CD5\u7F16\u8F91");
+    }
+    if (!rows.length) {
+      throw new Error("\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4");
+    }
+    const target = resolveGridEditTarget(request.table, request.schema, request.querySql);
+    if (!target.tableName) {
+      throw new Error("\u4EC5\u652F\u6301\u7B80\u5355\u5355\u8868\u67E5\u8BE2\uFF08\u4E0D\u542B JOIN / UNION / GROUP BY\uFF09\u7684\u7ED3\u679C\u7F16\u8F91");
+    }
+    const { driver } = this.connections.getDriver(request.connectionId);
+    return {
+      driver,
+      target: { ...target, tableName: target.tableName },
+      columns,
+      rows
+    };
+  }
+  /**
+   * 把行变更转换为 DML 语句。
+   *
+   * 修改与删除优先使用主键定位；无主键时退回全部列，并要求原始值
+   * 完整匹配。插入跳过 null 列，让数据库使用默认值。
+   */
+  buildStatements(driver, target, columns, rows) {
+    const tableName = target.tableName;
+    const escapedTable = target.schemaName ? `${driver.escapeIdentifier(target.schemaName)}.${driver.escapeIdentifier(tableName)}` : driver.escapeIdentifier(tableName);
+    const columnNames = columns.map((column) => column.name);
+    const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
+    const identityColumns = columns.filter((column) => column.isAutoIncrement).map((column) => column.name);
+    const whereColumns = pkColumns.length > 0 ? pkColumns : columnNames;
+    const statements = [];
+    for (const row of rows) {
+      if (row.status === "modified") {
+        const sets = (row.changedCols || []).filter((index) => Number.isInteger(index) && index >= 0 && index < columnNames.length).map((index) => `${driver.escapeIdentifier(columnNames[index])} = ${driver.escapeValue(row.data[index])}`).join(", ");
+        if (!sets) {
+          continue;
+        }
+        statements.push(`UPDATE ${escapedTable} SET ${sets} WHERE ${this.buildWhere(driver, whereColumns, columnNames, row.original)}`);
+      } else if (row.status === "added") {
+        const values = columnNames.map((name, index) => ({ name, value: row.data[index] })).filter((item) => item.value !== null && item.value !== void 0);
+        if (!values.length) {
+          continue;
+        }
+        const insert = `INSERT INTO ${escapedTable} (${values.map((item) => driver.escapeIdentifier(item.name)).join(", ")}) VALUES (${values.map((item) => driver.escapeValue(item.value)).join(", ")})`;
+        const writesIdentity = driver.driverType === "mssql" && values.some((item) => identityColumns.includes(item.name));
+        if (writesIdentity) {
+          statements.push(`SET IDENTITY_INSERT ${escapedTable} ON`);
+          statements.push(insert);
+          statements.push(`SET IDENTITY_INSERT ${escapedTable} OFF`);
+        } else {
+          statements.push(insert);
+        }
+      } else if (row.status === "deleted") {
+        statements.push(`DELETE FROM ${escapedTable} WHERE ${this.buildWhere(driver, whereColumns, columnNames, row.original)}`);
+      }
+    }
+    return statements;
+  }
+  /** 按定位列生成 WHERE 子句，null 使用 IS NULL。 */
+  buildWhere(driver, whereColumns, columnNames, original) {
+    return whereColumns.map((column) => {
+      const index = columnNames.indexOf(column);
+      const value = original?.[index];
+      return value === null || value === void 0 ? `${driver.escapeIdentifier(column)} IS NULL` : `${driver.escapeIdentifier(column)} = ${driver.escapeValue(value)}`;
+    }).join(" AND ");
+  }
+};
+
 // daemon/src/services/query.ts
 var LIMIT_PUSHDOWN_DRIVERS = /* @__PURE__ */ new Set(["mysql", "mariadb", "postgresql", "sqlite", "clickhouse"]);
 function stripSqlNoise(sql, hashComment) {
@@ -7369,6 +7778,59 @@ function stripSqlNoise(sql, hashComment) {
   }
   return out;
 }
+function checkSqlRewrite(sql, driverType) {
+  const text = String(sql ?? "").trim();
+  if (!LIMIT_PUSHDOWN_DRIVERS.has(driverType)) {
+    return { sql: text, applied: false, reason: "driver" };
+  }
+  const body = text.replace(/[\s;]+$/, "");
+  const hashComment = driverType === "mysql" || driverType === "mariadb";
+  const code = stripSqlNoise(body, hashComment).trim();
+  if (!code) {
+    return { sql: text, applied: false, reason: "empty" };
+  }
+  if (!/^(select|with)\b/i.test(code)) {
+    return { sql: text, applied: false, reason: "notSelect" };
+  }
+  if (code.includes(";")) {
+    return { sql: text, applied: false, reason: "multiStatement" };
+  }
+  if (/\b(limit|offset|fetch|into|format|settings|for\s+update|for\s+share|lock\s+in\s+share\s+mode)\b/i.test(code)) {
+    return { sql: text, applied: false, reason: "clause" };
+  }
+  if (/\\[gG]\s*$/.test(code)) {
+    return { sql: text, applied: false, reason: "terminator" };
+  }
+  if (/\b(insert|update|delete|merge|create|drop|alter|truncate|grant|revoke)\b/i.test(code)) {
+    return { sql: text, applied: false, reason: "writeKeyword" };
+  }
+  return { sql: body, applied: true };
+}
+function applyQueryFilters(entry, sql, columns, filters) {
+  const warnings = [];
+  if (!filters) {
+    return { sql, warnings };
+  }
+  const columnNames = columns.map((column) => column.name);
+  const columnFilters = buildColumnFilterSql(entry.driver, columnNames, filters.columnFilters);
+  let filtered = appendWhereClauses(sql, filters.whereFilter, columnFilters);
+  if (filtered !== sql) {
+    warnings.push("\u7B5B\u9009\u6761\u4EF6\u5DF2\u4E0B\u63A8\u670D\u52A1\u7AEF");
+  }
+  const sortStates = Array.isArray(filters.sortStates) ? filters.sortStates : [];
+  const orderParts = sortStates.map((state) => {
+    if (!Number.isInteger(state?.column) || state.column < 0 || state.column >= columnNames.length) {
+      return null;
+    }
+    const direction = state.direction === "desc" ? "DESC" : "ASC";
+    return `${entry.driver.escapeIdentifier(columnNames[state.column])} ${direction}`;
+  }).filter(Boolean).join(", ");
+  if (orderParts) {
+    filtered += ` ORDER BY ${orderParts}`;
+    warnings.push("\u6392\u5E8F\u6761\u4EF6\u5DF2\u4E0B\u63A8\u670D\u52A1\u7AEF");
+  }
+  return { sql: filtered, warnings };
+}
 function applyLimitPushdown(sql, maxRows, driverType) {
   const text = String(sql ?? "").trim();
   if (!LIMIT_PUSHDOWN_DRIVERS.has(driverType)) {
@@ -7377,28 +7839,11 @@ function applyLimitPushdown(sql, maxRows, driverType) {
   if (!Number.isFinite(maxRows) || maxRows <= 0) {
     return { sql: text, applied: false };
   }
-  const body = text.replace(/[\s;]+$/, "");
-  const hashComment = driverType === "mysql" || driverType === "mariadb";
-  const code = stripSqlNoise(body, hashComment).trim();
-  if (!code) {
+  const rewrite = checkSqlRewrite(text, driverType);
+  if (!rewrite.applied) {
     return { sql: text, applied: false };
   }
-  if (!/^(select|with)\b/i.test(code)) {
-    return { sql: text, applied: false };
-  }
-  if (code.includes(";")) {
-    return { sql: text, applied: false };
-  }
-  if (/\b(limit|offset|fetch|into|format|settings|for\s+update|for\s+share|lock\s+in\s+share\s+mode)\b/i.test(code)) {
-    return { sql: text, applied: false };
-  }
-  if (/\\[gG]\s*$/.test(code)) {
-    return { sql: text, applied: false };
-  }
-  if (/\b(insert|update|delete|merge|create|drop|alter|truncate|grant|revoke)\b/i.test(code)) {
-    return { sql: text, applied: false };
-  }
-  return { sql: `${body}
+  return { sql: `${rewrite.sql}
 LIMIT ${Math.floor(maxRows) + 1}`, applied: true };
 }
 function serializeCell(value) {
@@ -7474,11 +7919,41 @@ var QueryService = class {
     const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0 ? Math.floor(Number(options.maxRows)) : 1e3;
     const started = Date.now();
     let executedSql = trimmed;
+    let pagination;
     if (!options.guard) {
-      const pushdown = applyLimitPushdown(trimmed, maxRows, entry.driver.driverType);
-      if (pushdown.applied) {
-        executedSql = pushdown.sql;
-        this.logger.logInfo(`[query] limit pushdown maxRows=${maxRows} sql=${executedSql}`);
+      const wantsPage = options.page !== void 0 || options.pageSize !== void 0;
+      if (wantsPage) {
+        const page = Number.isFinite(options.page) && options.page > 0 ? Math.floor(options.page) : 0;
+        const pageSize = Number.isFinite(options.pageSize) && options.pageSize > 0 ? Math.floor(options.pageSize) : maxRows;
+        const rewrite = checkSqlRewrite(trimmed, entry.driver.driverType);
+        if (rewrite.applied) {
+          const filtered = applyQueryFilters(
+            entry,
+            rewrite.sql,
+            options.filters?.columns || [],
+            options.filters
+          );
+          const offset = page * pageSize;
+          executedSql = `${filtered.sql}
+LIMIT ${pageSize + 1} OFFSET ${offset}`;
+          pagination = { applied: true, page, pageSize };
+          if (!/\b(order\s+by)\b/i.test(rewrite.sql)) {
+            pagination.warning = "\u5206\u9875\u672A\u68C0\u6D4B\u5230 ORDER BY\uFF0C\u7FFB\u9875\u987A\u5E8F\u53EF\u80FD\u4E0D\u7A33\u5B9A";
+          }
+          if (filtered.warnings.length > 0) {
+            pagination.warning = [pagination.warning, ...filtered.warnings].filter(Boolean).join("\uFF1B");
+          }
+          this.logger.logInfo(`[query] server pagination page=${page} pageSize=${pageSize} sql=${executedSql}`);
+        } else {
+          pagination = { applied: false, page, pageSize, warning: "\u590D\u6742\u8BED\u53E5\u65E0\u6CD5\u5B89\u5168\u5206\u9875\uFF0C\u5DF2\u6309\u5355\u6B21\u53D6\u6570\u4E0A\u9650\u6267\u884C" };
+          this.logger.logInfo(`[query] pagination skipped reason=${rewrite.reason || "unknown"}`);
+        }
+      } else {
+        const pushdown = applyLimitPushdown(trimmed, maxRows, entry.driver.driverType);
+        if (pushdown.applied) {
+          executedSql = pushdown.sql;
+          this.logger.logInfo(`[query] limit pushdown maxRows=${maxRows} sql=${executedSql}`);
+        }
       }
     }
     let result;
@@ -7489,8 +7964,14 @@ var QueryService = class {
       throw error;
     }
     this.logger.logSQL(executedSql, Date.now() - started);
-    if (result.rows.length > maxRows) {
-      result = { ...result, rows: result.rows.slice(0, maxRows), truncated: true };
+    const rowCap = pagination?.applied ? pagination.pageSize : maxRows;
+    const fetchedRows = result.rows.length;
+    if (result.rows.length > rowCap) {
+      const pageResult = { ...result, rows: result.rows.slice(0, rowCap), truncated: !pagination?.applied };
+      result = pagination?.applied ? { ...pageResult, truncated: false } : pageResult;
+    }
+    if (pagination?.applied) {
+      pagination = { ...pagination, hasMore: fetchedRows > rowCap };
     }
     if (options.guard) {
       const columnNames = result.columns.map((column) => column.name);
@@ -7500,7 +7981,52 @@ var QueryService = class {
       }
     }
     result = await this.enrichColumnMeta(entry.driver, result);
-    return serializeQueryResult(result);
+    return serializeQueryResult(pagination ? { ...result, pagination } : result);
+  }
+  /**
+   * 统计简单 SELECT 的真实总行数。
+   *
+   * 计数独立于页面查询执行，失败时返回可降级结果而不抛异常；使用较短超时
+   * 且没有 guard，避免后台统计阻塞首屏，也不复用连接级取消路径。
+   *
+   * @param connectionId 连接标识
+   * @param sql 用户原始 SQL
+   * @returns 总数、统计 SQL 与是否可用
+   */
+  async count(connectionId, sql, filters) {
+    const entry = await this.resolveEntry(connectionId);
+    const text = String(sql ?? "").trim();
+    const rewrite = checkSqlRewrite(text, entry.driver.driverType);
+    if (!rewrite.applied) {
+      this.logger.logInfo(`[query] count skipped reason=${rewrite.reason || "unknown"}`);
+      return { available: false, totalRows: 0, querySql: text, reason: rewrite.reason };
+    }
+    const countFilters = filters ? { ...filters, sortStates: [] } : void 0;
+    const filtered = applyQueryFilters(entry, rewrite.sql, filters?.columns || [], countFilters);
+    const countSql = `SELECT COUNT(*) AS total FROM (${filtered.sql}) AS __sqlens_count`;
+    const started = Date.now();
+    try {
+      const result = await Promise.race([
+        entry.driver.query(countSql),
+        new Promise((_, reject) => {
+          const timer = setTimeout(() => reject(new Error("Count timed out")), 8e3);
+          timer.unref?.();
+        })
+      ]);
+      this.logger.logSQL(countSql, Date.now() - started);
+      const firstRow = result.rows[0];
+      const totalRows = Array.isArray(firstRow) ? Number(firstRow[0] ?? 0) : Number(firstRow?.total ?? firstRow?.TOTAL ?? 0);
+      const safeTotal = Number.isFinite(totalRows) && totalRows >= 0 ? Math.floor(totalRows) : 0;
+      this.logger.logInfo(`[query] count total=${safeTotal}`);
+      return {
+        available: true,
+        totalRows: safeTotal,
+        querySql: countSql
+      };
+    } catch (error) {
+      this.logger.logError("[query] count failed", error);
+      return { available: false, totalRows: 0, querySql: countSql, reason: "failed" };
+    }
   }
   /**
    * 为查询结果列补齐数据库目录元数据。
@@ -8216,415 +8742,6 @@ var HistoryService = class {
       this.logger.logError(`\u5199\u5165\u6267\u884C\u5386\u53F2\u5931\u8D25\uFF1A${this.filePath}`, error);
       throw error;
     }
-  }
-};
-
-// daemon/src/services/grid.ts
-function escapeLikePattern(value) {
-  return value.replace(/[!%_]/g, (match) => `!${match}`);
-}
-function buildColumnFilterSql(driver, columns, filters) {
-  if (!Array.isArray(filters)) {
-    return [];
-  }
-  const clauses = [];
-  for (const filter of filters) {
-    const colName = columns[filter.column];
-    if (!colName) {
-      continue;
-    }
-    const col = driver.escapeIdentifier(colName);
-    const op = filter.operator || "like";
-    const value = String(filter.value ?? "").trim();
-    const like = (pattern) => `${col} LIKE ${driver.escapeValue(pattern)} ESCAPE ${driver.escapeValue("!")}`;
-    if (op === "null") {
-      clauses.push(`${col} IS NULL`);
-    } else if (op === "notNull") {
-      clauses.push(`${col} IS NOT NULL`);
-    } else if (op === "empty") {
-      clauses.push(`(${col} IS NULL OR ${col} = ${driver.escapeValue("")})`);
-    } else if (op === "notEmpty") {
-      clauses.push(`(${col} IS NOT NULL AND ${col} <> ${driver.escapeValue("")})`);
-    } else {
-      if (!value) {
-        continue;
-      }
-      if (op === "like") {
-        clauses.push(like(`%${escapeLikePattern(value)}%`));
-      } else if (op === "startsWith") {
-        clauses.push(like(`${escapeLikePattern(value)}%`));
-      } else if (op === "endsWith") {
-        clauses.push(like(`%${escapeLikePattern(value)}`));
-      } else if (op === "eq") {
-        clauses.push(`${col} = ${driver.escapeValue(value)}`);
-      } else if (op === "neq") {
-        clauses.push(`${col} <> ${driver.escapeValue(value)}`);
-      } else if (op === "gt") {
-        clauses.push(`${col} > ${driver.escapeValue(value)}`);
-      } else if (op === "gte") {
-        clauses.push(`${col} >= ${driver.escapeValue(value)}`);
-      } else if (op === "lt") {
-        clauses.push(`${col} < ${driver.escapeValue(value)}`);
-      } else if (op === "lte") {
-        clauses.push(`${col} <= ${driver.escapeValue(value)}`);
-      }
-    }
-  }
-  return clauses;
-}
-function appendWhereClauses(sql, whereFilter, columnFilterClauses) {
-  const clauses = [];
-  if (whereFilter && whereFilter.trim()) {
-    clauses.push(`(${whereFilter})`);
-  }
-  clauses.push(...columnFilterClauses.map((clause) => `(${clause})`));
-  return clauses.length > 0 ? `${sql} WHERE ${clauses.join(" AND ")}` : sql;
-}
-function csvEscape(value) {
-  const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-  return text.includes(",") || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-function tsvEscape(value) {
-  const text = value === null || value === void 0 ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-  return text.includes("	") || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-function extractSingleTableFromQuery(sql) {
-  if (!sql) {
-    return void 0;
-  }
-  const cleaned = sql.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
-  if (/\b(join|union|group\s+by|having|distinct|intersect|except)\b/i.test(cleaned)) {
-    return void 0;
-  }
-  const ident = '(?:`[^`]+`|"[^"]+"|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
-  const match = cleaned.match(new RegExp(`\\bfrom\\s+(${ident}(?:\\s*\\.\\s*${ident})?)`, "i"));
-  if (!match) {
-    return void 0;
-  }
-  return match[1].replace(/[`"[\]]/g, "");
-}
-function resolveGridEditTarget(tableName, schemaName, querySql) {
-  if (tableName) {
-    return { tableName, schemaName };
-  }
-  const parsed = extractSingleTableFromQuery(querySql);
-  if (!parsed) {
-    return { tableName: void 0, schemaName };
-  }
-  if (parsed.includes(".")) {
-    const [schema, table] = parsed.split(".");
-    return { tableName: table, schemaName: schema };
-  }
-  return { tableName: parsed, schemaName };
-}
-var GridService = class {
-  constructor(connections2, settings2) {
-    this.connections = connections2;
-    this.settings = settings2;
-  }
-  logger = Logger.getInstance();
-  /**
-   * 读取一页网格数据。
-   *
-   * 优先使用驱动自身的分页查询（Elasticsearch、MongoDB 等），该路径与
-   * 源扩展一致，不追加筛选和排序；SQL 驱动则按表名生成 SELECT，并用
-   * limit + 1 判断是否还有下一页。
-   */
-  async page(request) {
-    if (this.isRedisGridRequest(request)) {
-      return this.redisPage(request);
-    }
-    const { driver, table, schema, columns } = this.prepareQuery(request);
-    const pageSize = this.pageSize(request.pageSize);
-    const page = Math.max(0, Math.floor(Number(request.page) || 0));
-    const pageAware = driver;
-    if (typeof pageAware.pageQuery === "function") {
-      const querySql = pageAware.pageQuery(table, pageSize + 1, schema, page * pageSize);
-      const result2 = serializeQueryResult(await driver.query(querySql));
-      const hasMore2 = result2.rows.length > pageSize;
-      const pageResult2 = hasMore2 ? { ...result2, rows: result2.rows.slice(0, pageSize) } : result2;
-      this.logger.logInfo(`[grid] page via driver: ${driver.driverType} ${this.displayName(table, schema)} page=${page}`);
-      return { page, hasMore: hasMore2, pageSize, querySql, result: pageResult2 };
-    }
-    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
-    const columnNames = columns.map((column) => column.name);
-    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
-    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
-    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
-    if (sortStates.length > 0) {
-      const orderParts = sortStates.map((state) => {
-        const colName = columnNames[state.column];
-        if (!colName) {
-          return null;
-        }
-        return `${driver.escapeIdentifier(colName)} ${state.direction === "desc" ? "DESC" : "ASC"}`;
-      }).filter(Boolean).join(", ");
-      if (orderParts) {
-        sql += ` ORDER BY ${orderParts}`;
-      }
-    }
-    sql += ` ${driver.paginationSQL(pageSize + 1, page * pageSize)}`;
-    const result = serializeQueryResult(await driver.query(sql));
-    const hasMore = result.rows.length > pageSize;
-    const pageResult = hasMore ? { ...result, rows: result.rows.slice(0, pageSize) } : result;
-    this.logger.logInfo(`[grid] page: ${driver.driverType} ${this.displayName(table, schema)} page=${page} size=${pageSize}`);
-    return { page, hasMore, pageSize, querySql: sql, result: pageResult };
-  }
-  /**
-   * 统计筛选后的总行数。
-   *
-   * 与源扩展一致，只统计物理表；查询结果页签不提供总数。
-   */
-  async count(request) {
-    const { driver, table, schema, columns } = this.prepareQuery(request);
-    let sql = `SELECT COUNT(*) AS total FROM ${this.qualified(driver, table, schema)}`;
-    const columnFilterClauses = buildColumnFilterSql(
-      driver,
-      columns.map((column) => column.name),
-      request.columnFilters
-    );
-    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
-    const result = serializeQueryResult(await driver.query(sql));
-    const firstRow = result.rows[0];
-    const totalRows = Array.isArray(firstRow) ? Number(firstRow[0] ?? 0) : Number(firstRow?.total ?? firstRow?.TOTAL ?? 0);
-    this.logger.logInfo(`[grid] count: ${driver.driverType} ${this.displayName(table, schema)} total=${totalRows}`);
-    return { totalRows, querySql: sql };
-  }
-  /**
-   * 导出整表筛选结果用于复制。
-   *
-   * 复制走服务端是为了拿到全部筛选结果，而不是页面当前页；返回文本
-   * 由页面写入剪贴板，服务端不接触系统剪贴板。
-   */
-  async copy(request) {
-    const { driver, table, schema, columns } = this.prepareQuery(request);
-    const format = request.format === "tsv" ? "tsv" : "csv";
-    const includeHeader = request.includeHeader !== false;
-    const separator = format === "tsv" ? "	" : ",";
-    const escapeCell = format === "tsv" ? tsvEscape : csvEscape;
-    let sql = `SELECT * FROM ${this.qualified(driver, table, schema)}`;
-    const columnNames = columns.map((column) => column.name);
-    const columnFilterClauses = buildColumnFilterSql(driver, columnNames, request.columnFilters);
-    sql = appendWhereClauses(sql, request.whereFilter, columnFilterClauses);
-    const sortStates = Array.isArray(request.sortStates) ? request.sortStates : [];
-    if (sortStates.length > 0) {
-      const orderParts = sortStates.map((state) => {
-        const colName = columnNames[state.column];
-        if (!colName) {
-          return null;
-        }
-        return `${driver.escapeIdentifier(colName)} ${state.direction === "desc" ? "DESC" : "ASC"}`;
-      }).filter(Boolean).join(", ");
-      if (orderParts) {
-        sql += ` ORDER BY ${orderParts}`;
-      }
-    }
-    const result = await driver.query(sql);
-    const header = columnNames.map((name) => escapeCell(name)).join(separator);
-    const body = result.rows.map((row) => row.map(escapeCell).join(separator)).join("\n");
-    const text = includeHeader ? `${header}
-${body}` : body;
-    this.logger.logInfo(`[grid] copy: ${driver.driverType} ${this.displayName(table, schema)} rows=${result.rows.length} format=${format}`);
-    return { text, rowCount: result.rows.length, querySql: sql };
-  }
-  /**
-   * 校验网格查询请求并解析驱动、表名与列信息。
-   *
-   * 分页、计数和复制都只针对物理表，因此表名缺失时直接拒绝；列信息
-   * 用于列筛选与排序，缺失时允许继续，但相关条件会被忽略。
-   */
-  prepareQuery(request) {
-    const table = String(request.table ?? "").trim();
-    if (!table) {
-      throw new Error("table is required");
-    }
-    const schema = request.schema ? String(request.schema) : void 0;
-    const columns = Array.isArray(request.columns) ? request.columns : [];
-    const { driver } = this.connections.getDriver(request.connectionId);
-    return { driver, table, schema, columns };
-  }
-  /** 读取请求页大小，非法值回退到设置或 1000。 */
-  pageSize(value) {
-    const requested = Number(value);
-    if (Number.isFinite(requested) && requested > 0) {
-      return Math.floor(requested);
-    }
-    const configured = Number(this.settings.get().defaultRowsPerPage);
-    return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 1e3;
-  }
-  /**
-   * 判断网格请求是否对应 Redis 的原生数据视图。
-   *
-   * Redis 的键分组与编码键名不是 SQL 表，交给通用分页会生成 SELECT，
-   * 因此这里单独识别，后续按驱动提供的原生读取接口分页。
-   */
-  isRedisGridRequest(request) {
-    const { driver } = this.connections.getDriver(request.connectionId);
-    if (driver.driverType !== "redis") {
-      return false;
-    }
-    return Boolean(
-      request.table && isRedisGroup(request.table) || request.table && decodeRedisKeyTable(request.table)
-    );
-  }
-  /**
-   * 读取 Redis 原生网格的一页数据。
-   *
-   * 键分组走 SCAN，单键条目走 GET/HSCAN/LRANGE 等官方命令，
-   * 保持与左栏键浏览、编辑器命令执行同一套结果结构。
-   */
-  async redisPage(request) {
-    const { driver } = this.connections.getDriver(request.connectionId);
-    const redis = driver;
-    if (typeof redis.getKeyList !== "function" || typeof redis.getEntryList !== "function") {
-      throw new Error("\u5F53\u524D Redis \u9A71\u52A8\u4E0D\u652F\u6301\u539F\u751F\u7F51\u683C\u5206\u9875");
-    }
-    const pageSize = this.pageSize(request.pageSize);
-    const page = Math.max(0, Math.floor(Number(request.page) || 0));
-    const table = String(request.table ?? "");
-    const decoded = decodeRedisKeyTable(table);
-    const data = decoded ? await redis.getEntryList(decoded.type, decoded.key, page, pageSize) : await redis.getKeyList(table, page, pageSize, request.whereFilter || void 0);
-    const result = serializeQueryResult(data.result);
-    const command = decoded ? `${decoded.type.toUpperCase()} ${decoded.key}` : `SCAN ${page} MATCH ${request.whereFilter || "*"}`;
-    this.logger.logInfo(`[grid] page via redis driver: ${this.displayName(table, request.schema)} page=${page}`);
-    return { page, hasMore: data.hasMore, pageSize, querySql: command, result };
-  }
-  /** 生成带 schema 的转义表名。 */
-  qualified(driver, table, schema) {
-    return schema ? `${driver.escapeIdentifier(schema)}.${driver.escapeIdentifier(table)}` : driver.escapeIdentifier(table);
-  }
-  /** 生成日志中的表显示名。 */
-  displayName(table, schema) {
-    return schema ? `${schema}.${table}` : table;
-  }
-  /**
-   * 生成变更预览 SQL。
-   *
-   * 只做字符串拼接，不执行任何语句；目标表无法确定时直接报错。
-   */
-  preview(request) {
-    const { driver, target, columns, rows } = this.prepare(request);
-    const rowPreviewer = driver;
-    if (typeof rowPreviewer.previewRowEdits === "function") {
-      const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
-      const preview = rowPreviewer.previewRowEdits(
-        target.tableName,
-        rows,
-        columns.map((column) => column.name),
-        pkColumns,
-        target.schemaName
-      );
-      this.logger.logInfo(`[grid] preview via driver: ${driver.driverType} ${preview.count} change(s)`);
-      return { sql: preview.text, count: preview.count };
-    }
-    const statements = this.buildStatements(driver, target, columns, rows);
-    const sql = statements.length ? `-- Preview: ${statements.length} changes
-
-${statements.join("\n\n")}
-` : "";
-    return { sql, count: statements.length };
-  }
-  /**
-   * 应用变更。
-   *
-   * 驱动实现 applyRowEdits 时优先使用驱动能力；否则逐条执行生成的 DML。
-   * 返回实际执行的语句数与驱动报告的应用行数。
-   */
-  async apply(request) {
-    const { driver, target, columns, rows } = this.prepare(request);
-    const rowEditor = driver;
-    if (typeof rowEditor.applyRowEdits === "function") {
-      const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
-      const applied = await rowEditor.applyRowEdits(
-        target.tableName,
-        rows,
-        columns.map((column) => column.name),
-        pkColumns,
-        target.schemaName
-      );
-      this.logger.logInfo(`Grid edits applied by driver: ${applied} row(s)`);
-      return { applied, statements: applied, sql: "" };
-    }
-    const statements = this.buildStatements(driver, target, columns, rows);
-    if (!statements.length) {
-      return { applied: 0, statements: 0, sql: "" };
-    }
-    for (const statement of statements) {
-      await driver.query(statement);
-    }
-    this.logger.logInfo(`Grid edits applied: ${statements.length} statement(s)`);
-    return { applied: statements.length, statements: statements.length, sql: statements.join("\n\n") };
-  }
-  /** 校验请求并解析连接、驱动与目标表。 */
-  prepare(request) {
-    const columns = Array.isArray(request.columns) ? request.columns : [];
-    const rows = Array.isArray(request.rows) ? request.rows : [];
-    if (!columns.length) {
-      throw new Error("\u7ED3\u679C\u5217\u4FE1\u606F\u7F3A\u5931\uFF0C\u65E0\u6CD5\u7F16\u8F91");
-    }
-    if (!rows.length) {
-      throw new Error("\u6CA1\u6709\u9700\u8981\u4FDD\u5B58\u7684\u53D8\u66F4");
-    }
-    const target = resolveGridEditTarget(request.table, request.schema, request.querySql);
-    if (!target.tableName) {
-      throw new Error("\u4EC5\u652F\u6301\u7B80\u5355\u5355\u8868\u67E5\u8BE2\uFF08\u4E0D\u542B JOIN / UNION / GROUP BY\uFF09\u7684\u7ED3\u679C\u7F16\u8F91");
-    }
-    const { driver } = this.connections.getDriver(request.connectionId);
-    return {
-      driver,
-      target: { ...target, tableName: target.tableName },
-      columns,
-      rows
-    };
-  }
-  /**
-   * 把行变更转换为 DML 语句。
-   *
-   * 修改与删除优先使用主键定位；无主键时退回全部列，并要求原始值
-   * 完整匹配。插入跳过 null 列，让数据库使用默认值。
-   */
-  buildStatements(driver, target, columns, rows) {
-    const tableName = target.tableName;
-    const escapedTable = target.schemaName ? `${driver.escapeIdentifier(target.schemaName)}.${driver.escapeIdentifier(tableName)}` : driver.escapeIdentifier(tableName);
-    const columnNames = columns.map((column) => column.name);
-    const pkColumns = columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
-    const identityColumns = columns.filter((column) => column.isAutoIncrement).map((column) => column.name);
-    const whereColumns = pkColumns.length > 0 ? pkColumns : columnNames;
-    const statements = [];
-    for (const row of rows) {
-      if (row.status === "modified") {
-        const sets = (row.changedCols || []).filter((index) => Number.isInteger(index) && index >= 0 && index < columnNames.length).map((index) => `${driver.escapeIdentifier(columnNames[index])} = ${driver.escapeValue(row.data[index])}`).join(", ");
-        if (!sets) {
-          continue;
-        }
-        statements.push(`UPDATE ${escapedTable} SET ${sets} WHERE ${this.buildWhere(driver, whereColumns, columnNames, row.original)}`);
-      } else if (row.status === "added") {
-        const values = columnNames.map((name, index) => ({ name, value: row.data[index] })).filter((item) => item.value !== null && item.value !== void 0);
-        if (!values.length) {
-          continue;
-        }
-        const insert = `INSERT INTO ${escapedTable} (${values.map((item) => driver.escapeIdentifier(item.name)).join(", ")}) VALUES (${values.map((item) => driver.escapeValue(item.value)).join(", ")})`;
-        const writesIdentity = driver.driverType === "mssql" && values.some((item) => identityColumns.includes(item.name));
-        if (writesIdentity) {
-          statements.push(`SET IDENTITY_INSERT ${escapedTable} ON`);
-          statements.push(insert);
-          statements.push(`SET IDENTITY_INSERT ${escapedTable} OFF`);
-        } else {
-          statements.push(insert);
-        }
-      } else if (row.status === "deleted") {
-        statements.push(`DELETE FROM ${escapedTable} WHERE ${this.buildWhere(driver, whereColumns, columnNames, row.original)}`);
-      }
-    }
-    return statements;
-  }
-  /** 按定位列生成 WHERE 子句，null 使用 IS NULL。 */
-  buildWhere(driver, whereColumns, columnNames, original) {
-    return whereColumns.map((column) => {
-      const index = columnNames.indexOf(column);
-      const value = original?.[index];
-      return value === null || value === void 0 ? `${driver.escapeIdentifier(column)} IS NULL` : `${driver.escapeIdentifier(column)} = ${driver.escapeValue(value)}`;
-    }).join(" AND ");
   }
 };
 
@@ -13558,10 +13675,33 @@ async function handle(req, res) {
       String(body.sql ?? ""),
       {
         maxRows: typeof body.maxRows === "number" ? body.maxRows : settings.get().maxRows,
-        timeoutMs: settings.get().timeoutMs
+        timeoutMs: settings.get().timeoutMs,
+        page: typeof body.page === "number" ? body.page : void 0,
+        pageSize: typeof body.pageSize === "number" ? body.pageSize : void 0,
+        filters: {
+          sortStates: Array.isArray(body.sortStates) ? body.sortStates : void 0,
+          whereFilter: typeof body.whereFilter === "string" ? body.whereFilter : void 0,
+          columnFilters: Array.isArray(body.columnFilters) ? body.columnFilters : void 0,
+          columns: Array.isArray(body.columns) ? body.columns : void 0
+        }
       }
     );
     sendJson(res, 200, { result });
+    return;
+  }
+  if (method === "POST" && path5 === "/query/count") {
+    const body = await readJson(req);
+    const count = await queries.count(
+      typeof body.connectionId === "string" ? body.connectionId : void 0,
+      String(body.sql ?? ""),
+      {
+        sortStates: Array.isArray(body.sortStates) ? body.sortStates : void 0,
+        whereFilter: typeof body.whereFilter === "string" ? body.whereFilter : void 0,
+        columnFilters: Array.isArray(body.columnFilters) ? body.columnFilters : void 0,
+        columns: Array.isArray(body.columns) ? body.columns : void 0
+      }
+    );
+    sendJson(res, 200, count);
     return;
   }
   if (method === "POST" && path5 === "/explain") {

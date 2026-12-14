@@ -28,6 +28,13 @@ interface QueryResult {
   executionTime: number;
   truncated: boolean;
   messages: string[];
+  pagination?: {
+    applied: boolean;
+    page: number;
+    pageSize: number;
+    hasMore?: boolean;
+    warning?: string;
+  };
 }
 
 type CopyFormat = 'csv' | 'csv-noheader' | 'tsv' | 'tsv-noheader' | 'json' | 'xml' | 'insert' | 'update';
@@ -380,6 +387,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [hasMore, setHasMore] = useState(false); // limit+1 trick: server says there are more rows
+  const [serverPaged, setServerPaged] = useState(false);
   const [loadingRows, setLoadingRows] = useState(false);
   const [selectedRow, setSelectedRow] = useState(-1);
   const [selectedCol, setSelectedCol] = useState(-1);
@@ -497,6 +505,8 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
           setAutoApplyColumnLayout(nextLayout.autoApply);
         }
         setTableName(msg.tableName || '');
+        const nextServerPaged = !!msg.serverPaged;
+        setServerPaged(nextServerPaged);
         const nextPageSize = msg.pageSize || DEFAULT_PAGE_SIZE;
         const nextHasMore = !!msg.hasMore;
         const nextLoadingRows = !!msg.loadingRows;
@@ -511,7 +521,13 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         setSelectedRows(new Set());
         setSelectionStart(null);
         setSelectionEnd(null);
-        setTotalRows(msg.tableName && !nextHasMore ? r.rows.length : null);
+        if (msg.totalRows !== undefined && msg.totalRows !== null) {
+          setTotalRows(msg.totalRows);
+        } else if (nextServerPaged || msg.tableName) {
+          setTotalRows(null);
+        } else {
+          setTotalRows(r.rows.length);
+        }
         setHasMore(nextHasMore);
         setLoadingRows(nextLoadingRows);
         setFilterText('');
@@ -698,6 +714,9 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       return null;
     }
 
+    // 服务端分页与表预览每页只加载部分数据，客户端排序当前页会造成误导。
+    if ((serverPaged || tableName) && sortStates.length > 0) { return null; }
+
     let indices: number[] = [];
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].status !== 'deleted') {
@@ -729,7 +748,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       ));
     }
 
-    if (sortStates.length > 0 && !tableName) {
+    if (sortStates.length > 0 && !serverPaged && !tableName) {
       indices.sort((a, b) => {
         for (const { column, direction } of sortStates) {
           const va = rows[a].data[column], vb = rows[b].data[column];
@@ -746,7 +765,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     }
 
     return indices;
-  }, [rows, filterText, filterMatchCase, filterUseRegex, clientColumnFilters, sortStates, tableName]);
+  }, [rows, filterText, filterMatchCase, filterUseRegex, clientColumnFilters, sortStates, serverPaged, tableName]);
 
   const visibleRowsCount = useMemo(() => {
     if (filteredSortedIndices !== null) {
@@ -764,10 +783,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
 
   const totalPages = tableName
     ? (totalRows !== null ? Math.max(1, Math.ceil(totalRows / pageSize)) : null)
+    : serverPaged
+      ? (totalRows !== null ? Math.max(1, Math.ceil(totalRows / pageSize)) : null)
     : Math.max(1, Math.ceil(visibleRowsCount / pageSize));
 
   const pageRows = useMemo(() => {
-    if (tableName) {
+    if (tableName || serverPaged) {
       if (filteredSortedIndices !== null) {
         return filteredSortedIndices.map(origIdx => ({ row: rows[origIdx], origIdx }));
       }
@@ -797,7 +818,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       }
     }
     return resultList;
-  }, [rows, page, filteredSortedIndices, visibleRowsCount, tableName, pageSize]);
+  }, [rows, page, filteredSortedIndices, visibleRowsCount, tableName, serverPaged, pageSize]);
 
   const pushUndo = useCallback((action: UndoAction) => {
     setUndoStack(prev => [...prev, action]);
@@ -1048,7 +1069,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
 
   // ── Reload ──
   const handleReload = useCallback(() => {
-    if (tableName) {
+    if (tableName || serverPaged) {
       setTotalRows(null);
       setLoadingRows(true);
       if (filterText) setRowFilterApplying(true);
@@ -1056,16 +1077,16 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     } else {
       post({ type: 'reload' });
     }
-  }, [tableName, page, sortStates, whereFilter, sqlColumnFilters, filterText]);
+  }, [tableName, serverPaged, page, sortStates, whereFilter, sqlColumnFilters, filterText]);
 
   // ── Where Filter ──
   const handleApplyWhere = useCallback(() => {
-    if (tableName) {
+    if (tableName || serverPaged) {
       setLoadingRows(true);
       post({ type: 'fetchPage', data: { page: 0, sortStates, whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
     }
     setPage(0);
-  }, [tableName, sortStates, whereFilter, sqlColumnFilters]);
+  }, [tableName, serverPaged, sortStates, whereFilter, sqlColumnFilters]);
 
   const applyRowFilter = useCallback(() => {
     if (filterInput === filterText) return;
@@ -1090,12 +1111,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     const nextSqlFilters = serializeSqlColumnFilters(nextApplied);
     setColumnFilters(nextApplied);
     setPage(0);
-    if (tableName) {
+    if (tableName || serverPaged) {
       setTotalRows(null);
       setLoadingRows(true);
       post({ type: 'fetchPage', data: { page: 0, sortStates, whereFilter: whereFilter || undefined, columnFilters: nextSqlFilters } });
     }
-  }, [columnFilters, draftColumnFilters, result, serializeSqlColumnFilters, tableName, sortStates, whereFilter]);
+  }, [columnFilters, draftColumnFilters, result, serializeSqlColumnFilters, tableName, serverPaged, sortStates, whereFilter]);
 
   const updateColumnFilter = useCallback((colIdx: number, patch: Partial<ColumnFilterState>) => {
     const defaultFilter = { operator: getDefaultColumnFilterOperator(result?.columns[colIdx]), value: '' };
@@ -1126,12 +1147,12 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
     setDraftColumnFilters({});
     setColumnFilters({});
     setPage(0);
-    if (tableName) {
+    if (tableName || serverPaged) {
       setTotalRows(null);
       setLoadingRows(true);
       post({ type: 'fetchPage', data: { page: 0, sortStates, whereFilter: whereFilter || undefined, columnFilters: [] } });
     }
-  }, [tableName, sortStates, whereFilter]);
+  }, [tableName, serverPaged, sortStates, whereFilter]);
 
   const moveColumnLayoutItem = useCallback((key: string, direction: -1 | 1) => {
     setColumnOrder(prev => {
@@ -1375,18 +1396,18 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
 
   // ── Pagination ──
   const handleCountRows = useCallback(() => {
-    if (tableName) post({ type: 'countRows', data: { whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
-  }, [tableName, whereFilter, sqlColumnFilters]);
+    if (tableName || serverPaged) post({ type: 'countRows', data: { whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
+  }, [tableName, serverPaged, whereFilter, sqlColumnFilters]);
 
   const handlePageChange = useCallback((nextPage: number) => {
-    if (tableName) {
+    if (tableName || serverPaged) {
       setLoadingRows(true);
       if (filterText) setRowFilterApplying(true);
       post({ type: 'fetchPage', data: { page: nextPage, sortStates, whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
     } else {
       setPage(nextPage);
     }
-  }, [tableName, sortStates, whereFilter, sqlColumnFilters, filterText]);
+  }, [tableName, serverPaged, sortStates, whereFilter, sqlColumnFilters, filterText]);
 
   // ── Multi-Sort ──
   const toggleSort = useCallback((colIdx: number, e: React.MouseEvent) => {
@@ -1422,7 +1443,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
         }
       }
 
-      if (tableName) {
+      if (tableName || serverPaged) {
         setLoadingRows(true);
         if (filterText) setRowFilterApplying(true);
         post({ type: 'fetchPage', data: { page: 0, sortStates: next, whereFilter: whereFilter || undefined, columnFilters: sqlColumnFilters } });
@@ -1430,7 +1451,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       return next;
     });
     setPage(0);
-  }, [tableName, whereFilter, sqlColumnFilters, filterText]);
+  }, [tableName, serverPaged, whereFilter, sqlColumnFilters, filterText]);
 
   // ── Paste ──
   const pasteData = useCallback((text: string) => {
@@ -2755,7 +2776,7 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
       )}
 
       {/* Pagination */}
-      {(page > 0 || hasMore || pageRows.length === pageSize || tableName) && (
+      {(page > 0 || hasMore || pageRows.length === pageSize || tableName || serverPaged) && (
         <div className="datagrid-pagination">
           <div className="pagination-left">
             {tableName && (
@@ -2772,21 +2793,21 @@ export default function DataGrid({ instanceId = 'default' }: { instanceId?: stri
               {viewMode === 'ddl' ? 'DDL' : (
                 <>
                   {loadingRows ? t('Loading...') : ''}{t('Page {0}', page + 1)}
-                  {tableName ? (
+                  {(tableName || serverPaged) ? (
                     <button className="page-count-link" onClick={handleCountRows} title={t('Recount rows and total pages')}>
                       {totalRows !== null ? ` / ${Math.max(1, Math.ceil(totalRows / pageSize))}` : ' / ?'}
                     </button>
                   ) : ` / ${totalPages}`}
                   {totalRows !== null
                     ? ` (${totalRows === 1 ? t('1 row') : t('{0} rows', totalRows.toLocaleString())})`
-                    : tableName
+                    : (tableName || serverPaged)
                       ? <> (<span style={{ cursor: 'pointer', textDecoration: 'underline dotted', color: 'var(--vscode-textLink-foreground)' }} onClick={handleCountRows} title={t('Click to count all records')}>{t('count?')}</span>)</>  
                       : ` (${visibleRowsCount === 1 ? t('1 row') : t('{0} rows', visibleRowsCount.toLocaleString())})`}
                 </>
               )}
             </span>
             <button className="page-btn"
-              disabled={loadingRows || viewMode === 'ddl' || (tableName ? !hasMore : (page + 1) * pageSize >= visibleRowsCount)}
+              disabled={loadingRows || viewMode === 'ddl' || ((tableName || serverPaged) ? !hasMore : (page + 1) * pageSize >= visibleRowsCount)}
               onClick={() => handlePageChange(page + 1)}><Icon name="chevronRight" size={13} /></button>
           </div>
           <div className="pagination-right">

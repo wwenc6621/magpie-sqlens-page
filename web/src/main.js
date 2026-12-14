@@ -4216,6 +4216,10 @@ async function runQuery(sqlOverride, options = {}) {
         connectionId: conn.id,
         sql,
         maxRows,
+        // 简单 SELECT 由 daemon 改写为 LIMIT pageSize + 1 OFFSET page * pageSize；
+        // 复杂 SQL 会保持原语义，页面按单次取数上限展示。
+        page: 0,
+        pageSize: maxRows,
       },
       signal: state.query.controller.signal,
     });
@@ -4234,6 +4238,8 @@ async function runQuery(sqlOverride, options = {}) {
     }
     state.query.result = data.result;
     const result = data.result;
+    const serverPaged = Boolean(result?.pagination?.applied);
+    const hasMore = serverPaged ? Boolean(result.pagination?.hasMore) : false;
     // 单结果集查询交给 React 数据网格；写语句与失败交给执行结果页签。
     if (result?.columns?.length && !result.resultSets?.length) {
       const instanceId = `query-${conn.id}-${sql}`;
@@ -4254,10 +4260,12 @@ async function runQuery(sqlOverride, options = {}) {
         activate: true,
         data: result,
         pageSize: Number(dom.limitSelect.value) || state.resultView.pageSize || 10,
-        hasMore: false,
+        serverPaged,
+        hasMore,
+        totalRows: null,
         querySql: sql,
       });
-      console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0);
+      console.info("[sqlens] dispatch react query result", instanceId, result.rows?.length || 0, "serverPaged", serverPaged);
     } else {
       const instanceId = `exec-${conn.id}-${sql}`;
       state.query.useReact = true;
@@ -6190,6 +6198,23 @@ async function previewTable(schema, table) {
       pageSize,
       hasMore: Boolean(response.hasMore),
       querySql: response.querySql,
+    });
+    // 表预览首屏不等总数；后台统计失败时只保留未知，避免阻塞页面操作。
+    void api("/grid/count", {
+      method: "POST",
+      body: {
+        connectionId: conn.id,
+        table,
+        schema,
+        columns: columnInfos,
+      },
+    }).then(count => {
+      if (!Number.isFinite(Number(count.totalRows))) { return; }
+      window.dispatchEvent(new CustomEvent("sqlens:total-rows", {
+        detail: { instanceId, totalRows: Number(count.totalRows) },
+      }));
+    }).catch(error => {
+      console.info("[sqlens] table count skipped", error?.message || error);
     });
     dom.consoleMeta.textContent = `${fmtNumber(result.rows?.length || 0)} ${t("行")}`;
     console.info("[sqlens] open table grid", schema, table, pageSize, response.hasMore);

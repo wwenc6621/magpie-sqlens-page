@@ -94,3 +94,77 @@ test("guard 调用保持原语句", async () => {
   });
   assert.equal(executed[0], "select * from t");
 });
+
+/** 简单 SELECT 应改写为服务端分页，并通过多取一行判断 hasMore。 */
+test("简单 SELECT 服务端分页", async () => {
+  const { applySqlPagination } = await importTs("daemon/src/services/query.ts");
+  assert.deepEqual(applySqlPagination("select * from t", 2, 10, "mysql"), {
+    sql: "select * from t\nLIMIT 11 OFFSET 20",
+    applied: true,
+  });
+});
+
+/** 服务端分页应根据多取的一行精确判断 hasMore。 */
+test("服务端分页精确判断 hasMore", async () => {
+  const moreDriver = createDriver("mysql", 11);
+  const moreService = await createService(moreDriver.driver);
+  const moreResult = await moreService.run("c1", "select * from t", { maxRows: 10, page: 0, pageSize: 10 });
+  assert.equal(moreResult.rows.length, 10);
+  assert.equal(moreResult.pagination.hasMore, true);
+
+  const exactDriver = createDriver("mysql", 10);
+  const exactService = await createService(exactDriver.driver);
+  const exactResult = await exactService.run("c1", "select * from t", { maxRows: 10, page: 0, pageSize: 10 });
+  assert.equal(exactResult.rows.length, 10);
+  assert.equal(exactResult.pagination.hasMore, false);
+});
+
+/** 已有 LIMIT 的复杂 SQL 不改写，返回可降级原因。 */
+test("复杂 SQL 不服务端分页", async () => {
+  const { applySqlPagination } = await importTs("daemon/src/services/query.ts");
+  const rewritten = applySqlPagination("select * from t limit 5", 0, 10, "mysql");
+  assert.equal(rewritten.applied, false);
+  assert.equal(rewritten.reason, "clause");
+});
+
+/** 总数统计使用子查询包裹原 SQL，成功时返回真实数量。 */
+test("简单 SELECT 异步统计总数", async () => {
+  const { buildCountSql } = await importTs("daemon/src/services/query.ts");
+  assert.deepEqual(buildCountSql("select * from t where a = 1", "postgresql"), {
+    sql: "SELECT COUNT(*) AS total FROM (select * from t where a = 1) AS __sqlens_count",
+    applied: true,
+  });
+
+  const { driver } = createDriver("mysql", 0);
+  driver.query = async () => ({
+    columns: [], rows: [[123]], affectedRows: 0, executionTime: 1, truncated: false, messages: [],
+  });
+  const service = await createService(driver);
+  assert.deepEqual(await service.count("c1", "select * from t"), {
+    available: true,
+    totalRows: 123,
+    querySql: "SELECT COUNT(*) AS total FROM (select * from t) AS __sqlens_count",
+  });
+});
+
+/** 服务端分页应按首屏列元数据下推筛选与排序。 */
+test("服务端分页下推筛选与排序", async () => {
+  const { driver, executed } = createDriver("mysql", 1);
+  driver.escapeIdentifier = name => `\`${name}\``;
+  driver.escapeValue = value => `'${value}'`;
+  const service = await createService(driver);
+  await service.run("c1", "select * from t", {
+    page: 1,
+    pageSize: 10,
+    filters: {
+      columns: [{ name: "id" }, { name: "name" }],
+      whereFilter: "status = 1",
+      columnFilters: [{ column: 1, operator: "like", value: "abc" }],
+      sortStates: [{ column: 0, direction: "desc" }],
+    },
+  });
+  assert.equal(
+    executed[0],
+    "select * from t WHERE (status = 1) AND (`name` LIKE '%abc%' ESCAPE '!') ORDER BY `id` DESC\nLIMIT 11 OFFSET 10",
+  );
+});
