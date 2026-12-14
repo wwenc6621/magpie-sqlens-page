@@ -48,6 +48,8 @@ const ORIGIN = 40;
 
 /** 表注释最多展示的字符数，超出部分使用省略号。 */
 export const TABLE_COMMENT_MAX_CHARS = 8;
+/** 字段右侧注释在导出画布中的最大宽度比例，避免长注释挤压字段名。 */
+const COLUMN_RIGHT_TEXT_MAX_RATIO = 0.42;
 
 /**
  * 截断表注释。
@@ -222,16 +224,23 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.closePath();
 }
 
-/** Trim text with an ellipsis so it fits the available width. */
+/**
+ * 按可用像素宽度截断文本并追加省略号。
+ *
+ * 使用 Array.from 按 Unicode 字符迭代，避免中文或 emoji 被截成半个字符；
+ * 宽度不足时返回空字符串，防止导出图中左右两段文字重叠。
+ */
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (maxWidth <= 0 || ctx.measureText(text).width <= maxWidth) { return text; }
+  const chars = Array.from(text);
+  if (chars.length === 0 || maxWidth <= 0) { return ''; }
+  if (ctx.measureText(text).width <= maxWidth) { return text; }
   let low = 0;
-  let high = text.length;
+  let high = chars.length;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) { low = mid; } else { high = mid - 1; }
+    if (ctx.measureText(`${chars.slice(0, mid).join('')}…`).width <= maxWidth) { low = mid; } else { high = mid - 1; }
   }
-  return `${text.slice(0, low)}…`;
+  return low === 0 ? '' : `${chars.slice(0, low).join('')}…`;
 }
 
 export interface RenderOptions {
@@ -383,7 +392,8 @@ export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement
       const rightText = showComments ? (column.comment || '') : column.type;
       ctx.font = `10px ${palette.fonts.mono}`;
       ctx.fillStyle = palette.muted;
-      const fittedRight = fitText(ctx, rightText, w - 24 - 20);
+      const rightMaxWidth = Math.min(w - 24 - 20, Math.floor(w * COLUMN_RIGHT_TEXT_MAX_RATIO));
+      const fittedRight = fitText(ctx, rightText, rightMaxWidth);
       const typeWidth = ctx.measureText(fittedRight).width;
       ctx.textAlign = 'right';
       ctx.fillText(fittedRight, x + w - 12, midY);
