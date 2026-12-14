@@ -167,3 +167,45 @@ test("预序列化导出清理路径与扩展名", async () => {
     cleanup();
   }
 });
+
+/** 图表 PNG 应按二进制写入磁盘，并保留 PNG 文件头。 */
+test("PNG 导出写入二进制文件", async () => {
+  const { service, directory, cleanup } = await createContext();
+  try {
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const file = service.save({ filename: 'chart.png', base64: dataUrl }, directory);
+
+    assert.equal(file.filename, 'chart.png');
+    assert.equal(file.rowCount, 0);
+    assert.ok(existsSync(file.path));
+    const buffer = readFileSync(file.path);
+    assert.deepEqual([...buffer.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    assert.equal(file.bytes, buffer.length);
+  } finally {
+    cleanup();
+  }
+});
+
+/** 非 PNG data URL 或损坏的 base64 不应写入下载目录。 */
+test("PNG 导出拒绝非法内容", async () => {
+  const { service, directory, cleanup } = await createContext();
+  try {
+    assert.throws(
+      () => service.save({ filename: 'chart.png', base64: 'data:image/jpeg;base64,/9j/4AAQ' }, directory),
+      /PNG data URL/,
+    );
+    assert.throws(
+      () => service.save({ filename: 'chart.png', base64: 'data:image/png;base64,bm90LWEtcG5n' }, directory),
+      /PNG 文件头/,
+    );
+    assert.throws(
+      () => service.save({
+        filename: 'chart.txt',
+        base64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      }, directory),
+      /\.png/,
+    );
+  } finally {
+    cleanup();
+  }
+});

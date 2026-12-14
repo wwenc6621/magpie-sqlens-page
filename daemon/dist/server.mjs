@@ -11247,7 +11247,8 @@ var ERDiagramService = class {
 import { mkdirSync as mkdirSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { homedir as homedir7 } from "node:os";
 import { basename as basename2, extname, join as join7 } from "node:path";
-var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set([".csv", ".tsv", ".json", ".xml", ".sql", ".txt"]);
+var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set([".csv", ".tsv", ".json", ".xml", ".sql", ".txt", ".png"]);
+var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 function cellText(value) {
   if (value === null || value === void 0) {
     return "";
@@ -11311,14 +11312,33 @@ function safeFilename(value) {
   const candidate = name || "query-result.txt";
   return ALLOWED_EXTENSIONS.has(extname(candidate).toLowerCase()) ? candidate : `${candidate}.txt`;
 }
-function writeUnique(directory, filename, text) {
+function decodePngDataUrl(value) {
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/i.exec(value.trim());
+  if (!match) {
+    throw new Error("\u4EC5\u652F\u6301 PNG data URL");
+  }
+  const payload = match[1].replace(/\s+/g, "");
+  if (!payload || payload.length % 4 !== 0) {
+    throw new Error("PNG base64 \u5185\u5BB9\u4E0D\u5408\u6CD5");
+  }
+  const buffer = Buffer.from(payload, "base64");
+  if (buffer.length <= PNG_SIGNATURE.length || !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+    throw new Error("PNG \u6587\u4EF6\u5934\u4E0D\u5408\u6CD5");
+  }
+  return buffer;
+}
+function writeUnique(directory, filename, content) {
   const extension = extname(filename);
   const stem = basename2(filename, extension);
   for (let index = 0; index < 1e3; index += 1) {
     const candidate = index === 0 ? filename : `${stem} (${index})${extension}`;
     const target = join7(directory, candidate);
     try {
-      writeFileSync5(target, text, { encoding: "utf8", flag: "wx" });
+      if (typeof content === "string") {
+        writeFileSync5(target, content, { encoding: "utf8", flag: "wx" });
+      } else {
+        writeFileSync5(target, content, { flag: "wx" });
+      }
       return { filename: candidate, path: target };
     } catch (error) {
       if (error.code !== "EEXIST") {
@@ -11339,6 +11359,17 @@ var ExportResultsService = class {
   save(input, directory) {
     const targetDir = directory || process.env.SQLENS_EXPORT_DIR || join7(homedir7(), "Downloads");
     mkdirSync5(targetDir, { recursive: true });
+    const providedBase64 = typeof input.base64 === "string" ? input.base64 : null;
+    if (providedBase64 !== null) {
+      const buffer = decodePngDataUrl(providedBase64);
+      const targetName = safeFilename(input.filename || "chart.png");
+      if (extname(targetName).toLowerCase() !== ".png") {
+        throw new Error("\u56FE\u8868\u5BFC\u51FA\u4EC5\u652F\u6301 .png \u6587\u4EF6");
+      }
+      const { filename: filename2, path: path6 } = writeUnique(targetDir, targetName, buffer);
+      this.logger.logInfo(`\u5BFC\u51FA\u56FE\u8868 PNG\uFF1A${path6}\uFF08${buffer.length} \u5B57\u8282\uFF09`);
+      return { filename: filename2, path: path6, directory: targetDir, bytes: buffer.length, rowCount: 0 };
+    }
     const providedText = typeof input.text === "string" ? input.text : null;
     if (providedText !== null) {
       const targetName = safeFilename(input.filename);

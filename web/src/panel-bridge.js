@@ -1116,18 +1116,40 @@ async function writeClipboard(text, label) {
   }
 }
 
-/** 以 data URL 触发浏览器下载，供图表与 ER 图导出 PNG 使用。 */
-function downloadBase64(filename, dataUrl) {
-  if (!dataUrl) { return; }
-  const link = document.createElement("a");
-  link.href = dataUrl;
-  link.download = filename || "diagram.png";
-  // WebKit 只处理已挂载到文档中的链接，游离节点上的 click 会被忽略。
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  console.info("[panel-bridge] download image", link.download);
+/**
+ * 保存图表或 ER 图的 PNG。
+ *
+ * 页面运行在受限 iframe 中，`<a download>` 会被静默丢弃，无法判断文件
+ * 是否真正生成；因此改由 daemon 写入下载目录，并返回真实路径。
+ */
+async function saveImageFile(filename, dataUrl) {
+  if (!dataUrl) {
+    notify(locale() === "zh" ? "图片内容为空，无法导出" : "Nothing to export", "err");
+    return;
+  }
+  try {
+    const response = await api("/export/results", {
+      method: "POST",
+      body: {
+        filename: filename || "diagram.png",
+        base64: dataUrl,
+      },
+    });
+    const file = response?.export || {};
+    console.info("[panel-bridge] image exported", file.path, file.bytes);
+    notify(
+      locale() === "zh"
+        ? `已导出 ${file.filename || filename || "图片"} 到 ${file.directory || "下载目录"}`
+        : `Exported ${file.filename || filename || "image"} to ${file.directory || "Downloads"}`,
+      "ok",
+    );
+  } catch (error) {
+    console.error("[panel-bridge] image export failed", errorText(error));
+    notify(
+      locale() === "zh" ? `导出图片失败：${errorText(error)}` : `Image export failed: ${errorText(error)}`,
+      "err",
+    );
+  }
 }
 
 /** 读取结果行；React 导出时直接携带当前结果。 */
@@ -1503,7 +1525,7 @@ async function post(message) {
       await removeDashboardWidget(message);
       return;
     case "saveImage":
-      downloadBase64(message.data?.fileName, message.data?.base64);
+      await saveImageFile(message.data?.fileName, message.data?.base64);
       return;
     case "mcpGetStatus":
       await loadMcpStatus(message.instanceId);
