@@ -10,6 +10,8 @@ export interface ERDiagramColumn {
   isPrimaryKey: boolean;
   /** 该列是否参与外键，用于列内的链接图标。 */
   foreignKey?: boolean;
+  /** 字段注释，用于注释展示模式。 */
+  comment?: string;
 }
 
 /** ER 图中的一条外键关系。 */
@@ -24,6 +26,8 @@ export interface ERDiagramForeignKey {
 export interface ERDiagramTable {
   name: string;
   schema?: string;
+  /** 表注释，用于注释展示模式。 */
+  comment?: string;
   columns: ERDiagramColumn[];
   foreignKeys: ERDiagramForeignKey[];
 }
@@ -142,6 +146,7 @@ export class ERDiagramService {
     return {
       name: table.name,
       schema: table.schema,
+      ...(table.comment ? { comment: table.comment } : {}),
       columns: this.mapColumns(columns, foreignKeys),
       foreignKeys: foreignKeys.map(item => ({
         name: item.name,
@@ -178,6 +183,7 @@ export class ERDiagramService {
       name: column.name,
       type: column.type,
       isPrimaryKey: Boolean(column.isPrimaryKey),
+      ...(column.comment ? { comment: column.comment } : {}),
       ...(foreignKeyColumns.has(column.name) ? { foreignKey: true } : {}),
     }));
   }

@@ -322,6 +322,10 @@ const zh: Record<string, string> = {
   'Loading rows...': '正在加载行…',
   'Query Execution Plan': '查询执行计划',
   'Retry': '重试',
+  'Show comments': '显示注释',
+  'Show types': '显示类型',
+  'Show table and column comments': '显示表与字段注释',
+  'Switch back to column types': '切回字段类型',
 
   'Double-click a table in the Schema view, or run a query.': '在结构视图中双击表，或运行一个查询。',
   'Filter...': '筛选…',

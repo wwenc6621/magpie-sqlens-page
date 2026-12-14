@@ -82,6 +82,11 @@
   color: var(--vscode-button-secondaryForeground);
 }
 .diagram-action-btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.diagram-action-btn.active {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.diagram-action-btn.active:hover { background: var(--vscode-button-hoverBackground); }
 
 .header-info h2 {
   margin: 0;
@@ -173,6 +178,17 @@
   flex: 1;
 }
 
+.table-box-header .table-comment {
+  flex: 0 0 auto;
+  max-width: 80px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 10px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .table-box-columns {
   padding: 6px 0;
   display: flex;
@@ -213,6 +229,9 @@
   font-size: 10px;
   text-align: right;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* Key special styling */
