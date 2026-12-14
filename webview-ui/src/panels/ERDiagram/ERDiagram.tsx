@@ -193,7 +193,7 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
       <header className="diagram-header">
         <div className="header-info">
           <h2><Icon name="share" size={16} /> {t('Entity Relationship Diagram')} </h2>
-          <span className="subtitle">Drag tables to rearrange. Lines indicate foreign key relationships.</span>
+          <span className="subtitle">{t('Drag tables to rearrange. Lines indicate foreign key relationships.')}</span>
         </div>
         <div className="diagram-actions">
           <button

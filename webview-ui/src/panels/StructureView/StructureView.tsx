@@ -481,7 +481,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
   const generateStructureSQL = () => {
     const sql = buildStructureSQL();
     if (!sql) {
-      alert('No changes detected.');
+      alert(t('No changes detected.'));
       return;
     }
     setGeneratedSQL(sql);
@@ -490,7 +490,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
   const executeStructureSQL = () => {
     const sql = buildStructureSQL();
     if (!sql) {
-      alert('No changes detected.');
+      alert(t('No changes detected.'));
       return;
     }
     setGeneratedSQL(sql);
@@ -597,15 +597,15 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
           <div className="info">
             <h2>{data.tableName}</h2>
             <span className="sub-info">
-              {data.schemaName ? `Schema: ${data.schemaName}` : 'Default Schema'}
+              {data.schemaName ? `${t('Schema')}: ${data.schemaName}` : t('Default Schema')}
               {driverType === 'sqlite' ? '' : (
                 <input
                   type="text"
                   className="table-comment-input"
-                  placeholder="Table comment — click to edit"
+                  placeholder={t('Table comment — click to edit')}
                   value={draftTableComment}
                   onChange={e => setDraftTableComment(e.target.value)}
-                  title={driverType === 'mysql' || driverType === 'postgresql' ? 'Edit the table comment, apply with Generate SQL' : 'Table comments are not supported for SQLite'}
+                  title={driverType === 'mysql' || driverType === 'postgresql' ? t('Edit the table comment, apply with Generate SQL') : t('Table comments are not supported for SQLite')}
                   disabled={driverType === 'sqlite'}
                 />
               )}
@@ -661,14 +661,14 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
                         <EditableCell
                           value={draft.name}
                           autoEdit={draft.isNew && !draft.name}
-                          placeholder="column_name"
+                          placeholder={t('column_name')}
                           onCommit={v => updateDraftColumn(draft.key, { name: v })}
                         />
                       </td>
                       <td>
                         <EditableCell
                           value={draft.type}
-                          placeholder="type"
+                          placeholder={t('type')}
                           onCommit={v => updateDraftColumn(draft.key, { type: v })}
                           renderEditor={({ value: v, onChange, onBlur, onKeyDown, autoFocus: fa }) => (
                             <DataTypeAutocomplete
@@ -708,7 +708,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
                       <td>
                         <button className="btn-icon" onClick={() => handleMoveDraftColumn(idx, 'up')} disabled={idx === 0} title={t('Move up')}><Icon name="chevronUp" size={13} /></button>
                         <button className="btn-icon" onClick={() => handleMoveDraftColumn(idx, 'down')} disabled={idx === draftColumns.length - 1} title={t('Move down')}><Icon name="chevronDown" size={13} /></button>
-                        <button className="btn-icon btn-danger" onClick={() => handleDropColumn(draft)} title={draft.isNew ? 'Remove row' : 'Drop column'}><Icon name="close" size={13} /></button>
+                        <button className="btn-icon btn-danger" onClick={() => handleDropColumn(draft)} title={draft.isNew ? t('Remove row') : t('Drop column')}><Icon name="close" size={13} /></button>
                       </td>
                     </tr>
                   ))}
@@ -768,7 +768,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
                   <input type="checkbox" checked={newIdxUnique} onChange={e => setNewIdxUnique(e.target.checked)} /> {t('Unique')} </label>
               </div>
               <div className="form-columns-list">
-                <h4>Index Columns:</h4>
+                <h4>{t('Index Columns:')}</h4>
                 {data.columns.map(c => (
                   <label key={c.name} className="checkbox-label">
                     <input type="checkbox" checked={newIdxCols.includes(c.name)}
@@ -859,7 +859,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
             ) : (
               <div className="visual-form">
                 <h3>{t('Table Options')}</h3>
-                <p className="description">Changing table charset is only supported for MySQL/MariaDB tables.</p>
+                <p className="description">{t('Changing table charset is only supported for MySQL/MariaDB tables.')}</p>
               </div>
             )}
           </div>
@@ -869,7 +869,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
           <div className="ddl-tab">
             <div className="ddl-header">
               <h3>{t('CREATE TABLE DDL')}</h3>
-              <button className="btn-secondary" onClick={() => { void copyText(data.ddl).then((ok) => { if (ok) { alert('DDL Copied!'); } }); }}><Icon name="copy" size={13} /> {t('Copy DDL')} </button>
+              <button className="btn-secondary" onClick={() => { void copyText(data.ddl).then((ok) => { if (ok) { alert(t('DDL Copied!')); } }); }}><Icon name="copy" size={13} /> {t('Copy DDL')} </button>
             </div>
             <pre className="ddl-code">
               <code>{data.ddl}</code>
@@ -882,13 +882,13 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
       {editingFk !== null && (
         <div className="alter-overlay">
           <div className="alter-modal">
-            <h3>{editingFk === -1 ? 'Add Foreign Key' : 'Edit Foreign Key'}</h3>
+            <h3>{editingFk === -1 ? t('Add Foreign Key') : t('Edit Foreign Key')}</h3>
             <div className="form-group">
               <label>{t('Constraint Name')}</label>
               <input type="text" value={fkName} onChange={e => setFkName(e.target.value)} placeholder={t('Leave blank to auto-generate')} />
             </div>
             <div className="form-columns-list">
-              <h4>Local Columns:</h4>
+              <h4>{t('Local Columns:')}</h4>
               {data.columns.map(c => (
                 <label key={c.name} className="checkbox-label">
                   <input type="checkbox" checked={fkColumns.includes(c.name)}
@@ -902,7 +902,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
             </div>
             <div className="form-group">
               <label>{t('Referenced Table')}</label>
-              <input list="structure-reference-tables" type="text" value={fkRefTable} onChange={e => setFkRefTable(e.target.value)} placeholder="schema.table or table" />
+              <input list="structure-reference-tables" type="text" value={fkRefTable} onChange={e => setFkRefTable(e.target.value)} placeholder={t('schema.table or table')} />
               <datalist id="structure-reference-tables">
                 {tables.filter(t => t.type === 'table').map(t => (
                   <option key={`${t.schema || ''}.${t.name}`} value={t.schema ? `${t.schema}.${t.name}` : t.name} />
@@ -911,7 +911,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
             </div>
             <div className="form-group">
               <label>{t('Referenced Columns')}</label>
-              <input type="text" value={fkRefColumns} onChange={e => setFkRefColumns(e.target.value)} placeholder="id, other_id" />
+              <input type="text" value={fkRefColumns} onChange={e => setFkRefColumns(e.target.value)} placeholder={t('id, other_id')} />
             </div>
             <div className="form-row">
               <div className="form-group">
@@ -950,7 +950,7 @@ export default function StructureView({ instanceId = 'default' }: { instanceId?:
             <h4>{t('Generated ALTER TABLE DDL Preview')}</h4>
             <button className="close-btn" onClick={() => setGeneratedSQL('')}><Icon name="close" size={13} /></button>
           </div>
-          <p className="description">Review the generated statements. You can edit them before applying.</p>
+          <p className="description">{t('Review the generated statements. You can edit them before applying.')}</p>
           <textarea className="sql-textarea" value={generatedSQL} onChange={e => setGeneratedSQL(e.target.value)} rows={6} />
           <div className="preview-actions">
             <button className="btn-secondary" onClick={() => setGeneratedSQL('')}>{t('Discard')}</button>

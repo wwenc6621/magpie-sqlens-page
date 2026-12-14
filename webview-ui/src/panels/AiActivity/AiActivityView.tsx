@@ -57,14 +57,14 @@ function EntryRow({ entry, onOpen }: { entry: AiActivityEntry; onOpen: (activity
         <span className="aia-client">{entry.client}</span>
         <span className="aia-tool">{entry.tool}</span>
         {entry.rowCount != null && entry.success && !entry.blocked && (
-          <span className="aia-rows">{entry.rowCount} rows</span>
+          <span className="aia-rows">{entry.rowCount === 1 ? t('1 row') : t('{0} rows', entry.rowCount)}</span>
         )}
         <span className="aia-duration">{entry.durationMs}ms</span>
       </button>
       {expanded && (
         <div className="aia-entry-detail">
-          {entry.connectionName && <div className="aia-conn">Connection: {entry.connectionName}</div>}
-          {entry.error && <div className="aia-err">Error: {entry.error}</div>}
+          {entry.connectionName && <div className="aia-conn">{t('Connection')}: {entry.connectionName}</div>}
+          {entry.error && <div className="aia-err">{t('Error')}: {entry.error}</div>}
           <pre className="aia-sql">{sql}</pre>
           {entry.tabId && entry.success && (
             <div className="aia-entry-actions">
@@ -91,7 +91,7 @@ function PendingCard({ pending, onAction }: {
       <div className="aia-pending-header">
         <Icon name="shield" size={14} />
         <span className="aia-pending-title">{t('AI wants to modify data')}</span>
-        <span className="aia-pending-meta">{pending.client} · {timeStr(pending.timestamp)} · expires in {remainingSec}s</span>
+        <span className="aia-pending-meta">{pending.client} · {timeStr(pending.timestamp)} · {t('expires in {0}s', remainingSec)}</span>
       </div>
       <pre className="aia-pending-sql">{pending.sql}</pre>
       <div className="aia-pending-actions">
@@ -146,7 +146,7 @@ export default function AiActivityView({ instanceId = 'default' }: { instanceId?
             onChange={e => setFilter(e.target.value)}
           />
           <button className="aia-btn" onClick={() => post({ type: 'clearAiActivity' })} title={t('Clear all')}>
-            <Icon name="close" size={12} /> Clear
+            <Icon name="close" size={12} /> {t('Clear')}
           </button>
         </div>
       </div>
@@ -165,9 +165,7 @@ export default function AiActivityView({ instanceId = 'default' }: { instanceId?
             <Icon name="zap" size={36} strokeWidth={1.2} />
             <p>{t('No AI activity yet.')}</p>
             <p className="aia-empty-hint">
-              Connect your AI assistant to the Sqlens MCP server
-              (Sqlens: Register MCP Server to AI Assistants) and its
-              database calls will appear here.
+              {t('Connect your AI assistant to the Sqlens MCP server (Sqlens: Register MCP Server to AI Assistants) and its database calls will appear here.')}
             </p>
           </div>
         ) : (
@@ -178,7 +176,7 @@ export default function AiActivityView({ instanceId = 'default' }: { instanceId?
       </div>
       {filtered.length > 0 && (
         <div className="aia-footer">
-          <span className="aia-footer-hint">{filtered.length} entr{filtered.length === 1 ? 'y' : 'ies'} · click a row to expand SQL</span>
+          <span className="aia-footer-hint">{filtered.length === 1 ? t('{0} entry · click a row to expand SQL', filtered.length) : t('{0} entries · click a row to expand SQL', filtered.length)}</span>
         </div>
       )}
     </div>

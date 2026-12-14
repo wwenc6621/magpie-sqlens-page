@@ -75,7 +75,7 @@ export default function QuickView({ instanceId = 'default' }: { instanceId?: str
   };
 
   const handleCopy = async (value: unknown, index: number) => {
-    const copied = await writeClipboard(valueToText(value), 'Copied value');
+    const copied = await writeClipboard(valueToText(value), t('Copied value'));
     if (copied) {
       setCopiedIndex(index);
       setTimeout(() => setCopiedIndex(null), 1500);
@@ -100,7 +100,7 @@ export default function QuickView({ instanceId = 'default' }: { instanceId?: str
     } else if (format === 'tsv') {
       text = rowData.map(v => v === null ? 'NULL' : String(v)).join('\t');
     }
-    await writeClipboard(text, `Copied ${format.toUpperCase()}`);
+    await writeClipboard(text, t('Copied {0}', format.toUpperCase()));
   };
 
   const filteredFields = columns
@@ -191,7 +191,7 @@ export default function QuickView({ instanceId = 'default' }: { instanceId?: str
             </div>
             <pre className="quickview-modal-content">{expandedField.value}</pre>
             <div className="quickview-modal-actions">
-              <button onClick={() => writeClipboard(expandedField.value, 'Copied full value')}>{t('Copy')}</button>
+              <button onClick={() => writeClipboard(expandedField.value, t('Copied full value'))}>{t('Copy')}</button>
             </div>
           </div>
         </div>

@@ -17,7 +17,49 @@
   var detail = document.getElementById("detail");
   var actions = document.getElementById("actions");
   var retry = document.getElementById("retry");
+  var sub = document.querySelector(".boot .sub");
   var navigated = false;
+  var locale = String(navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
+
+  /** 启动页文案；宿主语言就绪后按 bridge.lang 重新选择。 */
+  var BOOT_TEXT = {
+    en: {
+      sub: "Database workbench",
+      connecting: "Connecting to the local Sqlens service…",
+      retry: "Retry",
+      noResponse: "The local service is not responding",
+      noResponseHint: "Make sure magpie is running and the Sqlens plugin is enabled.\nService address: 127.0.0.1:",
+      badAddress: "Cannot reach the Sqlens service from this address",
+      badAddressHint: "The Sqlens service only listens on 127.0.0.1:",
+      badAddressTail: " on the computer running magpie. Open it from the magpie desktop window or set up SSH port forwarding.",
+      startFailed: "Page failed to start",
+    },
+    zh: {
+      sub: "数据库工作台",
+      connecting: "正在连接本地 Sqlens 服务…",
+      retry: "重试",
+      noResponse: "本地服务没有响应",
+      noResponseHint: "请确认 magpie 正在运行，并已启用 Sqlens 插件。\n服务地址：127.0.0.1:",
+      badAddress: "无法从当前地址连接 Sqlens 服务",
+      badAddressHint: "Sqlens 服务只监听运行 magpie 那台电脑的 127.0.0.1:",
+      badAddressTail: "。请在这台电脑上建立 SSH 端口转发，或使用 magpie 桌面窗口打开。",
+      startFailed: "页面启动失败",
+    },
+  };
+
+  /** 读取当前语言的启动页文案。 */
+  function text(key) {
+    return (BOOT_TEXT[locale] || BOOT_TEXT.en)[key];
+  }
+
+  /** 回填启动页静态文案；失败态的提示由 fail 单独写入。 */
+  function applyBootText() {
+    if (sub) { sub.textContent = text("sub"); }
+    if (retry) { retry.textContent = text("retry"); }
+    if (status && said && status.getAttribute("data-state") !== "error") {
+      said.textContent = text("connecting");
+    }
+  }
 
   /** 把界面切到失败态，并显示可操作的说明。 */
   function fail(message, hint) {
@@ -33,8 +75,8 @@
     setTimeout(function () {
       if (navigated && document.visibilityState === "hidden") { return; }
       fail(
-        "本地服务没有响应",
-        "请确认 magpie 正在运行，并已启用 Sqlens 插件。\n服务地址：127.0.0.1:" + port,
+        text("noResponse"),
+        text("noResponseHint") + port,
       );
     }, 25000);
   }
@@ -104,6 +146,10 @@
   /** 主流程：读取环境、拼出目标地址并导航。 */
   async function main() {
     var bridge = await readBridge();
+    if (bridge.lang) {
+      locale = String(bridge.lang).toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
+      applyBootText();
+    }
     var port = DEFAULT_PORT;
     var params = buildParams(bridge);
 
@@ -116,9 +162,8 @@
 
     if (!isLoopback(location.hostname)) {
       fail(
-        "无法从当前地址连接 Sqlens 服务",
-        "Sqlens 服务只监听运行 magpie 那台电脑的 127.0.0.1:" + port
-          + "。请在这台电脑上建立 SSH 端口转发，或使用 magpie 桌面窗口打开。",
+        text("badAddress"),
+        text("badAddressHint") + port + text("badAddressTail"),
       );
       return;
     }
@@ -130,6 +175,8 @@
 
   retry?.addEventListener("click", function () { location.reload(); });
   main().catch(function (error) {
-    fail("页面启动失败", error && error.message ? error.message : String(error));
+    fail(text("startFailed"), error && error.message ? error.message : String(error));
   });
+
+  applyBootText();
 })();

@@ -5,6 +5,9 @@ import { readFile } from "node:fs/promises";
 const localeSource = await readFile(new URL("../web/src/locale.js", import.meta.url), "utf8");
 const htmlSource = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
 const bridgeSource = await readFile(new URL("../web/src/panel-bridge.js", import.meta.url), "utf8");
+const mainSource = await readFile(new URL("../web/src/main.js", import.meta.url), "utf8");
+const aiActivitySource = await readFile(new URL("../webview-ui/src/panels/AiActivity/AiActivityView.tsx", import.meta.url), "utf8");
+const bootSource = await readFile(new URL("../page/boot.js", import.meta.url), "utf8");
 
 /** 在隔离作用域内执行语言模块源码，返回导出的函数。 */
 async function loadLocaleModule() {
@@ -40,4 +43,29 @@ test("页面默认语言为英文，并从 hash 注入 React 面板语言", () =
 test("桥接层使用统一语言模块", () => {
   assert.match(bridgeSource, /import \{ getLocale, localeFromHash, setLocale \} from \"\.\/locale\.js\"/);
   assert.match(bridgeSource, /setLocale\(localeFromHash\(\)\)/);
+});
+
+test("AI 活动面板的可见文案统一走翻译入口", () => {
+  assert.match(aiActivitySource, /\{t\('Clear'\)\}/);
+  assert.match(aiActivitySource, /t\('Connection'\)/);
+  assert.match(aiActivitySource, /t\('\{0\} entries · click a row to expand SQL'/);
+});
+
+test("静态外壳接入 data-i18n 并在启动时翻译", () => {
+  assert.match(htmlSource, /data-i18n="发送"/);
+  assert.match(htmlSource, /data-i18n-placeholder="筛选连接、表与收藏"/);
+  assert.match(mainSource, /function translateStaticShell\(\)/);
+  assert.match(mainSource, /translateStaticShell\(\);/);
+});
+
+test("英文字典覆盖静态外壳主要文案", () => {
+  assert.match(localeSource, /"刷新连接": "Refresh connections"/);
+  assert.match(localeSource, /"AI 活动": "AI activity"/);
+  assert.match(localeSource, /"清空日志": "Clear logs"/);
+});
+
+test("启动页按宿主语言切换中英文文案", () => {
+  assert.match(bootSource, /Database workbench/);
+  assert.match(bootSource, /数据库工作台/);
+  assert.match(bootSource, /indexOf\("zh"\) === 0 \? "zh" : "en"/);
 });

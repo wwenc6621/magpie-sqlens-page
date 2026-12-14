@@ -413,7 +413,28 @@ function setStatus(mode, text) {
   // 避免用户看到“未连接”而误以为只是没选连接。
   if (sessionExpired) { return; }
   dom.globalDot.dataset.state = mode;
-  dom.globalStatus.textContent = text;
+  dom.globalStatus.textContent = t(text);
+}
+
+/**
+ * 翻译 index.html 中带 data-i18n 标记的静态文案。
+ *
+ * 页面外壳由 index.html 直接渲染，无法在模板里调用 t()，因此启动时按标记
+ * 回填文本、标题、无障碍标签与输入占位符；语言切换后再次调用即可刷新。
+ */
+function translateStaticShell() {
+  document.querySelectorAll("[data-i18n]").forEach(node => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach(node => {
+    node.title = t(node.dataset.i18nTitle);
+  });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach(node => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach(node => {
+    node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
+  });
 }
 
 /** 当前活动连接；没有活动连接时退回第一个已连接连接。 */
@@ -1106,13 +1127,13 @@ function updateContext() {
 
   const target = conn
     ? `${conn.type}${state.currentDatabase ? ` · ${state.currentDatabase}` : ""}`
-    : "未选择连接";
+    : t("未选择连接");
   dom.editorTarget.textContent = target;
   dom.editorDialect.innerHTML = conn ? editorSyntaxBadge(conn) : "";
   if (!conn?.connected) {
     setStatus(state.query.running ? "run" : "idle", state.query.running ? "执行中" : "未连接");
   } else if (!state.query.running) {
-    setStatus("ok", `${conn.name} 已连接`);
+    setStatus("ok", `${conn.name} ${t("已连接")}`);
   }
   // 对话栏据此刷新底部的连接上下文提示，不直接读取页面内部状态。
   window.dispatchEvent(new CustomEvent("sqlens:connection-changed"));
@@ -7530,6 +7551,7 @@ async function boot() {
   wireNativeContextMenuGuard();
   const initial = readInitialTheme();
   setLocale(initial.lang || localeFromHash());
+  translateStaticShell();
   if (!initial.token) {
     toast(t("缺少页面令牌，请从 magpie 侧栏重新打开"), "err");
     setStatus("err", t("未授权"));
@@ -7545,7 +7567,10 @@ async function boot() {
   }
   listenTheme(theme => {
     applyTheme({ dark: theme.dark, tokens: theme.tokens });
-    if (theme.lang) { setLocale(theme.lang); }
+    if (theme.lang) {
+      setLocale(theme.lang);
+      translateStaticShell();
+    }
   });
 
   // 页面外壳由 index.html 内联渲染，编辑器容器在脚本执行时已经存在；
