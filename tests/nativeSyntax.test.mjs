@@ -218,3 +218,14 @@ test("AI 空会话延迟到首次发送时创建", () => {
   assert.match(source, /if \(!state\.conversation\?\.id\) \{\s*await createConversation\(\)/);
   assert.match(source, /startDraftConversation\(\);\s*toggleHistory\(false\)/);
 });
+
+/** 沙箱宿主会拦截表单提交，发送按钮必须直接调用发送逻辑。 */
+test("发送按钮直接触发发送，不依赖表单提交", () => {
+  const html = sourceOf("web/index.html");
+  const source = assistantSource();
+  assert.match(html, /id="btnAssistantSend" type="button"/);
+  assert.match(source, /function requestSend\(\)/);
+  assert.match(source, /void sendMessage\(\)\.catch\(error => \{[\s\S]*?showNotice\(error\?\.message/);
+  assert.match(source, /els\.send\.addEventListener\("click", event => \{[\s\S]*?requestSend\(\);/);
+  assert.match(source, /els\.input\.addEventListener\("keydown", event => \{[\s\S]*?requestSend\(\);/);
+});

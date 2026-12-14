@@ -32455,6 +32455,12 @@ ${text2}</tr>
         state2.controller = null;
       }
     }
+    function requestSend() {
+      void sendMessage().catch((error) => {
+        console.error("[sqlens] \u53D1\u9001 AI \u6D88\u606F\u5931\u8D25", error);
+        showNotice(error?.message || String(error));
+      });
+    }
     async function sendMessage(messageText) {
       const content2 = String(messageText ?? els.input.value).trim();
       if (!content2 || state2.sending || !state2.enabled) {
@@ -32480,6 +32486,7 @@ ${text2}</tr>
         showNotice(t("\u8BF7\u5148\u5728 magpie Agents \u9875\u9762\u4E3A Sqlens \u9009\u62E9\u6A21\u578B"));
         return;
       }
+      console.info("[sqlens] \u53D1\u9001 AI \u6D88\u606F", state2.conversation?.id || "draft", model);
       state2.sending = true;
       state2.controller = new AbortController();
       els.input.value = "";
@@ -32831,19 +32838,21 @@ ${text2}</tr>
     }
     function wire() {
       els.send.addEventListener("click", (event) => {
+        event.preventDefault();
         if (state2.sending) {
-          event.preventDefault();
           stopGeneration();
+          return;
         }
+        requestSend();
       });
       els.compose.addEventListener("submit", (event) => {
         event.preventDefault();
-        void sendMessage();
+        requestSend();
       });
       els.input.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
-          void sendMessage();
+          requestSend();
         }
       });
       els.input.addEventListener("input", () => {
