@@ -51,6 +51,29 @@ const column = (name, extra = {}) => ({
   ...extra,
 });
 
+/** 表与字段注释应原样透传，供页面切换注释模式使用。 */
+test("透传表与字段注释", async () => {
+  const driver = createDriver("postgresql", {
+    schemas: [{ name: "public" }],
+    tables: {
+      public: [{ name: "users", type: "table", comment: "用户主表" }],
+    },
+    columns: {
+      "public.users": [
+        column("id", { isPrimaryKey: true, comment: "主键" }),
+        column("name", { comment: "用户名" }),
+      ],
+    },
+  });
+  const result = await (await createService(driver)).load("c1");
+  const users = result.tables[0];
+
+  assert.equal(users.comment, "用户主表");
+  assert.equal(users.columns.find(item => item.name === "id").comment, "主键");
+  assert.equal(users.columns.find(item => item.name === "name").comment, "用户名");
+  assert.equal("comment" in users.columns.find(item => item.name === "name"), true);
+});
+
 /** PostgreSQL 应遍历全部 schema，并保留 schema 前缀。 */
 test("PostgreSQL 遍历全部 schema", async () => {
   const driver = createDriver("postgresql", {

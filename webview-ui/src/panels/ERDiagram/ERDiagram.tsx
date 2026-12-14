@@ -5,6 +5,7 @@ import { t } from '../../i18n';
 import {
   arrangeTables,
   buildConnections,
+  clipTableComment,
   connectionPath,
   estimateBoxSize,
   renderDiagramToCanvas,
@@ -19,6 +20,8 @@ interface ColumnInfo {
   type: string;
   isPrimaryKey: boolean;
   foreignKey?: boolean;
+  /** 字段注释，用于注释展示模式。 */
+  comment?: string;
 }
 
 interface ForeignKeyInfo {
@@ -31,6 +34,8 @@ interface ForeignKeyInfo {
 interface ERTableData extends DiagramTable {
   name: string;
   schema?: string;
+  /** 表注释，用于注释展示模式。 */
+  comment?: string;
   columns: ColumnInfo[];
   foreignKeys: ForeignKeyInfo[];
 }
@@ -42,6 +47,8 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
   const [positions, setPositions] = useState<Record<string, Position>>({});
   const [sizes, setSizes] = useState<Record<string, Size>>({});
   const [draggingTable, setDraggingTable] = useState<string | null>(null);
+  // 注释模式只影响展示与导出，不写入图表数据。
+  const [showComments, setShowComments] = useState(false);
   // `generating` means the extension is still scanning the schema; without this
   // flag an empty database would sit on the spinner forever.
   const [status, setStatus] = useState<'generating' | 'ready' | 'error'>('generating');
@@ -121,8 +128,8 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
   );
 
   const buildCanvas = useCallback(
-    () => renderDiagramToCanvas({ tables, positions, sizes, connections }),
-    [tables, positions, sizes, connections],
+    () => renderDiagramToCanvas({ tables, positions, sizes, connections, showComments }),
+    [tables, positions, sizes, connections, showComments],
   );
 
   const reportNotice = useCallback((kind: 'ok' | 'error', text: string) => {
@@ -189,6 +196,15 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
           <span className="subtitle">Drag tables to rearrange. Lines indicate foreign key relationships.</span>
         </div>
         <div className="diagram-actions">
+          <button
+            className={`diagram-action-btn ${showComments ? 'active' : ''}`}
+            onClick={() => setShowComments(value => !value)}
+            aria-pressed={showComments}
+            title={t(showComments ? 'Switch back to column types' : 'Show table and column comments')}
+          >
+            <Icon name={showComments ? 'columns' : 'eye'} size={13} />
+            {t(showComments ? 'Show types' : 'Show comments')}
+          </button>
           <button className="diagram-action-btn" onClick={() => void handleCopyImage()} title={t('Copy the diagram to the clipboard as a PNG')}>
             <Icon name="copy" size={13} /> {t('Copy image')} </button>
           <button className="diagram-action-btn" onClick={handleExportPng} title={t('Save the diagram as a PNG file')}>
@@ -225,8 +241,13 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
                 }
               }}
             >
-              <div className="table-box-header">
+              <div className={`table-box-header ${showComments && table.comment ? 'has-comment' : ''}`}>
                 <span className="icon"><Icon name="database" size={14} /></span>
+                {showComments && table.comment && (
+                  <span className="table-comment" title={table.comment}>
+                    {clipTableComment(table.comment)}
+                  </span>
+                )}
                 <span className="name" title={table.name}>{table.name}</span>
               </div>
               <div className="table-box-columns">
@@ -236,7 +257,12 @@ export default function ERDiagram({ instanceId = 'default' }: { instanceId?: str
                       {col.isPrimaryKey ? <Icon name="key" size={12} /> : col.foreignKey ? <Icon name="link" size={12} /> : ''}
                     </span>
                     <span className="col-name" title={col.name}>{col.name}</span>
-                    <span className="col-type" title={col.type}>{col.type}</span>
+                    <span
+                      className="col-type"
+                      title={showComments ? (col.comment || '') : col.type}
+                    >
+                      {showComments ? (col.comment || '') : col.type}
+                    </span>
                   </div>
                 ))}
               </div>

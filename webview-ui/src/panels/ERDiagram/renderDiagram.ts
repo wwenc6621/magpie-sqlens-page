@@ -11,6 +11,8 @@ export interface DiagramColumn {
   type: string;
   isPrimaryKey: boolean;
   foreignKey?: boolean;
+  /** 字段注释，用于注释展示模式。 */
+  comment?: string;
 }
 
 export interface DiagramForeignKey {
@@ -23,6 +25,8 @@ export interface DiagramForeignKey {
 export interface DiagramTable {
   name: string;
   schema?: string;
+  /** 表注释，用于注释展示模式。 */
+  comment?: string;
   columns: DiagramColumn[];
   foreignKeys: DiagramForeignKey[];
 }
@@ -41,6 +45,24 @@ const BOX_BORDER = 2;
 const GAP_X = 40;
 const GAP_Y = 36;
 const ORIGIN = 40;
+
+/** 表注释最多展示的字符数，超出部分使用省略号。 */
+export const TABLE_COMMENT_MAX_CHARS = 8;
+
+/**
+ * 截断表注释。
+ *
+ * 按 Unicode 字符计数，避免中文或 emoji 被截成半个字符；超过上限时
+ * 保留前 8 个字符并追加省略号。
+ */
+export function clipTableComment(comment?: string): string {
+  const text = (comment || '').trim();
+  if (!text) { return ''; }
+  const chars = Array.from(text);
+  return chars.length > TABLE_COMMENT_MAX_CHARS
+    ? `${chars.slice(0, TABLE_COMMENT_MAX_CHARS).join('')}…`
+    : text;
+}
 
 export function estimateBoxSize(table: DiagramTable): Size {
   return {
@@ -217,6 +239,8 @@ export interface RenderOptions {
   positions: Record<string, Position>;
   sizes: Record<string, Size>;
   connections: ConnectionGeometry[];
+  /** 是否使用注释展示模式：字段注释替换类型，表头追加表注释。 */
+  showComments?: boolean;
   /** Device pixel multiplier, so the export stays sharp when zoomed. */
   scale?: number;
 }
@@ -227,7 +251,7 @@ export interface RenderOptions {
  * the surrounding view happens to load.
  */
 export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement | null {
-  const { tables, positions, connections } = options;
+  const { tables, positions, connections, showComments = false } = options;
   const sizes = options.sizes || {};
   if (tables.length === 0) { return null; }
 
@@ -309,9 +333,23 @@ export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement
     // Header band + title
     ctx.fillStyle = palette.header;
     ctx.fillRect(x, y, w, BOX_HEADER_HEIGHT);
+    const tableComment = showComments ? clipTableComment(table.comment) : '';
+    let nameLeft = x + 12;
+    // 注释模式下，表注释放在表头左侧，表名紧随其后。
+    if (tableComment) {
+      ctx.font = `10px ${palette.fonts.sans}`;
+      ctx.fillStyle = palette.muted;
+      const commentText = fitText(ctx, tableComment, 80);
+      ctx.fillText(commentText, nameLeft, y + BOX_HEADER_HEIGHT / 2);
+      nameLeft += ctx.measureText(commentText).width + 8;
+    }
     ctx.fillStyle = palette.text;
     ctx.font = `600 12px ${palette.fonts.sans}`;
-    ctx.fillText(fitText(ctx, table.name, w - 24), x + 12, y + BOX_HEADER_HEIGHT / 2);
+    ctx.fillText(
+      fitText(ctx, table.name, Math.max(0, x + w - 12 - nameLeft)),
+      nameLeft,
+      y + BOX_HEADER_HEIGHT / 2,
+    );
 
     ctx.restore();
 
@@ -336,11 +374,13 @@ export function renderDiagramToCanvas(options: RenderOptions): HTMLCanvasElement
         ctx.fillText(column.isPrimaryKey ? 'PK' : 'FK', x + 12, midY);
       }
 
+      const rightText = showComments ? (column.comment || '') : column.type;
       ctx.font = `10px ${palette.fonts.mono}`;
       ctx.fillStyle = palette.muted;
-      const typeWidth = ctx.measureText(column.type).width;
+      const fittedRight = fitText(ctx, rightText, w - 24 - 20);
+      const typeWidth = ctx.measureText(fittedRight).width;
       ctx.textAlign = 'right';
-      ctx.fillText(column.type, x + w - 12, midY);
+      ctx.fillText(fittedRight, x + w - 12, midY);
       ctx.textAlign = 'left';
 
       ctx.font = `11px ${palette.fonts.mono}`;

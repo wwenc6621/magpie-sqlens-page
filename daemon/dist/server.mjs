@@ -11208,6 +11208,7 @@ var ERDiagramService = class {
     return {
       name: table.name,
       schema: table.schema,
+      ...table.comment ? { comment: table.comment } : {},
       columns: this.mapColumns(columns, foreignKeys),
       foreignKeys: foreignKeys.map((item) => ({
         name: item.name,
@@ -11238,6 +11239,7 @@ var ERDiagramService = class {
       name: column.name,
       type: column.type,
       isPrimaryKey: Boolean(column.isPrimaryKey),
+      ...column.comment ? { comment: column.comment } : {},
       ...foreignKeyColumns.has(column.name) ? { foreignKey: true } : {}
     }));
   }
