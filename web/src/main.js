@@ -7468,9 +7468,11 @@ function initEditor() {
   state.editorTabs = restored.tabs;
   state.activeEditorTabId = restored.activeId;
   const active = activeEditorTab();
+  const initialSql = isDefaultStatement(active?.sql) ? "" : (active?.sql || "");
+  if (active && active.sql !== initialSql) { active.sql = initialSql; }
   editor = createEditor({
     parent: dom.editorHost,
-    initial: active?.sql || "",
+    initial: initialSql,
     onChange: () => scheduleDraftSave(),
     onCursor: (line, column) => { dom.cursorPos.textContent = `${t("行")} ${line}${t("，")}${t("列")} ${column}`; },
     onRun: runSelectionOrStatement,

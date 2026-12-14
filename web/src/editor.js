@@ -24,13 +24,13 @@ const DIALECTS = {
 };
 
 /** CodeMirror 占位提示：只作为装饰层显示，不写入文档内容。 */
-const setPlaceholder = StateEffect.define();
+const setPlaceholderEffect = StateEffect.define();
 
 const placeholderField = StateField.define({
   create: () => "",
   update(value, tr) {
     for (const effect of tr.effects) {
-      if (effect.is(setPlaceholder)) { value = effect.value; }
+      if (effect.is(setPlaceholderEffect)) { value = effect.value; }
     }
     return value;
   },
@@ -66,15 +66,15 @@ const placeholderTheme = EditorView.theme({
 
 /** 在编辑器文档为空时显示占位提示；键入第一个字符后立即消失。 */
 const placeholderLayer = EditorView.decorations.compute(
-  ["state", placeholderField],
+  ["doc", placeholderField],
   state => {
     const text = state.field(placeholderField);
-    if (!text || state.doc.length) { return EditorView.decorations.none; }
+    if (!text || state.doc.length) { return Decoration.none; }
     const decoration = Decoration.widget({
       widget: new PlaceholderWidget(text),
       side: 1,
     });
-    return Decoration.set([decoration.range(0)]);
+    return Decoration.set([decoration.range(0)], true);
   },
 );
 
@@ -389,7 +389,7 @@ export function createEditor(options) {
 
   /** 更新占位提示；仅文档为空时显示，输入内容后立即隐藏。 */
   function setPlaceholder(text) {
-    view.dispatch({ effects: setPlaceholder.of(String(text || "")) });
+    view.dispatch({ effects: setPlaceholderEffect.of(String(text || "")) });
   }
 
   /** 在当前光标处插入文本；空编辑器直接替换。 */

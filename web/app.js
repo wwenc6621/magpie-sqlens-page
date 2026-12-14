@@ -26959,12 +26959,12 @@
     mssql: MSSQL,
     sqlite: SQLite
   };
-  var setPlaceholder = StateEffect.define();
+  var setPlaceholderEffect = StateEffect.define();
   var placeholderField = StateField.define({
     create: () => "",
     update(value, tr) {
       for (const effect of tr.effects) {
-        if (effect.is(setPlaceholder)) {
+        if (effect.is(setPlaceholderEffect)) {
           value = effect.value;
         }
       }
@@ -26995,17 +26995,17 @@
     }
   });
   var placeholderLayer = EditorView.decorations.compute(
-    ["state", placeholderField],
+    ["doc", placeholderField],
     (state2) => {
       const text2 = state2.field(placeholderField);
       if (!text2 || state2.doc.length) {
-        return EditorView.decorations.none;
+        return Decoration.none;
       }
       const decoration = Decoration.widget({
         widget: new PlaceholderWidget(text2),
         side: 1
       });
-      return Decoration.set([decoration.range(0)]);
+      return Decoration.set([decoration.range(0)], true);
     }
   );
   var SQL_KEYWORDS = /* @__PURE__ */ new Set([
@@ -27379,8 +27379,8 @@ ${match.trim().toUpperCase()} `);
         view.focus();
       }
     }
-    function setPlaceholder2(text2) {
-      view.dispatch({ effects: setPlaceholder2.of(String(text2 || "")) });
+    function setPlaceholder(text2) {
+      view.dispatch({ effects: setPlaceholderEffect.of(String(text2 || "")) });
     }
     function insert2(text2) {
       const value = String(text2 || "").trim();
@@ -27444,7 +27444,7 @@ ${match.trim().toUpperCase()} `);
       view,
       getValue,
       setValue,
-      setPlaceholder: setPlaceholder2,
+      setPlaceholder,
       insert: insert2,
       replaceSelection,
       setDialect,
@@ -41351,9 +41351,13 @@ ${text2}</tr>
     state.editorTabs = restored.tabs;
     state.activeEditorTabId = restored.activeId;
     const active = activeEditorTab();
+    const initialSql = isDefaultStatement(active?.sql) ? "" : active?.sql || "";
+    if (active && active.sql !== initialSql) {
+      active.sql = initialSql;
+    }
     editor = createEditor({
       parent: dom.editorHost,
-      initial: active?.sql || "",
+      initial: initialSql,
       onChange: () => scheduleDraftSave(),
       onCursor: (line, column) => {
         dom.cursorPos.textContent = `${t("\u884C")} ${line}${t("\uFF0C")}${t("\u5217")} ${column}`;
