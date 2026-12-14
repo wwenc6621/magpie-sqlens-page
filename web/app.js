@@ -34962,9 +34962,9 @@ ${text2}</tr>
       try {
         const ids = [...selected].join(",");
         const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
-        downloadText(result.filename, result.content, "application/json");
+        const file = await saveExportFile(result.filename, result.content);
         closeModal();
-        toast(`\u5DF2\u5BFC\u51FA ${result.count} \u6761\u8FDE\u63A5`, "ok");
+        toast(`\u5DF2\u5BFC\u51FA ${result.count} \u6761\u8FDE\u63A5\u5230 ${file.directory || "\u4E0B\u8F7D\u76EE\u5F55"}`, "ok");
       } catch (error) {
         toast(error.message || String(error), "err");
         button.disabled = false;
@@ -39052,17 +39052,6 @@ ${sql2.slice(0, 600)}${sql2.length > 600 ? "\u2026" : ""}`,
       return serializeInsert(set);
     }
     return serializeCsv(set, true);
-  }
-  function downloadText(filename, content2, mime) {
-    const blob = new Blob([content2], { type: `${mime};charset=utf-8` });
-    const url = URL.createObjectURL(blob);
-    const link2 = document.createElement("a");
-    link2.href = url;
-    link2.download = filename;
-    document.body.appendChild(link2);
-    link2.click();
-    link2.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1e3);
   }
   async function saveExportFile(filename, content2) {
     const response = await api("/export/results", {

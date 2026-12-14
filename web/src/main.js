@@ -2035,7 +2035,7 @@ function openExportConnections() {
     dom.modal.querySelector("#expSubmit").addEventListener("click", () => { void submit(); });
   };
 
-  /** 调用导出接口并触发浏览器下载。 */
+  /** 调用导出接口并写入本机下载目录。 */
   const submit = async () => {
     if (busy || !selected.size) { return; }
     busy = true;
@@ -2044,9 +2044,10 @@ function openExportConnections() {
     try {
       const ids = [...selected].join(",");
       const result = await api(`/connections/export?ids=${encodeURIComponent(ids)}&includePasswords=${includePasswords ? "true" : "false"}`);
-      downloadText(result.filename, result.content, "application/json");
+      // 与查询结果导出共用 daemon 写盘，避免受限 iframe 静默丢弃下载。
+      const file = await saveExportFile(result.filename, result.content);
       closeModal();
-      toast(`已导出 ${result.count} 条连接`, "ok");
+      toast(`已导出 ${result.count} 条连接到 ${file.directory || "下载目录"}`, "ok");
     } catch (error) {
       toast(error.message || String(error), "err");
       button.disabled = false;
@@ -6344,19 +6345,6 @@ function serializeResult(format) {
   if (format === "xml") { return serializeXml(set); }
   if (format === "sql") { return serializeInsert(set); }
   return serializeCsv(set, true);
-}
-
-/** 触发浏览器下载。 */
-function downloadText(filename, content, mime) {
-  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
