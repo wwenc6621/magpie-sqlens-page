@@ -40649,8 +40649,9 @@ ${text2}</tr>
         const last2 = state.lastTableClick;
         if (last2 && last2.schema === schema && last2.table === table && now - last2.at <= 400) {
           state.lastTableClick = null;
-          console.log(`[sqlens] \u53CC\u51FB\u5207\u6362\u8868\u5B57\u6BB5 ${schema}.${table}`);
-          void toggleTable(schema, table);
+          console.log(`[sqlens] \u53CC\u51FB\u6253\u5F00\u8868\u6570\u636E ${schema}.${table}`);
+          state.selectedTable = { schema, table };
+          void previewTable(schema, table);
           return;
         }
         state.lastTableClick = { schema, table, at: now };

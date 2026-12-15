@@ -2329,8 +2329,8 @@ async function toggleTable(schema, table) {
 /**
  * 仅选中表，不展开字段。
  *
- * 单击表行用于选中与复制表名，展开/收起字段改由双击触发，
- * 避免单击误展开导致列表跳动。
+ * 单击表行用于选中与复制表名，字段展开由折叠箭头触发，
+ * 双击表名则直接打开表数据，避免单击误展开导致列表跳动。
  */
 function selectTable(schema, table) {
   console.log(`[sqlens] 选中表 ${schema}.${table}`);
@@ -6659,15 +6659,16 @@ function wireRail() {
         return;
       }
       // 单击重绘会替换行节点，原生 dblclick 无法落在同一元素上，
-      // 因此按“同一张表 + 时间阈值”在 click 中判定双击，命中时展开/折叠字段。
+      // 因此按“同一张表 + 时间阈值”在 click 中判定双击，命中时打开表数据。
       const schema = target.dataset.schema;
       const table = target.dataset.table;
       const now = Date.now();
       const last = state.lastTableClick;
       if (last && last.schema === schema && last.table === table && now - last.at <= 400) {
         state.lastTableClick = null;
-        console.log(`[sqlens] 双击切换表字段 ${schema}.${table}`);
-        void toggleTable(schema, table);
+        console.log(`[sqlens] 双击打开表数据 ${schema}.${table}`);
+        state.selectedTable = { schema, table };
+        void previewTable(schema, table);
         return;
       }
       state.lastTableClick = { schema, table, at: now };
