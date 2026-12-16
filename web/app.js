@@ -1131,7 +1131,7 @@
     "SQL editor and console": "SQL \u7F16\u8F91\u5668\u4E0E\u63A7\u5236\u53F0",
     "AI assistant": "AI \u52A9\u624B",
     "Chat history": "\u5386\u53F2\u4F1A\u8BDD",
-    "Describe the query to generate. Enter to send, Shift+Enter for a new line": "\u63CF\u8FF0\u8981\u751F\u6210\u7684\u67E5\u8BE2\uFF0CEnter \u53D1\u9001\uFF0CShift+Enter \u6362\u884C",
+    "Describe the query to generate. Click the send button to submit": "\u63CF\u8FF0\u8981\u751F\u6210\u7684\u67E5\u8BE2\uFF0C\u70B9\u51FB\u53D1\u9001\u6309\u94AE\u63D0\u4EA4",
     "Close chat history": "\u5173\u95ED\u5386\u53F2\u4F1A\u8BDD",
     "Drag to resize the chat pane, double-click to reset": "\u62D6\u52A8\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6\uFF0C\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4",
     "Resize chat pane": "\u8C03\u6574\u5BF9\u8BDD\u680F\u5BBD\u5EA6",
@@ -32902,16 +32902,6 @@ ${text2}</tr>
           return;
         }
         requestSend();
-      });
-      els.compose.addEventListener("submit", (event) => {
-        event.preventDefault();
-        requestSend();
-      });
-      els.input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-          event.preventDefault();
-          requestSend();
-        }
       });
       els.input.addEventListener("input", () => {
         els.input.style.height = "auto";

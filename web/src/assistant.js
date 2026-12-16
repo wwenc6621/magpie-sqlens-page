@@ -654,8 +654,8 @@ export async function initAssistant(hooks) {
   /**
    * 触发一次发送并兜底展示失败原因。
    *
-   * 发送入口可能被沙箱宿主拦截表单提交，因此按钮、回车与表单提交统一
-   * 走这里；创建会话等前置请求失败时也必须有提示，不能静默结束。
+   * 发送入口仅由发送按钮点击触发，避免输入过程中误触回车发送；
+   * 创建会话等前置请求失败时也必须有提示，不能静默结束。
    */
   function requestSend() {
     void sendMessage().catch(error => {
@@ -668,7 +668,7 @@ export async function initAssistant(hooks) {
   async function sendMessage(messageText) {
     const content = String(messageText ?? els.input.value).trim();
     if (!content || state.sending || !state.enabled) { return; }
-    // 未连接数据库时不生成查询，按钮已置为禁用态，Enter 发送同样拦截。
+    // 未连接数据库时不生成查询，发送按钮已置为禁用态。
     if (!isDatabaseConnected()) {
       showNotice(connectionNotice());
       updateComposer();
@@ -1057,16 +1057,6 @@ export async function initAssistant(hooks) {
         return;
       }
       requestSend();
-    });
-    els.compose.addEventListener("submit", event => {
-      event.preventDefault();
-      requestSend();
-    });
-    els.input.addEventListener("keydown", event => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        requestSend();
-      }
     });
     els.input.addEventListener("input", () => {
       els.input.style.height = "auto";
