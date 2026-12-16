@@ -1144,7 +1144,7 @@ export const messages = Object.freeze({
   "SQL editor and console": "SQL 编辑器与控制台",
   "AI assistant": "AI 助手",
   "Chat history": "历史会话",
-  "Describe the query to generate. Enter to send, Shift+Enter for a new line": "描述要生成的查询，Enter 发送，Shift+Enter 换行",
+  "Describe the query to generate. Click the send button to submit": "描述要生成的查询，点击发送按钮提交",
   "Close chat history": "关闭历史会话",
   "Drag to resize the chat pane, double-click to reset": "拖动调整对话栏宽度，双击恢复默认",
   "Resize chat pane": "调整对话栏宽度",
