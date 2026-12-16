@@ -606,7 +606,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       String(body.sql ?? ''),
       {
         maxRows: typeof body.maxRows === 'number' ? body.maxRows : settings.get().maxRows,
-        timeoutMs: settings.get().timeoutMs,
         page: typeof body.page === 'number' ? body.page : undefined,
         pageSize: typeof body.pageSize === 'number' ? body.pageSize : undefined,
         filters: {
@@ -642,7 +641,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     const explain = await queries.explain(
       typeof body.connectionId === 'string' ? body.connectionId : undefined,
       String(body.sql ?? ''),
-      { timeoutMs: settings.get().timeoutMs },
     );
     sendJson(res, 200, explain);
     return;
@@ -658,7 +656,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       String(body.sql ?? ''),
       {
         maxRows: typeof body.maxRows === 'number' ? body.maxRows : settings.get().maxRows,
-        timeoutMs: settings.get().timeoutMs,
       },
     );
     sendJson(res, 200, { results });

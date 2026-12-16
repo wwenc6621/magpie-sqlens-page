@@ -168,3 +168,35 @@ test("服务端分页下推筛选与排序", async () => {
     "select * from t WHERE (status = 1) AND (`name` LIKE '%abc%' ESCAPE '!') ORDER BY `id` DESC\nLIMIT 11 OFFSET 10",
   );
 });
+
+/** 查询执行不再受旧 timeoutMs 参数约束。 */
+test("查询、批量执行与执行计划不应用旧超时参数", async () => {
+  const { driver } = createDriver("mysql", 1);
+  const result = {
+    columns: [],
+    rows: [[null, '{"query_block":{}}']],
+    affectedRows: 0,
+    executionTime: 1,
+    truncated: false,
+    messages: [],
+  };
+  const delay = () => new Promise(resolve => setTimeout(resolve, 20));
+
+  driver.query = async () => {
+    await delay();
+    return result;
+  };
+  driver.queryMultiple = async () => {
+    await delay();
+    return [result];
+  };
+  driver.cancelQuery = async () => {
+    throw new Error("legacy timeout must not cancel the query");
+  };
+
+  const service = await createService(driver);
+  await service.run("c1", "select * from t", { maxRows: 10, timeoutMs: 1 });
+  assert.equal((await service.runMultiple("c1", "select 1; select 2", { timeoutMs: 1 })).length, 1);
+  const explained = await service.explain("c1", "select * from t", { timeoutMs: 1 });
+  assert.equal(explained.driverType, "mysql");
+});

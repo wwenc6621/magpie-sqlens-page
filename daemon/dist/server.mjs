@@ -1685,7 +1685,11 @@ var ClickHouseDriver = class extends BaseDriver {
   async connect(config) {
     this.client = createClient(this.buildClientConfig(config));
     try {
-      await this.client.query({ query: "SELECT 1", format: "JSONEachRow" }).then((r) => r.text());
+      await this.client.query({
+        query: "SELECT 1",
+        format: "JSONEachRow",
+        abort_signal: AbortSignal.timeout(1e4)
+      }).then((r) => r.text());
     } catch (err) {
       await this.client.close().catch(() => {
       });
@@ -2009,7 +2013,7 @@ var ClickHouseDriver = class extends BaseDriver {
       username: config.username || "default",
       password: config.password || "",
       database: config.database || void 0,
-      request_timeout: 3e4
+      request_timeout: 0
     };
   }
   /**
@@ -2229,7 +2233,7 @@ ${JSON.stringify(doc)}`);
   async connect(config) {
     this.client = createEsClient(this.buildClientOptions(config));
     try {
-      const info = await this.client.info();
+      const info = await this.client.info({}, { requestTimeout: 1e4 });
       this.clusterName = info.cluster_name || "elasticsearch";
     } catch (err) {
       await this.client.close().catch(() => {
@@ -2252,7 +2256,7 @@ ${JSON.stringify(doc)}`);
   async testConnection(config) {
     let testClient = null;
     try {
-      testClient = createEsClient(this.buildClientOptions(config));
+      testClient = createEsClient({ ...this.buildClientOptions(config), requestTimeout: 1e4 });
       const info = await testClient.info();
       const version = info.version?.number || "unknown";
       let clusterStatus = "";
@@ -2502,7 +2506,7 @@ ${JSON.stringify(body)}`);
     const node = config.host.startsWith("http") ? `${config.host.replace(/\/$/, "")}:${config.port}` : `http://${config.host}:${config.port}`;
     const options = {
       node,
-      requestTimeout: driverSettingOrOption("es.requestTimeout", config.options?.requestTimeout, 3e4)
+      requestTimeout: 0
     };
     const cloudId = typeof config.options?.cloudId === "string" ? config.options.cloudId.trim() : "";
     if (cloudId) {
@@ -4296,7 +4300,7 @@ ${stmt}`);
       password: config.password || "",
       database: config.database || void 0,
       connectionTimeout: 1e4,
-      requestTimeout: driverSettingOrOption("mssql.requestTimeout", config.options?.requestTimeout, 3e4),
+      requestTimeout: 0,
       options,
       ...authentication ? { authentication } : {}
     };
@@ -7915,7 +7919,6 @@ var QueryService = class {
         throw new Error(verdict.reason || "Statement blocked by security policy");
       }
     }
-    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6e4;
     const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0 ? Math.floor(Number(options.maxRows)) : 1e3;
     const started = Date.now();
     let executedSql = trimmed;
@@ -7958,7 +7961,7 @@ LIMIT ${pageSize + 1} OFFSET ${offset}`;
     }
     let result;
     try {
-      result = await this.withTimeout(entry.driver.query(executedSql), timeoutMs, () => entry.driver.cancelQuery());
+      result = await entry.driver.query(executedSql);
     } catch (error) {
       this.logger.logError(`Query failed on ${entry.config.name}`, error);
       throw error;
@@ -8178,15 +8181,10 @@ LIMIT ${pageSize + 1} OFFSET ${offset}`;
         throw new Error(verdict.reason || "Statement blocked by security policy");
       }
     }
-    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6e4;
     const started = Date.now();
     let results;
     try {
-      results = await this.withTimeout(
-        entry.driver.queryMultiple(text),
-        timeoutMs,
-        () => entry.driver.cancelQuery()
-      );
+      results = await entry.driver.queryMultiple(text);
     } catch (error) {
       this.logger.logError(`Batch execution failed on ${entry.config.name}`, error);
       throw error;
@@ -8208,9 +8206,8 @@ LIMIT ${pageSize + 1} OFFSET ${offset}`;
       throw new Error("SQL is empty");
     }
     const driverType = entry.driver.driverType;
-    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6e4;
     const started = Date.now();
-    const runSql = (statement) => this.withTimeout(entry.driver.query(statement), timeoutMs, () => entry.driver.cancelQuery());
+    const runSql = (statement) => entry.driver.query(statement);
     const textPlan = (result) => result.rows.map((row) => row.map((value) => String(value)).join(" | ")).join("\n");
     try {
       let plan;
@@ -8278,23 +8275,6 @@ LIMIT ${pageSize + 1} OFFSET ${offset}`;
     const entry = this.connections.getDriver(connectionId);
     await entry.driver.cancelQuery();
   }
-  /** 超过时限后触发驱动取消，并把超时错误抛给调用方。 */
-  async withTimeout(task, timeoutMs, cancel) {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        void cancel().catch(() => void 0);
-        reject(new Error(`Query timed out after ${timeoutMs} ms`));
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([task, timeout]);
-    } finally {
-      if (timer) {
-        clearTimeout(timer);
-      }
-    }
-  }
 };
 
 // daemon/src/services/settings.ts
@@ -8306,7 +8286,6 @@ var DEFAULTS = {
   allowWrite: false,
   allowDdl: false,
   maxRows: 1e3,
-  timeoutMs: 6e4,
   maskSensitiveColumns: true,
   safeMode: true,
   autoSaveQueries: false,
@@ -8372,9 +8351,6 @@ var SettingsService = class {
     }
     if (!Number.isFinite(next.maxRows) || next.maxRows < 1) {
       next.maxRows = DEFAULTS.maxRows;
-    }
-    if (!Number.isFinite(next.timeoutMs) || next.timeoutMs < 1e3) {
-      next.timeoutMs = DEFAULTS.timeoutMs;
     }
     if (!Number.isFinite(next.defaultRowsPerPage) || next.defaultRowsPerPage < 10) {
       next.defaultRowsPerPage = DEFAULTS.defaultRowsPerPage;
@@ -11987,7 +11963,6 @@ async function executeTool(name, args, ctx) {
       assertSqlTablesAllowed(ctx, String(args.sql ?? ""));
       return ctx.queries.run(connectionId, String(args.sql ?? ""), {
         maxRows: typeof args.maxRows === "number" ? args.maxRows : ctx.settings.get().maxRows,
-        timeoutMs: ctx.settings.get().timeoutMs,
         guard: { readOnly: true, allowWrite: false }
       });
     case "write_query": {
@@ -11995,7 +11970,6 @@ async function executeTool(name, args, ctx) {
       assertSqlTablesAllowed(ctx, String(args.sql ?? ""));
       return ctx.queries.run(connectionId, String(args.sql ?? ""), {
         maxRows: settings2.maxRows,
-        timeoutMs: settings2.timeoutMs,
         guard: {
           readOnly: false,
           allowWrite: settings2.allowWrite,
@@ -13675,7 +13649,6 @@ async function handle(req, res) {
       String(body.sql ?? ""),
       {
         maxRows: typeof body.maxRows === "number" ? body.maxRows : settings.get().maxRows,
-        timeoutMs: settings.get().timeoutMs,
         page: typeof body.page === "number" ? body.page : void 0,
         pageSize: typeof body.pageSize === "number" ? body.pageSize : void 0,
         filters: {
@@ -13708,8 +13681,7 @@ async function handle(req, res) {
     const body = await readJson(req);
     const explain = await queries.explain(
       typeof body.connectionId === "string" ? body.connectionId : void 0,
-      String(body.sql ?? ""),
-      { timeoutMs: settings.get().timeoutMs }
+      String(body.sql ?? "")
     );
     sendJson(res, 200, explain);
     return;
@@ -13722,8 +13694,7 @@ async function handle(req, res) {
       id,
       String(body.sql ?? ""),
       {
-        maxRows: typeof body.maxRows === "number" ? body.maxRows : settings.get().maxRows,
-        timeoutMs: settings.get().timeoutMs
+        maxRows: typeof body.maxRows === "number" ? body.maxRows : settings.get().maxRows
       }
     );
     sendJson(res, 200, { results });

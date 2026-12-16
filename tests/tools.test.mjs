@@ -22,7 +22,6 @@ function createContext(options = {}) {
     allowWrite: false,
     allowDdl: false,
     maxRows: 100,
-    timeoutMs: 5_000,
     maskSensitiveColumns: true,
     mcpAllowedConnections: [],
     mcpBlockedTables: [],
@@ -295,6 +294,7 @@ test("run_query 强制只读并传递行数上限", async () => {
   assert.equal(calls.run.id, "c1");
   assert.equal(calls.run.sql, "select 1");
   assert.equal(calls.run.options.maxRows, 20);
+  assert.equal("timeoutMs" in calls.run.options, false);
   assert.deepEqual(calls.run.options.guard, { readOnly: true, allowWrite: false });
 
   await executeTool("run_query", { connectionId: "c1", sql: "select 2" }, ctx);
@@ -314,6 +314,7 @@ test("write_query 传递写权限设置", async () => {
     allowWrite: true,
     allowDdl: true,
   });
+  assert.equal("timeoutMs" in calls.run.options, false);
 });
 
 /** 未知工具与缺少必填参数应给出可读错误。 */

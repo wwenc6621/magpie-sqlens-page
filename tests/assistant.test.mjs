@@ -323,7 +323,6 @@ async function createAssistant(dir, settings = {}) {
           allowWrite: false,
           allowDdl: false,
           maxRows: 100,
-          timeoutMs: 1000,
           ...settings,
         }),
       },

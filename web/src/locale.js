@@ -491,8 +491,6 @@ export const messages = Object.freeze({
   "Uppercase the SQL keyword just typed after a space, parenthesis, or comma.": "输入空格、括号或逗号后，把刚输入的 SQL 关键字转为大写。",
   "Default row limit": "默认行数上限",
   "Default maximum rows returned by tools and queries.": "工具与查询的默认最大返回行数。",
-  "Query timeout (ms)": "查询超时（毫秒）",
-  "Cancel the query after this time. Minimum 1000.": "超过该时间后取消查询，最小 1000。",
   "Result rows per page": "结果每页行数",
   "Default rows per page in the result grid. Minimum 10.": "结果表格默认每页展示的行数，最小 10。",
   "Redis scan batch size": "Redis 扫描批量",

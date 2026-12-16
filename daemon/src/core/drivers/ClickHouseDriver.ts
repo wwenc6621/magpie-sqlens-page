@@ -53,7 +53,11 @@ export class ClickHouseDriver extends BaseDriver {
     this.client = createClient(this.buildClientConfig(config));
     try {
       // Cheap round-trip to validate credentials/URL before declaring success.
-      await this.client.query({ query: 'SELECT 1', format: 'JSONEachRow' }).then(r => r.text());
+      await this.client.query({
+        query: 'SELECT 1',
+        format: 'JSONEachRow',
+        abort_signal: AbortSignal.timeout(10_000),
+      }).then(r => r.text());
     } catch (err) {
       await this.client.close().catch(() => {});
       this.client = null;
@@ -422,7 +426,7 @@ export class ClickHouseDriver extends BaseDriver {
       username: config.username || 'default',
       password: config.password || '',
       database: config.database || undefined,
-      request_timeout: 30_000,
+      request_timeout: 0,
     };
   }
 
