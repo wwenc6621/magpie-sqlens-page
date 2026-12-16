@@ -408,7 +408,7 @@ npx tsc --noEmit
 - 不提交 git，不创建分支。
 - 保留原有注释；每个方法写方法注释；关键位置打印日志。
 - 不可删除的 DOM id：
-  `btnCancel btnRun consoleBody consoleMeta cursorPos editorDialect editorHost editorTarget globalDot globalStatus legacyConsole limitSelect modal modalScrim railConnections railFilter railMeta railSaved railSchema railStack reactResultsRoot tabHistory tabLogs tabResult toasts`
+  `btnRun consoleBody consoleMeta cursorPos editorDialect editorHost editorTarget globalDot globalStatus legacyConsole limitSelect modal modalScrim railConnections railFilter railMeta railSaved railSchema railStack reactResultsRoot tabHistory tabLogs tabResult toasts`
 - 桥接层另用 `btnSaveQuery`。
 - 不安装 LibreOffice。
 - 文档与界面文案使用书面语，结论先行，篇幅克制。

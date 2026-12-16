@@ -34485,6 +34485,7 @@ ${text2}</tr>
     edit: '<path d="M12.4 3.9l3.7 3.7-8.3 8.3-4.2.5.5-4.2z"/>',
     insert: '<path d="M7.5 5.5L4 9l3.5 3.5M12.5 5.5L16 9l-3.5 3.5"/><path d="M10 3.5v11"/>',
     play: '<path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/>',
+    stop: '<rect x="5.5" y="5.5" width="9" height="9" rx="1"/>',
     copy: '<rect x="7" y="7" width="8.4" height="9" rx="1.6"/><path d="M12.4 7V5.6A1.6 1.6 0 0 0 10.8 4H5.6A1.6 1.6 0 0 0 4 5.6v7.2a1.6 1.6 0 0 0 1.6 1.6H7"/>',
     close: '<path d="M5 5l10 10M15 5L5 15"/>',
     search: '<circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>',
@@ -34794,6 +34795,34 @@ ${text2}</tr>
     document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
       node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
     });
+    updateRunButton();
+  }
+  function updateRunButton(running = state.query.running) {
+    const button = dom.btnRun;
+    if (!button) {
+      return;
+    }
+    const mode = running ? "running" : "idle";
+    const changed = button.dataset.mode !== mode;
+    button.dataset.mode = mode;
+    button.classList.toggle("stop", running);
+    const iconNode = button.querySelector("[data-run-icon]");
+    if (iconNode) {
+      iconNode.innerHTML = PATHS[running ? "stop" : "play"];
+    }
+    const labelNode = button.querySelector("[data-run-label]");
+    if (labelNode) {
+      labelNode.textContent = t(running ? "\u53D6\u6D88" : "\u8FD0\u884C");
+    }
+    const shortcut = button.querySelector("kbd");
+    if (shortcut) {
+      shortcut.hidden = running;
+    }
+    button.title = running ? t("\u53D6\u6D88\u5F53\u524D\u67E5\u8BE2") : t("\u8FD0\u884C\u9009\u533A\u6216\u5F53\u524D\u8BED\u53E5\uFF08\u2318\u21B5 \u6216 \u2318R\uFF09\uFF0C\u5168\u90E8\u6267\u884C\uFF08\u21E7\u2318\u21B5\uFF09");
+    button.setAttribute("aria-label", running ? t("\u53D6\u6D88\u5F53\u524D\u67E5\u8BE2") : t("\u8FD0\u884C"));
+    if (changed) {
+      console.info("[sqlens] run button mode", mode);
+    }
   }
   function activeConnection() {
     return state.connections.find((item) => item.id === state.activeId) || state.connections.find((item) => item.connected) || null;
@@ -38304,8 +38333,7 @@ ${text2}</tr>
     resetResultView();
     state.consoleTab = "result";
     state.query.controller = new AbortController();
-    dom.btnRun.disabled = true;
-    dom.btnCancel.hidden = false;
+    updateRunButton(true);
     dom.consoleMeta.textContent = t("\u6267\u884C\u4E2D\u2026");
     setStatus("run", t("\u67E5\u8BE2\u6267\u884C\u4E2D"));
     renderConsole();
@@ -38431,8 +38459,7 @@ ${text2}</tr>
     } finally {
       state.query.running = false;
       state.query.controller = null;
-      dom.btnRun.disabled = false;
-      dom.btnCancel.hidden = true;
+      updateRunButton(false);
       renderConsole();
       updateContext();
     }
@@ -40790,13 +40817,14 @@ ${text2}</tr>
       event.preventDefault();
     }, { passive: false });
     $("btnRun").addEventListener("click", () => {
+      if (state.query.running) {
+        void cancelQuery();
+        return;
+      }
       runSelectionOrStatement();
     });
     $("btnExplain").addEventListener("click", () => {
       void explainQuery();
-    });
-    $("btnCancel").addEventListener("click", () => {
-      void cancelQuery();
     });
     $("btnFormat").addEventListener("click", () => {
       editor.format();

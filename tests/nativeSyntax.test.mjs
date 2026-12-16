@@ -231,3 +231,16 @@ test("发送仅支持点击按钮，不绑定回车快捷键", () => {
   assert.doesNotMatch(source, /els\.compose\.addEventListener\("submit"/);
   assert.doesNotMatch(html, /Enter 发送|Shift\+Enter 换行/);
 });
+
+/** 编辑器运行与取消必须共用同一按钮，并在执行中按当前状态切换文案。 */
+test("编辑器运行与取消共用同一按钮", () => {
+  const html = sourceOf("web/index.html");
+  const source = mainSource();
+  assert.doesNotMatch(html, /id="btnCancel"/);
+  assert.match(html, /id="btnRun"[\s\S]*data-run-icon[\s\S]*data-run-label/);
+  assert.match(source, /function updateRunButton\(running = state\.query\.running\)/);
+  assert.match(source, /updateRunButton\(true\);/);
+  assert.match(source, /updateRunButton\(false\);/);
+  assert.match(source, /\$\("btnRun"\)\.addEventListener\("click", \(\) => \{[\s\S]*?if \(state\.query\.running\) \{[\s\S]*?void cancelQuery\(\);[\s\S]*?runSelectionOrStatement\(\);/);
+  assert.doesNotMatch(source, /dom\.btnCancel|\$\("btnCancel"\)/);
+});
