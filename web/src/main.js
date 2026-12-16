@@ -57,6 +57,7 @@ const PATHS = {
   edit: '<path d="M12.4 3.9l3.7 3.7-8.3 8.3-4.2.5.5-4.2z"/>',
   insert: '<path d="M7.5 5.5L4 9l3.5 3.5M12.5 5.5L16 9l-3.5 3.5"/><path d="M10 3.5v11"/>',
   play: '<path d="M6.4 4.6a1 1 0 0 1 1.5-.87l7 5.4a1 1 0 0 1 0 1.74l-7 5.4a1 1 0 0 1-1.5-.87V4.6z"/>',
+  stop: '<rect x="5.5" y="5.5" width="9" height="9" rx="1"/>',
   copy: '<rect x="7" y="7" width="8.4" height="9" rx="1.6"/><path d="M12.4 7V5.6A1.6 1.6 0 0 0 10.8 4H5.6A1.6 1.6 0 0 0 4 5.6v7.2a1.6 1.6 0 0 0 1.6 1.6H7"/>',
   close: '<path d="M5 5l10 10M15 5L5 15"/>',
   search: '<circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.2 3.2"/>',
@@ -436,6 +437,33 @@ function translateStaticShell() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach(node => {
     node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
   });
+  updateRunButton();
+}
+
+/**
+ * 同步编辑器主按钮的运行与取消状态。
+ *
+ * 空闲时显示运行图标、运行文案和快捷键；执行中切换为停止图标与取消文案，
+ * 并保持同一按钮可点击，由点击事件决定执行新查询或取消当前查询。
+ */
+function updateRunButton(running = state.query.running) {
+  const button = dom.btnRun;
+  if (!button) { return; }
+  const mode = running ? "running" : "idle";
+  const changed = button.dataset.mode !== mode;
+  button.dataset.mode = mode;
+  button.classList.toggle("stop", running);
+  const iconNode = button.querySelector("[data-run-icon]");
+  if (iconNode) { iconNode.innerHTML = PATHS[running ? "stop" : "play"]; }
+  const labelNode = button.querySelector("[data-run-label]");
+  if (labelNode) { labelNode.textContent = t(running ? "取消" : "运行"); }
+  const shortcut = button.querySelector("kbd");
+  if (shortcut) { shortcut.hidden = running; }
+  button.title = running
+    ? t("取消当前查询")
+    : t("运行选区或当前语句（⌘↵ 或 ⌘R），全部执行（⇧⌘↵）");
+  button.setAttribute("aria-label", running ? t("取消当前查询") : t("运行"));
+  if (changed) { console.info("[sqlens] run button mode", mode); }
 }
 
 /** 当前活动连接；没有活动连接时退回第一个已连接连接。 */
@@ -4200,8 +4228,7 @@ async function runQuery(sqlOverride, options = {}) {
   resetResultView();
   state.consoleTab = "result";
   state.query.controller = new AbortController();
-  dom.btnRun.disabled = true;
-  dom.btnCancel.hidden = false;
+  updateRunButton(true);
   dom.consoleMeta.textContent = t("执行中…");
   setStatus("run", t("查询执行中"));
   renderConsole();
@@ -4334,8 +4361,7 @@ async function runQuery(sqlOverride, options = {}) {
   } finally {
     state.query.running = false;
     state.query.controller = null;
-    dom.btnRun.disabled = false;
-    dom.btnCancel.hidden = true;
+    updateRunButton(false);
     renderConsole();
     updateContext();
   }
@@ -6784,10 +6810,15 @@ function wireWorkbench() {
     host.scrollLeft += event.deltaY;
     event.preventDefault();
   }, { passive: false });
-  // 运行按钮与快捷键保持一致：有选区时只执行选区，否则执行光标所在语句。
-  $("btnRun").addEventListener("click", () => { runSelectionOrStatement(); });
+  // 运行与取消共用主按钮：执行中点击取消查询，空闲时运行选区或当前语句。
+  $("btnRun").addEventListener("click", () => {
+    if (state.query.running) {
+      void cancelQuery();
+      return;
+    }
+    runSelectionOrStatement();
+  });
   $("btnExplain").addEventListener("click", () => { void explainQuery(); });
-  $("btnCancel").addEventListener("click", () => { void cancelQuery(); });
   $("btnFormat").addEventListener("click", () => { editor.format(); });
   $("btnSaveQuery").addEventListener("click", () => { saveCurrentQuery(); });
   $("btnDashboard")?.addEventListener("click", () => { void openReactDashboard(); });

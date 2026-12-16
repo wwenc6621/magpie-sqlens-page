@@ -187,6 +187,9 @@ svg { display: block; }
 .btn:hover { background: var(--surface-3); }
 .btn.primary { background: var(--accent); color: var(--accent-fg); }
 .btn.primary:hover { filter: brightness(1.07); }
+/* 执行中的主按钮切换为次级底色，与正常运行态明确区分。 */
+.btn.primary.stop { background: var(--surface-2); color: var(--fg); }
+.btn.primary.stop:hover { background: var(--surface-3); filter: none; }
 .btn.ghost { background: none; color: var(--muted); }
 .btn.ghost:hover { background: var(--surface-2); color: var(--fg); }
 .btn.danger { color: var(--red); }
