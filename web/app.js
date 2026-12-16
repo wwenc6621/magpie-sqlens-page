@@ -32224,6 +32224,10 @@ ${text2}</tr>
     function selectedModel() {
       return els.model.value || state2.models[0]?.id || "";
     }
+    function resizeInput() {
+      els.input.style.height = "auto";
+      els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
+    }
     function updateComposer() {
       const connected = isDatabaseConnected();
       if (connected && els.notice.textContent === connectionNotice()) {
@@ -32546,7 +32550,9 @@ ${text2}</tr>
       state2.sending = true;
       state2.controller = new AbortController();
       els.input.value = "";
+      resizeInput();
       updateComposer();
+      console.info("[sqlens] AI \u8F93\u5165\u6846\u5DF2\u6E05\u7A7A\u5E76\u6062\u590D\u9ED8\u8BA4\u9AD8\u5EA6");
       showNotice("");
       await syncConversationMeta();
       const userMessage = {
@@ -32845,6 +32851,7 @@ ${text2}</tr>
       const sample = event.target.closest?.("[data-sample]");
       if (sample) {
         els.input.value = sample.dataset.sample || "";
+        resizeInput();
         els.input.focus();
         return;
       }
@@ -32902,8 +32909,7 @@ ${text2}</tr>
         requestSend();
       });
       els.input.addEventListener("input", () => {
-        els.input.style.height = "auto";
-        els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
+        resizeInput();
       });
       els.messages.addEventListener("click", onMessagesClick);
       els.historyList.addEventListener("click", onHistoryClick);
