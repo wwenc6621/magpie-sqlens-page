@@ -320,6 +320,16 @@ export async function initAssistant(hooks) {
     return els.model.value || state.models[0]?.id || "";
   }
 
+  /**
+   * 按输入内容同步文本框高度。
+   *
+   * 输入事件与程序化赋值共用这一入口；内容清空后可恢复到 CSS 默认高度。
+   */
+  function resizeInput() {
+    els.input.style.height = "auto";
+    els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
+  }
+
   /** 更新发送按钮与输入框状态。 */
   function updateComposer() {
     const connected = isDatabaseConnected();
@@ -695,7 +705,9 @@ export async function initAssistant(hooks) {
     state.sending = true;
     state.controller = new AbortController();
     els.input.value = "";
+    resizeInput();
     updateComposer();
+    console.info("[sqlens] AI 输入框已清空并恢复默认高度");
     showNotice("");
     await syncConversationMeta();
 
@@ -1005,6 +1017,7 @@ export async function initAssistant(hooks) {
     const sample = event.target.closest?.("[data-sample]");
     if (sample) {
       els.input.value = sample.dataset.sample || "";
+      resizeInput();
       els.input.focus();
       return;
     }
@@ -1058,10 +1071,7 @@ export async function initAssistant(hooks) {
       }
       requestSend();
     });
-    els.input.addEventListener("input", () => {
-      els.input.style.height = "auto";
-      els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
-    });
+    els.input.addEventListener("input", () => { resizeInput(); });
     els.messages.addEventListener("click", onMessagesClick);
     els.historyList.addEventListener("click", onHistoryClick);
     els.historyList.addEventListener("scroll", () => {

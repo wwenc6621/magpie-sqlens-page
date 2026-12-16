@@ -232,6 +232,15 @@ test("发送仅支持点击按钮，不绑定回车快捷键", () => {
   assert.doesNotMatch(html, /Enter 发送|Shift\+Enter 换行/);
 });
 
+/** 发送清空输入后必须同步收缩输入框，避免保持此前的最大高度。 */
+test("AI 发送后恢复输入框高度", () => {
+  const source = assistantSource();
+  assert.match(source, /function resizeInput\(\)/);
+  assert.match(source, /els\.input\.addEventListener\("input", \(\) => \{ resizeInput\(\); \}\);/);
+  assert.match(source, /els\.input\.value = "";\s*resizeInput\(\);\s*updateComposer\(\);/);
+  assert.match(source, /els\.input\.value = sample\.dataset\.sample \|\| "";\s*resizeInput\(\);/);
+});
+
 /** 编辑器运行与取消必须共用同一按钮，并在执行中按当前状态切换文案。 */
 test("编辑器运行与取消共用同一按钮", () => {
   const html = sourceOf("web/index.html");
