@@ -138,7 +138,7 @@ Sqlens 在 Magpie Agents 页面出现独立条目，可单独启用、选择模�
 ### 约束
 
 1. 工具轮次上限 100 次。达到上限后停止调用，提示「已达到工具调用上限」，并输出当前结论。工具标签超过两行时自动折叠，可展开查看全部。
-2. `run_query` 仅用于结果验证；`write_query` 与 MCP 共用 `daemon/src/services/settings.ts` 的 `readOnly`、`allowWrite`、`allowDdl`、`maxRows`、`timeoutMs`，以及 `mcpAllowedConnections`、`mcpBlockedTables`。`readOnly` 优先，`allowWrite` 与 `allowDdl` 分别控制数据写入和结构变更。命中限制时返回 blocked，由模型改写语句，不绕过。
+2. `run_query` 仅用于结果验证；`write_query` 与 MCP 共用 `daemon/src/services/settings.ts` 的 `readOnly`、`allowWrite`、`allowDdl`、`maxRows`，以及 `mcpAllowedConnections`、`mcpBlockedTables`。`readOnly` 优先，`allowWrite` 与 `allowDdl` 分别控制数据写入和结构变更。命中限制时返回 blocked，由模型改写语句，不绕过。
 3. 回填模型的结果截断为列名、前 20 行与总行数；完整结果写入 AI 活动。
 4. 每次工具调用记录 `AiActivityService`，`client` 标记为 `Sqlens AI`，包含工具名、连接、SQL、行数、耗时、成功状态与拦截原因。
 5. 关键节点打印日志：对话开始、模型选择、工具调用、轮次计数、上游中断、错误。

@@ -478,8 +478,6 @@
     "Uppercase the SQL keyword just typed after a space, parenthesis, or comma.": "\u8F93\u5165\u7A7A\u683C\u3001\u62EC\u53F7\u6216\u9017\u53F7\u540E\uFF0C\u628A\u521A\u8F93\u5165\u7684 SQL \u5173\u952E\u5B57\u8F6C\u4E3A\u5927\u5199\u3002",
     "Default row limit": "\u9ED8\u8BA4\u884C\u6570\u4E0A\u9650",
     "Default maximum rows returned by tools and queries.": "\u5DE5\u5177\u4E0E\u67E5\u8BE2\u7684\u9ED8\u8BA4\u6700\u5927\u8FD4\u56DE\u884C\u6570\u3002",
-    "Query timeout (ms)": "\u67E5\u8BE2\u8D85\u65F6\uFF08\u6BEB\u79D2\uFF09",
-    "Cancel the query after this time. Minimum 1000.": "\u8D85\u8FC7\u8BE5\u65F6\u95F4\u540E\u53D6\u6D88\u67E5\u8BE2\uFF0C\u6700\u5C0F 1000\u3002",
     "Result rows per page": "\u7ED3\u679C\u6BCF\u9875\u884C\u6570",
     "Default rows per page in the result grid. Minimum 10.": "\u7ED3\u679C\u8868\u683C\u9ED8\u8BA4\u6BCF\u9875\u5C55\u793A\u7684\u884C\u6570\uFF0C\u6700\u5C0F 10\u3002",
     "Redis scan batch size": "Redis \u626B\u63CF\u6279\u91CF",
@@ -39982,7 +39980,6 @@ ${text2}</tr>
       ${switchField("autoSaveQueries", t("\u81EA\u52A8\u6536\u85CF SQL"), t("\u6BCF\u6B21\u8FD0\u884C\u524D\u628A\u5F53\u524D SQL \u5199\u5165\u6536\u85CF\u76EE\u5F55\uFF1B\u540C\u4E00\u8FDE\u63A5\u4E0B\u76F8\u540C SQL \u4E0D\u91CD\u590D\u4FDD\u5B58\u3002"), settings.autoSaveQueries)}
       ${switchField("autoUppercaseKeywords", t("\u81EA\u52A8\u5927\u5199\u5173\u952E\u5B57"), t("\u8F93\u5165\u7A7A\u683C\u3001\u62EC\u53F7\u6216\u9017\u53F7\u540E\uFF0C\u628A\u521A\u8F93\u5165\u7684 SQL \u5173\u952E\u5B57\u8F6C\u4E3A\u5927\u5199\u3002"), settings.autoUppercaseKeywords)}
       ${numberField("maxRows", t("\u9ED8\u8BA4\u884C\u6570\u4E0A\u9650"), t("\u5DE5\u5177\u4E0E\u67E5\u8BE2\u7684\u9ED8\u8BA4\u6700\u5927\u8FD4\u56DE\u884C\u6570\u3002"), settings.maxRows, 1)}
-      ${numberField("timeoutMs", t("\u67E5\u8BE2\u8D85\u65F6\uFF08\u6BEB\u79D2\uFF09"), t("\u8D85\u8FC7\u8BE5\u65F6\u95F4\u540E\u53D6\u6D88\u67E5\u8BE2\uFF0C\u6700\u5C0F 1000\u3002"), settings.timeoutMs, 1e3)}
       ${numberField("defaultRowsPerPage", t("\u7ED3\u679C\u6BCF\u9875\u884C\u6570"), t("\u7ED3\u679C\u8868\u683C\u9ED8\u8BA4\u6BCF\u9875\u5C55\u793A\u7684\u884C\u6570\uFF0C\u6700\u5C0F 10\u3002"), settings.defaultRowsPerPage, 10)}
       ${numberField("redisScanCount", t("Redis \u626B\u63CF\u6279\u91CF"), t("Redis \u6D4F\u89C8\u952E\u65F6\u6BCF\u6279 SCAN \u7684\u6570\u91CF\u3002"), settings.redisScanCount, 1)}
       ${numberField("redisMaxValuePreview", t("Redis \u503C\u9884\u89C8\u5B57\u8282"), t("Redis \u5B57\u7B26\u4E32\u503C\u5728\u7ED3\u679C\u4E2D\u6700\u591A\u5C55\u793A\u7684\u5B57\u8282\u6570\u3002"), settings.redisMaxValuePreview, 0)}

@@ -11,8 +11,6 @@ export interface SqlensSettings {
   allowDdl: boolean;
   /** 单次查询返回的最大行数。 */
   maxRows: number;
-  /** 单次查询超时时间（毫秒）。 */
-  timeoutMs: number;
   /** 工具结果中的敏感列掩码。 */
   maskSensitiveColumns: boolean;
   /** 执行写语句前是否要求页面二次确认。 */
@@ -40,7 +38,6 @@ const DEFAULTS: SqlensSettings = {
   allowWrite: false,
   allowDdl: false,
   maxRows: 1000,
-  timeoutMs: 60_000,
   maskSensitiveColumns: true,
   safeMode: true,
   autoSaveQueries: false,
@@ -124,9 +121,6 @@ export class SettingsService {
     }
     if (!Number.isFinite(next.maxRows) || next.maxRows < 1) {
       next.maxRows = DEFAULTS.maxRows;
-    }
-    if (!Number.isFinite(next.timeoutMs) || next.timeoutMs < 1000) {
-      next.timeoutMs = DEFAULTS.timeoutMs;
     }
     if (!Number.isFinite(next.defaultRowsPerPage) || next.defaultRowsPerPage < 10) {
       next.defaultRowsPerPage = DEFAULTS.defaultRowsPerPage;

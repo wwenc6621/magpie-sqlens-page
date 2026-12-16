@@ -29,7 +29,6 @@ test("缺失设置文件时返回安全默认值", async () => {
     allowWrite: false,
     allowDdl: false,
     maxRows: 1000,
-    timeoutMs: 60_000,
     maskSensitiveColumns: true,
     safeMode: true,
     autoSaveQueries: false,
@@ -50,7 +49,7 @@ test("保存设置并持久化", async () => {
 
   assert.equal(saved.allowWrite, true);
   assert.equal(saved.maxRows, 50);
-  assert.equal(saved.timeoutMs, 5_000);
+  assert.equal(saved.timeoutMs, undefined);
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), saved);
 
   const { SettingsService } = await importTs("daemon/src/services/settings.ts");
@@ -77,7 +76,7 @@ test("数值下限保护", async () => {
   const { settings } = await createSettings();
   const saved = settings.save({ maxRows: 0, timeoutMs: 10 });
   assert.equal(saved.maxRows, 1000);
-  assert.equal(saved.timeoutMs, 60_000);
+  assert.equal(saved.timeoutMs, undefined);
 });
 
 /** 配置文件损坏时应回退默认值，并在下次保存时重写。 */

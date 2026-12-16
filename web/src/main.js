@@ -5987,7 +5987,6 @@ async function openSettings() {
       ${switchField("autoSaveQueries", t("自动收藏 SQL"), t("每次运行前把当前 SQL 写入收藏目录；同一连接下相同 SQL 不重复保存。"), settings.autoSaveQueries)}
       ${switchField("autoUppercaseKeywords", t("自动大写关键字"), t("输入空格、括号或逗号后，把刚输入的 SQL 关键字转为大写。"), settings.autoUppercaseKeywords)}
       ${numberField("maxRows", t("默认行数上限"), t("工具与查询的默认最大返回行数。"), settings.maxRows, 1)}
-      ${numberField("timeoutMs", t("查询超时（毫秒）"), t("超过该时间后取消查询，最小 1000。"), settings.timeoutMs, 1000)}
       ${numberField("defaultRowsPerPage", t("结果每页行数"), t("结果表格默认每页展示的行数，最小 10。"), settings.defaultRowsPerPage, 10)}
       ${numberField("redisScanCount", t("Redis 扫描批量"), t("Redis 浏览键时每批 SCAN 的数量。"), settings.redisScanCount, 1)}
       ${numberField("redisMaxValuePreview", t("Redis 值预览字节"), t("Redis 字符串值在结果中最多展示的字节数。"), settings.redisMaxValuePreview, 0)}

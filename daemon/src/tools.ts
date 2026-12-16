@@ -503,7 +503,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       assertSqlTablesAllowed(ctx, String(args.sql ?? ''));
       return ctx.queries.run(connectionId, String(args.sql ?? ''), {
         maxRows: typeof args.maxRows === 'number' ? args.maxRows : ctx.settings.get().maxRows,
-        timeoutMs: ctx.settings.get().timeoutMs,
         guard: { readOnly: true, allowWrite: false },
       });
     case 'write_query': {
@@ -511,7 +510,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       assertSqlTablesAllowed(ctx, String(args.sql ?? ''));
       return ctx.queries.run(connectionId, String(args.sql ?? ''), {
         maxRows: settings.maxRows,
-        timeoutMs: settings.timeoutMs,
         guard: {
           readOnly: false,
           allowWrite: settings.allowWrite,

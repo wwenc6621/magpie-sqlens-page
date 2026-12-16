@@ -15,7 +15,6 @@ export interface QueryFilterRequest {
 
 export interface QueryOptions {
   maxRows?: number;
-  timeoutMs?: number;
   /**
    * 服务端分页页码，从 0 开始。
    *
@@ -352,7 +351,7 @@ export function serializeQueryResult(result: QueryResult): QueryResult {
 /**
  * 查询执行服务。
  *
- * 负责超时、取消、行数截断与 AI 侧安全校验；驱动本身只关心数据库协议。
+ * 负责取消、行数截断与 AI 侧安全校验；驱动本身只关心数据库协议。
  */
 export class QueryService {
   private guard = new SecurityGuard();
@@ -403,9 +402,6 @@ export class QueryService {
       }
     }
 
-    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0
-      ? Number(options.timeoutMs)
-      : 60_000;
     const maxRows = Number.isFinite(options.maxRows) && Number(options.maxRows) > 0
       ? Math.floor(Number(options.maxRows))
       : 1000;
@@ -454,7 +450,7 @@ export class QueryService {
     let result: QueryResult;
 
     try {
-      result = await this.withTimeout(entry.driver.query(executedSql), timeoutMs, () => entry.driver.cancelQuery());
+      result = await entry.driver.query(executedSql);
     } catch (error) {
       this.logger.logError(`Query failed on ${entry.config.name}`, error);
       throw error;
@@ -715,18 +711,11 @@ export class QueryService {
       }
     }
 
-    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0
-      ? Number(options.timeoutMs)
-      : 60_000;
     const started = Date.now();
     let results: QueryResult[];
 
     try {
-      results = await this.withTimeout(
-        entry.driver.queryMultiple(text),
-        timeoutMs,
-        () => entry.driver.cancelQuery(),
-      );
+      results = await entry.driver.queryMultiple(text);
     } catch (error) {
       this.logger.logError(`Batch execution failed on ${entry.config.name}`, error);
       throw error;
@@ -755,14 +744,11 @@ export class QueryService {
     }
 
     const driverType = entry.driver.driverType;
-    const timeoutMs = Number.isFinite(options.timeoutMs) && Number(options.timeoutMs) > 0
-      ? Number(options.timeoutMs)
-      : 60_000;
     const started = Date.now();
 
-    /** 执行一条 EXPLAIN 语句，并复用查询超时与取消逻辑。 */
+    /** 执行一条 EXPLAIN 语句，并复用查询取消逻辑。 */
     const runSql = (statement: string): Promise<QueryResult> =>
-      this.withTimeout(entry.driver.query(statement), timeoutMs, () => entry.driver.cancelQuery());
+      entry.driver.query(statement);
 
     /** 把二维行拼成便于阅读的文本计划。 */
     const textPlan = (result: QueryResult): string =>
@@ -842,21 +828,5 @@ export class QueryService {
     // 连接已关闭时没有可取消的语句，保持原驱动查找语义即可。
     const entry = this.connections.getDriver(connectionId);
     await entry.driver.cancelQuery();
-  }
-
-  /** 超过时限后触发驱动取消，并把超时错误抛给调用方。 */
-  private async withTimeout<T>(task: Promise<T>, timeoutMs: number, cancel: () => Promise<void>): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        void cancel().catch(() => undefined);
-        reject(new Error(`Query timed out after ${timeoutMs} ms`));
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([task, timeout]);
-    } finally {
-      if (timer) { clearTimeout(timer); }
-    }
   }
 }

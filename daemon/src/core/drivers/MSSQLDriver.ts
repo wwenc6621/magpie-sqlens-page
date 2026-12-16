@@ -603,7 +603,7 @@ export class MSSQLDriver extends BaseDriver {
       password: config.password || '',
       database: config.database || undefined,
       connectionTimeout: 10_000,
-      requestTimeout: driverSettingOrOption<number>('mssql.requestTimeout', config.options?.requestTimeout, 30_000),
+      requestTimeout: 0,
       options: options as mssql.config['options'],
       ...(authentication ? { authentication: authentication as never } : {}),
     };

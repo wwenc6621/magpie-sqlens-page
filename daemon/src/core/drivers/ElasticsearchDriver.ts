@@ -119,7 +119,7 @@ export class ElasticsearchDriver extends BaseDriver {
   async connect(config: ConnectionConfig): Promise<void> {
     this.client = createEsClient(this.buildClientOptions(config));
     try {
-      const info = await this.client.info() as unknown as { cluster_name?: string };
+      const info = await this.client.info({}, { requestTimeout: 10_000 }) as unknown as { cluster_name?: string };
       this.clusterName = info.cluster_name || 'elasticsearch';
     } catch (err) {
       await this.client.close().catch(() => {});
@@ -142,7 +142,7 @@ export class ElasticsearchDriver extends BaseDriver {
   async testConnection(config: ConnectionConfig): Promise<{ success: boolean; message: string; serverInfo?: ServerInfo }> {
     let testClient: Client | null = null;
     try {
-      testClient = createEsClient(this.buildClientOptions(config));
+      testClient = createEsClient({ ...this.buildClientOptions(config), requestTimeout: 10_000 });
       const info = await testClient.info();
       const version = (info as unknown as { version?: { number?: string } }).version?.number || 'unknown';
       let clusterStatus = '';
@@ -446,7 +446,7 @@ export class ElasticsearchDriver extends BaseDriver {
 
     const options: Record<string, unknown> = {
       node,
-      requestTimeout: driverSettingOrOption('es.requestTimeout', config.options?.requestTimeout, 30_000),
+      requestTimeout: 0,
     };
 
     // Elastic Cloud: a cloud id replaces host/port entirely.
