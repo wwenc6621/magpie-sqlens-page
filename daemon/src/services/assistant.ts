@@ -175,7 +175,9 @@ export class AssistantService {
       return;
     }
 
-    const model = String(body.model || conversation.model || connection.models[0]?.id || '').trim();
+    const model = String(
+      body.model || conversation.model || connection.defaultModel || connection.models[0]?.id || '',
+    ).trim();
     if (!connection.models.some(item => item.id === model)) {
       send({ type: 'error', message: '所选模型未在 magpie Agents 页面授权给 Sqlens' });
       res.end();

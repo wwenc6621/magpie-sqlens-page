@@ -18,6 +18,8 @@ export interface AssistantGatewayConnection {
   baseURL: string;
   gatewayKey: string;
   models: AssistantModel[];
+  /** Magpie Agents 页面配置的默认模型；缺失或失效时回退到首个可见模型。 */
+  defaultModel?: string;
 }
 
 /** 下发给页面的配置，刻意不包含网关密钥。 */
@@ -35,8 +37,9 @@ const DISABLED_NOTICE = '请到 magpie Agents 页面启用 Sqlens 并选择模�
  * 读取 magpie 写入的 agent 配置。
  *
  * 文件由 magpie 的 connect() 生成，结构为
- * { version, baseURL, gatewayKey, models }。按 mtime 缓存，用户在
- * Agents 页面调整模型后刷新页面即可生效，无需重启 daemon。
+ * { version, baseURL, gatewayKey, models, defaultModel }。其中
+ * defaultModel 由 magpie 的模型字段写入。按 mtime 缓存，用户在
+ * Agents 页面调整默认模型或可见模型后刷新页面即可生效，无需重启 daemon。
  */
 export class AssistantAgentService {
   private readonly filePath: string;
@@ -67,7 +70,7 @@ export class AssistantAgentService {
     return {
       enabled: true,
       models: connection.models,
-      defaultModel: connection.models[0]?.id,
+      defaultModel: connection.defaultModel || connection.models[0]?.id,
     };
   }
 
@@ -100,7 +103,7 @@ export class AssistantAgentService {
       this.cached = parsed;
       this.cachedMtime = mtime;
       this.logger.logInfo(
-        `[assistant] agent 配置已加载：${parsed ? `${parsed.models.length} 个模型` : '未启用'}`,
+        `[assistant] agent 配置已加载：${parsed ? `${parsed.models.length} 个模型，默认 ${parsed.defaultModel || '未设置'}` : '未启用'}`,
       );
       return parsed;
     } catch (error) {
@@ -136,6 +139,15 @@ export class AssistantAgentService {
         }))
         .filter(model => Boolean(model.id))
       : [];
-    return { baseURL: baseURL.replace(/\/+$/, ''), gatewayKey, models };
+    const configuredDefault = typeof raw.defaultModel === 'string' ? raw.defaultModel.trim() : '';
+    const defaultModel = models.some(model => model.id === configuredDefault)
+      ? configuredDefault
+      : models[0]?.id;
+    return {
+      baseURL: baseURL.replace(/\/+$/, ''),
+      gatewayKey,
+      models,
+      ...(defaultModel ? { defaultModel } : {}),
+    };
   }
 }

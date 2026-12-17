@@ -131,8 +131,10 @@ export async function initAssistant(hooks) {
   const state = {
     enabled: false,
     models: [],
+    defaultModel: "",
     conversation: null,
     messages: [],
+    modelChosen: false,
     sending: false,
     controller: null,
     historyItems: [],
@@ -251,12 +253,21 @@ export async function initAssistant(hooks) {
     }
     els.model.disabled = false;
     const current = state.conversation?.model;
-    const selected = models.some(item => item.id === current) ? current : models[0].id;
+    const keepCurrent = models.some(item => item.id === current)
+      && (Boolean(state.conversation?.id) || state.modelChosen);
+    const selected = keepCurrent ? current : configuredDefaultModel();
     els.model.value = selected;
     if (state.conversation && state.conversation.model !== selected) {
       state.conversation.model = selected;
     }
     els.model.title = els.model.options[els.model.selectedIndex]?.textContent || t("选择模型");
+  }
+
+  /** 返回当前可见模型中的默认模型，配置失效时回退到首个可见模型。 */
+  function configuredDefaultModel() {
+    return state.models.some(item => item.id === state.defaultModel)
+      ? state.defaultModel
+      : (state.models[0]?.id || "");
   }
 
   /**
@@ -270,12 +281,20 @@ export async function initAssistant(hooks) {
   function applyConfig(config, force = false) {
     const enabled = Boolean(config?.enabled);
     const models = Array.isArray(config?.models) ? config.models : [];
+    const configuredDefault = typeof config?.defaultModel === "string"
+      ? config.defaultModel.trim()
+      : "";
+    const defaultModel = models.some(model => model.id === configuredDefault)
+      ? configuredDefault
+      : (models[0]?.id || "");
     const changed = enabled !== state.enabled
       || models.length !== state.models.length
       || models.some((model, index) => model.id !== state.models[index]?.id
-        || model.name !== state.models[index]?.name);
+        || model.name !== state.models[index]?.name)
+      || defaultModel !== state.defaultModel;
     state.enabled = enabled;
     state.models = models;
+    state.defaultModel = defaultModel;
     if (changed || force) {
       showNotice(enabled ? "" : (config?.notice || disabledNotice()));
       renderModels();
@@ -301,7 +320,9 @@ export async function initAssistant(hooks) {
         if (changed) {
           console.info(
             "[sqlens] AI 对话配置已更新",
-            config.enabled ? `${state.models.length} 个模型` : "未启用",
+            config.enabled
+              ? `${state.models.length} 个模型，默认 ${state.defaultModel || "未设置"}`
+              : "未启用",
           );
         }
         return config;
@@ -548,6 +569,7 @@ export async function initAssistant(hooks) {
   /** 应用一个会话对象并重绘。 */
   function applyConversation(conversation) {
     state.conversation = conversation;
+    state.modelChosen = false;
     state.messages = Array.isArray(conversation?.messages)
       ? conversation.messages.map(item => ({
         ...item,
@@ -585,7 +607,7 @@ export async function initAssistant(hooks) {
       title: "新会话",
       createdAt: Date.now(),
       updatedAt: Date.now(),
-      model: selectedModel(),
+      model: configuredDefaultModel(),
       ...(Object.keys(connection).length ? { connection } : {}),
       messages: [],
     });
@@ -1095,6 +1117,7 @@ export async function initAssistant(hooks) {
     });
     els.model.addEventListener("change", () => {
       if (state.conversation) {
+        state.modelChosen = true;
         state.conversation.model = selectedModel();
         void syncConversationMeta();
       }
@@ -1171,7 +1194,12 @@ export async function initAssistant(hooks) {
         console.error("[sqlens] AI 会话加载失败", error);
       }
     }
-    console.info("[sqlens] AI 对话栏已就绪", config.enabled ? `${state.models.length} 个模型` : "未启用");
+    console.info(
+      "[sqlens] AI 对话栏已就绪",
+      config.enabled
+        ? `${state.models.length} 个模型，默认 ${state.defaultModel || "未设置"}`
+        : "未启用",
+    );
   } catch (error) {
     state.enabled = false;
     showNotice(t("对话配置读取失败，请确认 magpie 服务正常后刷新页面"));

@@ -39,6 +39,7 @@ function agentConfig(modelId = "gpt-test") {
     version: 1,
     baseURL: "http://127.0.0.1:9000/v1",
     gatewayKey: "secret-gateway-key",
+    defaultModel: modelId,
     models: [{
       id: modelId,
       name: "测试模型",
@@ -90,6 +91,38 @@ test("agent 配置缺失时返回未启用", async () => {
     writeFileSync(file, "{");
     const broken = new AssistantAgentService(file);
     assert.equal(broken.getConfig().enabled, false);
+  } finally {
+    cleanDir(dir);
+  }
+});
+
+/** Magpie 配置的默认模型应下发页面，失效时回退到首个可见模型。 */
+test("agent 配置优先使用 Magpie 指定的默认模型", async () => {
+  const dir = tempDir();
+  try {
+    const file = join(dir, "agent.json");
+    const config = agentConfig("model-a");
+    config.models.push({
+      id: "model-b",
+      name: "备用模型",
+      context: 64000,
+      output: 4096,
+      images: false,
+      efforts: [],
+    });
+    config.defaultModel = "model-b";
+    writeFileSync(file, JSON.stringify(config));
+    const { AssistantAgentService } = await importTs("daemon/src/services/assistantAgent.ts");
+    const service = new AssistantAgentService(file);
+
+    assert.equal(service.getConfig().defaultModel, "model-b");
+    assert.equal(service.connection().defaultModel, "model-b");
+
+    config.defaultModel = "hidden-model";
+    writeFileSync(file, JSON.stringify(config));
+    const next = new Date(Date.now() + 2000);
+    utimesSync(file, next, next);
+    assert.equal(service.getConfig().defaultModel, "model-a");
   } finally {
     cleanDir(dir);
   }
