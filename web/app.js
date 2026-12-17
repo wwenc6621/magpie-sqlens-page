@@ -32068,8 +32068,10 @@ ${text2}</tr>
     const state2 = {
       enabled: false,
       models: [],
+      defaultModel: "",
       conversation: null,
       messages: [],
+      modelChosen: false,
       sending: false,
       controller: null,
       historyItems: [],
@@ -32176,19 +32178,26 @@ ${text2}</tr>
       }
       els.model.disabled = false;
       const current = state2.conversation?.model;
-      const selected = models.some((item) => item.id === current) ? current : models[0].id;
+      const keepCurrent = models.some((item) => item.id === current) && (Boolean(state2.conversation?.id) || state2.modelChosen);
+      const selected = keepCurrent ? current : configuredDefaultModel();
       els.model.value = selected;
       if (state2.conversation && state2.conversation.model !== selected) {
         state2.conversation.model = selected;
       }
       els.model.title = els.model.options[els.model.selectedIndex]?.textContent || t("\u9009\u62E9\u6A21\u578B");
     }
+    function configuredDefaultModel() {
+      return state2.models.some((item) => item.id === state2.defaultModel) ? state2.defaultModel : state2.models[0]?.id || "";
+    }
     function applyConfig(config2, force = false) {
       const enabled = Boolean(config2?.enabled);
       const models = Array.isArray(config2?.models) ? config2.models : [];
-      const changed = enabled !== state2.enabled || models.length !== state2.models.length || models.some((model, index) => model.id !== state2.models[index]?.id || model.name !== state2.models[index]?.name);
+      const configuredDefault = typeof config2?.defaultModel === "string" ? config2.defaultModel.trim() : "";
+      const defaultModel = models.some((model) => model.id === configuredDefault) ? configuredDefault : models[0]?.id || "";
+      const changed = enabled !== state2.enabled || models.length !== state2.models.length || models.some((model, index) => model.id !== state2.models[index]?.id || model.name !== state2.models[index]?.name) || defaultModel !== state2.defaultModel;
       state2.enabled = enabled;
       state2.models = models;
+      state2.defaultModel = defaultModel;
       if (changed || force) {
         showNotice(enabled ? "" : config2?.notice || disabledNotice());
         renderModels();
@@ -32208,7 +32217,7 @@ ${text2}</tr>
           if (changed) {
             console.info(
               "[sqlens] AI \u5BF9\u8BDD\u914D\u7F6E\u5DF2\u66F4\u65B0",
-              config2.enabled ? `${state2.models.length} \u4E2A\u6A21\u578B` : "\u672A\u542F\u7528"
+              config2.enabled ? `${state2.models.length} \u4E2A\u6A21\u578B\uFF0C\u9ED8\u8BA4 ${state2.defaultModel || "\u672A\u8BBE\u7F6E"}` : "\u672A\u542F\u7528"
             );
           }
           return config2;
@@ -32421,6 +32430,7 @@ ${text2}</tr>
     }
     function applyConversation(conversation) {
       state2.conversation = conversation;
+      state2.modelChosen = false;
       state2.messages = Array.isArray(conversation?.messages) ? conversation.messages.map((item) => ({
         ...item,
         tools: normalizeTools(item.tools)
@@ -32447,7 +32457,7 @@ ${text2}</tr>
         title: "\u65B0\u4F1A\u8BDD",
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        model: selectedModel(),
+        model: configuredDefaultModel(),
         ...Object.keys(connection).length ? { connection } : {},
         messages: []
       });
@@ -32944,6 +32954,7 @@ ${text2}</tr>
       });
       els.model.addEventListener("change", () => {
         if (state2.conversation) {
+          state2.modelChosen = true;
           state2.conversation.model = selectedModel();
           void syncConversationMeta();
         }
@@ -33022,7 +33033,10 @@ ${text2}</tr>
           console.error("[sqlens] AI \u4F1A\u8BDD\u52A0\u8F7D\u5931\u8D25", error);
         }
       }
-      console.info("[sqlens] AI \u5BF9\u8BDD\u680F\u5DF2\u5C31\u7EEA", config2.enabled ? `${state2.models.length} \u4E2A\u6A21\u578B` : "\u672A\u542F\u7528");
+      console.info(
+        "[sqlens] AI \u5BF9\u8BDD\u680F\u5DF2\u5C31\u7EEA",
+        config2.enabled ? `${state2.models.length} \u4E2A\u6A21\u578B\uFF0C\u9ED8\u8BA4 ${state2.defaultModel || "\u672A\u8BBE\u7F6E"}` : "\u672A\u542F\u7528"
+      );
     } catch (error) {
       state2.enabled = false;
       showNotice(t("\u5BF9\u8BDD\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4 magpie \u670D\u52A1\u6B63\u5E38\u540E\u5237\u65B0\u9875\u9762"));

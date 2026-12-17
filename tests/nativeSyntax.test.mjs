@@ -241,6 +241,23 @@ test("AI 发送后恢复输入框高度", () => {
   assert.match(source, /els\.input\.value = sample\.dataset\.sample \|\| "";\s*resizeInput\(\);/);
 });
 
+/** Sqlens 应通过 Magpie 标准模型字段配置默认模型，并保留可见模型清单。 */
+test("AI 支持配置默认模型并保留可见模型清单", async () => {
+  const { agent, connect } = await import("../sqlens.agent.js");
+  assert.equal(agent.model, "defaultModel");
+  const result = connect({
+    gateway: { v1: "http://127.0.0.1:3425/v1", key: "test-key" },
+    models: [{ id: "group/test", name: "测试模型" }],
+  });
+  assert.equal(result.models[0].id, "group/test");
+
+  const source = assistantSource();
+  assert.match(source, /defaultModel: ""/);
+  assert.match(source, /function configuredDefaultModel\(\)/);
+  assert.match(source, /model: configuredDefaultModel\(\),/);
+  assert.match(source, /defaultModel !== state\.defaultModel/);
+});
+
 /** 编辑器运行与取消必须共用同一按钮，并在执行中按当前状态切换文案。 */
 test("编辑器运行与取消共用同一按钮", () => {
   const html = sourceOf("web/index.html");

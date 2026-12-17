@@ -12266,7 +12266,7 @@ var AssistantAgentService = class {
     return {
       enabled: true,
       models: connection.models,
-      defaultModel: connection.models[0]?.id
+      defaultModel: connection.defaultModel || connection.models[0]?.id
     };
   }
   /**
@@ -12296,7 +12296,7 @@ var AssistantAgentService = class {
       this.cached = parsed;
       this.cachedMtime = mtime;
       this.logger.logInfo(
-        `[assistant] agent \u914D\u7F6E\u5DF2\u52A0\u8F7D\uFF1A${parsed ? `${parsed.models.length} \u4E2A\u6A21\u578B` : "\u672A\u542F\u7528"}`
+        `[assistant] agent \u914D\u7F6E\u5DF2\u52A0\u8F7D\uFF1A${parsed ? `${parsed.models.length} \u4E2A\u6A21\u578B\uFF0C\u9ED8\u8BA4 ${parsed.defaultModel || "\u672A\u8BBE\u7F6E"}` : "\u672A\u542F\u7528"}`
       );
       return parsed;
     } catch (error) {
@@ -12326,7 +12326,14 @@ var AssistantAgentService = class {
       ...typeof item.images === "boolean" ? { images: item.images } : {},
       ...Array.isArray(item.efforts) ? { efforts: item.efforts } : {}
     })).filter((model) => Boolean(model.id)) : [];
-    return { baseURL: baseURL.replace(/\/+$/, ""), gatewayKey, models };
+    const configuredDefault = typeof raw.defaultModel === "string" ? raw.defaultModel.trim() : "";
+    const defaultModel = models.some((model) => model.id === configuredDefault) ? configuredDefault : models[0]?.id;
+    return {
+      baseURL: baseURL.replace(/\/+$/, ""),
+      gatewayKey,
+      models,
+      ...defaultModel ? { defaultModel } : {}
+    };
   }
 };
 
@@ -12453,7 +12460,9 @@ var AssistantService = class {
       res.end();
       return;
     }
-    const model = String(body.model || conversation.model || connection.models[0]?.id || "").trim();
+    const model = String(
+      body.model || conversation.model || connection.defaultModel || connection.models[0]?.id || ""
+    ).trim();
     if (!connection.models.some((item) => item.id === model)) {
       send({ type: "error", message: "\u6240\u9009\u6A21\u578B\u672A\u5728 magpie Agents \u9875\u9762\u6388\u6743\u7ED9 Sqlens" });
       res.end();
