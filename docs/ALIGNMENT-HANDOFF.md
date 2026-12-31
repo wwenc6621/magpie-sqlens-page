@@ -354,7 +354,7 @@ interface Dashboard {
 
 - 端口固定为 `37421`，可用 `SQLENS_MCP_PORT` 覆盖；令牌存放在 `~/.config/sqlens/mcp-token`，权限 `0600`，可用 `SQLENS_MCP_TOKEN_FILE` 覆盖。
 - `/health` 返回 `{ ok, server: "sqlens-mcp", token, port, owner, tools }`，其中 `token` 为共享令牌的 SHA-256 前 16 位指纹，不含原始令牌。
-- `/mcp` 仅接受 `POST` 并要求 `Authorization: Bearer <共享令牌>`，按无状态 Streamable HTTP 处理 `initialize`、`notifications/*`、`ping`、`tools/list`、`tools/call` 与批量请求。
+- `/mcp` 仅接受 `POST`，保留 `Authorization: Bearer <共享令牌>` 鉴权，并兼容通过 `X-MCP-Token` 传入 AiDO API Token；AiDO 令牌按 `aido_` 前缀及 `13-14-14` 三段字母数字格式校验，且同时包含大小写字母与数字，按无状态 Streamable HTTP 处理 `initialize`、`notifications/*`、`ping`、`tools/list`、`tools/call` 与批量请求。
 
 ### 单例与接管
 

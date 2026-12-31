@@ -12,6 +12,14 @@ import test from "node:test";
 import { startMcpServer } from "../lib/mcpServer.mjs";
 
 const TOKEN = "{{SECRET_q6d0gw35}}";
+const AIDO_TOKEN = [
+  "aido_",
+  "Abcdefghij12K",
+  "-",
+  "LmnoPqrstuv12W",
+  "-",
+  "XyZaBcDeFgHiJk",
+].join("");
 /** 测试开始前的 MCP 环境变量，结束时统一恢复。 */
 const ORIGINAL_ENV = {
   SQLENS_MCP_PORT: process.env.SQLENS_MCP_PORT,
@@ -189,6 +197,64 @@ test("MCP 端点校验令牌与方法", async () => {
     });
     assert.equal(get.status, 405);
     assert.equal(get.headers.allow, "POST");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+/** AiDO API Token 可通过 X-MCP-Token 或 Authorization Bearer 传入。 */
+test("AiDO API Token 按约定格式通过鉴权", async () => {
+  const ctx = await startServer();
+  try {
+    const payload = { jsonrpc: "2.0", id: 1, method: "ping" };
+    const xMcpResponse = await request(ctx.server.port, "/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-mcp-token": AIDO_TOKEN,
+      },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(xMcpResponse.status, 200);
+    assert.deepEqual(JSON.parse(xMcpResponse.body).result, {});
+
+    const bearerResponse = await rpc(ctx.server.port, payload, AIDO_TOKEN);
+    assert.equal(bearerResponse.status, 200);
+    assert.deepEqual(bearerResponse.json.result, {});
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+/** AiDO API Token 不符合前缀、长度、字符集或组成要求时返回 401。 */
+test("AiDO API Token 格式不合法时拒绝", async () => {
+  const ctx = await startServer();
+  try {
+    const bodyWithoutPrefix = AIDO_TOKEN.slice(5);
+    const [firstSegment, secondSegment, thirdSegment] = bodyWithoutPrefix.split("-");
+    const invalidTokens = [
+      ["前缀错误", `xido_${bodyWithoutPrefix}`],
+      ["首段长度错误", `aido_${firstSegment.slice(1)}-${secondSegment}-${thirdSegment}`],
+      ["中段长度错误", `aido_${firstSegment}-${secondSegment.slice(1)}-${thirdSegment}`],
+      ["末段长度错误", `aido_${firstSegment}-${secondSegment}-${thirdSegment.slice(1)}`],
+      ["分隔符错误", AIDO_TOKEN.replace(/-/g, "_")],
+      ["包含非法字符", `aido__${firstSegment.slice(1)}-${secondSegment}-${thirdSegment}`],
+      ["缺少小写字母", `aido_${bodyWithoutPrefix.replace(/[a-z]/g, char => char.toUpperCase())}`],
+      ["缺少大写字母", `aido_${bodyWithoutPrefix.replace(/[A-Z]/g, char => char.toLowerCase())}`],
+      ["缺少数字", `aido_${bodyWithoutPrefix.replace(/\d/g, "A")}`],
+    ];
+
+    for (const [label, token] of invalidTokens) {
+      const response = await request(ctx.server.port, "/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-mcp-token": token,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      });
+      assert.equal(response.status, 401, label);
+    }
   } finally {
     await ctx.cleanup();
   }
